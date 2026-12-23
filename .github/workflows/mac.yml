@@ -1,10 +1,8 @@
-# Builds the Mac app on Linux: GitHub's own Macs can keep a job waiting for hours.
+# Builds the Mac app on Linux: GitHub's own Macs can keep a job waiting for a long time.
 # Used by ci.yml and release.yml. Leaves the artifact release-mac.
 name: Mac
 
 on:
-  push:
-    branches: [mac-on-linux]
   workflow_call:
 
 permissions:

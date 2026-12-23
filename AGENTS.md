@@ -9,9 +9,10 @@ Keep this file current. When a rule here turns out wrong, or you learn something
 ## Rules
 
 - **Never publish anything broken.** A push to `main` puts the web app and the website live, and a `v*` tag updates every installed copy. Check first.
-- **Never wait for a GitHub Mac.** They stay queued for hours. No job in CI or a release may use a `macos` runner; the Mac app is built on Linux.
+- **Never wait for a GitHub Mac.** They can stay queued for a long time. No job in CI or a release may use a `macos` runner; the Mac app is built on Linux.
 - **Never build a release on someone's own computer.** GitHub builds releases. A build from a personal machine also carries its folder names, and so its user name, inside the program.
 - **Never build the same release twice.** Rehearse it, then tag the same commit: the tag publishes the files the rehearsal made.
+- **Never sit waiting on something slow** (CI, a long build) while other work is left. Run it in the background and carry on.
 - **Never open windows on the user's screen** to test. Draw into a hidden window with `visual_verify`.
 - **Never commit or print a signing key.** Losing or leaking one breaks updates for everybody.
 - Vesper is public. Keep personal details out of code, commits and release notes.
@@ -36,7 +37,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Look at the pictures, at desktop and at phone size. `VESPER_STEPS=vespers,office` draws only some of them; `VESPER_PAPER=light|sepia|dark` picks the paper.
 - The browser test covers downloads and reading offline. It needs `playwright-core`. Set `CHROME_CHANNEL=chrome` to use an installed Chrome.
 - When several worktrees share a cargo build folder, one can run another's program. Give each its own `CARGO_TARGET_DIR` (and `CARGO_BUILD_BUILD_DIR`, if that is set).
-- To imitate a phone in Chromium at a device scale factor above 1, delete `ResizeObserverEntry.prototype.devicePixelContentBoxSize` before the page loads, as `test_web.mjs` does. Otherwise everything is drawn too large and taps miss.
+- To imitate a phone in Chromium at a device scale factor above 1, delete `ResizeObserverEntry.prototype.devicePixelContentBoxSize` before the page loads. Otherwise everything is drawn too large and taps miss.
 
 ## Things that bite
 

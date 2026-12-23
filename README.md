@@ -49,7 +49,6 @@ Scripture comes from the [Free Use Bible API](https://bible.helloao.org/). The p
 
 ## Release a new version
 
-1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
-2. Push a matching tag: `git tag v0.3.0 && git push origin v0.3.0`.
+[AGENTS.md](AGENTS.md) has the steps. In short: raise the version, rehearse the release on a branch, then tag the same commit, and `.github/workflows/release.yml` signs and publishes what the rehearsal built. Installed copies update themselves.
 
-`.github/workflows/release.yml` tests, builds, signs and publishes it, and installed copies update themselves. The signing key is the `UPDATE_SIGNING_KEY` secret. The Android app is signed with its own key, the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets. Keep backups of both keys: without them, no installed copy can be updated again.
+Updates are signed with the `UPDATE_SIGNING_KEY` secret. The Android app is signed with its own key, the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets. Keep backups of both keys: without them, no installed copy can be updated again.
