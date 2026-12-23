@@ -1,0 +1,2 @@
+// Written by scripts/export_initials.py from src/ui/ornaments.rs. Do not edit.
+window.VESPER_MOTIFS = {"A": "lily", "B": "acanthus", "C": "rose", "D": "acanthus", "E": "olive", "F": "olive", "G": "rose", "H": "pomegranate", "I": "ivy", "J": "ivy", "K": "olive", "L": "olive", "M": "pomegranate", "N": "pomegranate", "O": "rose", "P": "acanthus", "Q": "rose", "R": "acanthus", "S": "fern", "T": "oak", "U": "rose", "V": "oak", "W": "pomegranate", "X": "olive", "Y": "oak", "Z": "olive"};
