@@ -16,7 +16,18 @@ mkdir -p "$out/about"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name vesper \
   "target/wasm32-unknown-unknown/$profile/bible_app.wasm"
 if [ "$profile" = web ] && command -v wasm-opt >/dev/null; then
-  wasm-opt -Os --all-features "$out/vesper_bg.wasm" -o "$out/vesper_bg.wasm"
+  # Only features every current browser has; --all-features would also write
+  # formats that browsers do not read yet.
+  wasm-opt -Os --mvp-features \
+    --enable-bulk-memory --enable-bulk-memory-opt --enable-call-indirect-overlong \
+    --enable-multivalue --enable-mutable-globals --enable-nontrapping-float-to-int \
+    --enable-reference-types --enable-sign-ext \
+    "$out/vesper_bg.wasm" -o "$out/vesper_bg.wasm"
+fi
+# Never publish a module a browser engine refuses.
+if command -v node >/dev/null; then
+  node -e 'WebAssembly.compile(require("fs").readFileSync(process.argv[1])).catch((e) => { console.error(e.message); process.exit(1); })' \
+    "$out/vesper_bg.wasm"
 fi
 
 cp -R web/fonts "$out/fonts"

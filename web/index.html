@@ -55,7 +55,7 @@
       await init({ module_or_path: 'vesper_bg.wasm' });
     } catch (err) {
       console.error(err);
-      say('Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the Mac app</a>.');
+      say('Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the app</a>.');
     }
     if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
       navigator.serviceWorker.register('sw.js');
