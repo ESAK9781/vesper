@@ -20,7 +20,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # rustup brings the linker, and the frameworks to link against are in the SDK.
-linker="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/gcc-ld/ld64.lld"
+linker="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/rust-lld"
 targets=(aarch64-apple-darwin x86_64-apple-darwin)
 flags=()
 for target in "${targets[@]}"; do

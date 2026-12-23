@@ -25,6 +25,7 @@ jobs:
         with:
           shared-key: mac
           cache-directories: /home/runner/mac-tools
+          cache-on-failure: true
       - name: Install the tools
         run: |
           sudo apt-get update -q
