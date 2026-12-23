@@ -2,7 +2,7 @@ use crate::models::{Chapter, LanguageCode, PassageRef, Verse};
 use crate::state::AppState;
 use crate::theme::{ReaderFont, ReadingStyle, Theme, ThemeMode};
 use crate::ui::BibleApp;
-use crate::ui::ornaments::{DROP_CAP_GOLD_SVG, DROP_CAP_RUBRIC_SVG};
+use crate::ui::ornaments::drop_cap_ornaments;
 use crate::ui::study_panels::{VerseActionBarProps, format_passage_ref, render_verse_action_bar};
 use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg};
 use std::rc::Rc;
@@ -49,7 +49,7 @@ fn split_drop_cap(text: &str) -> Option<(String, String, String)> {
 }
 
 /// Splits `text` at a word boundary around ~2 lines so the opening lines sit
-/// beside the 64px illuminated initial and the rest wraps full-width underneath.
+/// beside the 68px illuminated initial and the rest wraps full-width underneath.
 fn split_for_drop_cap_wrap(text: &str, font_size_px: f32) -> (String, String) {
     let target_chars = ((94.0 * (18.5 / font_size_px.max(12.0))).round() as usize).clamp(55, 130);
     if text.chars().count() <= target_chars {
@@ -493,37 +493,43 @@ fn render_chapter_masthead(
         )
 }
 
-/// Embellished illuminated initial: frameless, two-layer organic vector vine
-/// (gold tendrils & leaves + rubric berries/buds) cradling a native CoreText
-/// serif initial, laid straight onto the page like a woodcut herbal capital.
+/// Side of the illuminated initial's square canvas, in pixels.
+const DROP_CAP_SIZE_PX: f32 = 68.0;
+
+/// Embellished illuminated initial: frameless, two-layer dense botanical vector
+/// artwork (gold vines, veined leaves & tendrils + rubric berries/blossoms)
+/// cradling a native CoreText serif initial. The motif varies letter to letter
+/// and is matched to the glyph's silhouette (see [`drop_cap_ornaments`]).
 fn render_ornamental_drop_cap(letter: String, font: &'static str, theme: Theme) -> impl IntoElement {
+    let (gold_svg, rubric_svg) = drop_cap_ornaments(&letter);
+    let size = px(DROP_CAP_SIZE_PX);
     div()
         .relative()
-        .w(px(64.0))
-        .h(px(64.0))
+        .w(size)
+        .h(size)
         .flex_shrink_0()
-        .mt(px(3.0))
+        .mt(px(2.0))
         .flex()
         .items_center()
         .justify_center()
         .child(
             svg()
-                .data(DROP_CAP_GOLD_SVG)
+                .data(gold_svg)
                 .absolute()
                 .top_0()
                 .left_0()
-                .w(px(64.0))
-                .h(px(64.0))
+                .w(size)
+                .h(size)
                 .text_color(theme.accent),
         )
         .child(
             svg()
-                .data(DROP_CAP_RUBRIC_SVG)
+                .data(rubric_svg)
                 .absolute()
                 .top_0()
                 .left_0()
-                .w(px(64.0))
-                .h(px(64.0))
+                .w(size)
+                .h(size)
                 .text_color(theme.rubric),
         )
         .child(
