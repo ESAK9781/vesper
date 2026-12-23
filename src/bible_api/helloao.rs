@@ -108,29 +108,54 @@ const NEW_TESTAMENT: &[&str] = &[
     "REV",
 ];
 
+const DEUTEROCANON: &[(&str, &str)] = &[
+    ("TOB", "Tob"),
+    ("JDT", "Jdt"),
+    ("ESG", "Esth Gr"),
+    ("WIS", "Wis"),
+    ("SIR", "Sir"),
+    ("BAR", "Bar"),
+    ("LJE", "Ep Jer"),
+    ("S3Y", "Pr Azar"),
+    ("SUS", "Sus"),
+    ("BEL", "Bel"),
+    ("1MA", "1 Macc"),
+    ("2MA", "2 Macc"),
+    ("1ES", "1 Esd"),
+    ("2ES", "2 Esd"),
+    ("MAN", "Pr Man"),
+    ("PS2", "Ps 151"),
+    ("3MA", "3 Macc"),
+    ("4MA", "4 Macc"),
+];
+
 /// Normalizes a book id to canonical upper-case USFM form (`"jhn"` -> `"JHN"`).
 pub fn normalize_book_id(book_id: &str) -> String {
     book_id.trim().to_ascii_uppercase()
 }
 
-/// Maps a USFM book id to its testament. Unknown / deuterocanonical ids map
-/// to the Old Testament.
+/// Maps a USFM book id to its testament (Old, Deuterocanon, or New).
 pub fn testament_for_book(book_id: &str) -> Testament {
     let id = normalize_book_id(book_id);
     if NEW_TESTAMENT.contains(&id.as_str()) {
         Testament::New
+    } else if DEUTEROCANON.iter().any(|(code, _)| *code == id) {
+        Testament::Deuterocanon
     } else {
         Testament::Old
     }
 }
 
-/// Position of a book in canonical order (unknown books sort last).
+/// Position of a book in canonical order (Deuterocanon sorts after OT/NT or in order).
 pub fn canonical_book_order(book_id: &str) -> usize {
     let id = normalize_book_id(book_id);
-    CANON
-        .iter()
-        .position(|(b, _)| *b == id)
-        .unwrap_or(CANON.len())
+    if let Some(pos) = CANON.iter().position(|(b, _)| *b == id) {
+        pos
+    } else if let Some(pos) = DEUTEROCANON.iter().position(|(b, _)| *b == id) {
+        CANON.len() + pos
+    } else {
+        CANON.len() + DEUTEROCANON.len()
+    }
 }
 
 /// Standard English abbreviation for a USFM id, falling back to the id itself.
@@ -138,6 +163,7 @@ pub fn default_abbrev(book_id: &str) -> String {
     let id = normalize_book_id(book_id);
     CANON
         .iter()
+        .chain(DEUTEROCANON.iter())
         .find(|(b, _)| *b == id)
         .map(|(_, a)| (*a).to_string())
         .unwrap_or(id)
@@ -686,7 +712,7 @@ mod tests {
         assert_eq!(books[0].testament, Testament::Old);
         assert_eq!(books[1].name, "Psalms");
         assert_eq!(books[1].abbrev, "Ps");
-        assert_eq!(books[2].testament, Testament::Old);
+        assert_eq!(books[2].testament, Testament::Deuterocanon);
         assert_eq!(books[3].testament, Testament::New);
         assert_eq!(books[3].chapter_count, 21);
         assert_eq!(books[4].name, "Romans");
@@ -703,7 +729,9 @@ mod tests {
         assert!(canonical_book_order("GEN") < canonical_book_order("PSA"));
         assert!(canonical_book_order("MAL") < canonical_book_order("MAT"));
         assert!(canonical_book_order("JHN") < canonical_book_order("ROM"));
-        assert_eq!(canonical_book_order("???"), CANON.len());
+        assert_eq!(testament_for_book("TOB"), Testament::Deuterocanon);
+        assert_eq!(testament_for_book("WIS"), Testament::Deuterocanon);
+        assert_eq!(canonical_book_order("???"), CANON.len() + DEUTEROCANON.len());
         assert_eq!(default_abbrev("jhn"), "John");
         assert_eq!(default_abbrev("XYZ"), "XYZ");
     }

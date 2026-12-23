@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Old or New Testament classification.
+/// Old Testament, Deuterocanon, or New Testament classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Testament {
     Old,
+    Deuterocanon,
     New,
 }
 
@@ -12,6 +13,7 @@ impl fmt::Display for Testament {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Testament::Old => write!(f, "Old Testament"),
+            Testament::Deuterocanon => write!(f, "Deuterocanon"),
             Testament::New => write!(f, "New Testament"),
         }
     }

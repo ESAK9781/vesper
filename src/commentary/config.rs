@@ -49,6 +49,12 @@ pub struct CommentarySourceConfig {
     /// `{book}`, `{book_lower}` and `{chapter}` placeholders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_template: Option<String>,
+    /// Concise theological tradition label (e.g. `"Reformed · Puritan (1706)"`).
+    #[serde(default)]
+    pub tradition: String,
+    /// Balanced summary of the commentator's theological leanings and emphasis.
+    #[serde(default)]
+    pub theological_summary: String,
 }
 
 fn default_true() -> bool {
@@ -65,22 +71,28 @@ impl CommentarySourceConfig {
             id: guzik::GUZIK_SOURCE_ID.into(),
             name: guzik::GUZIK_SOURCE_NAME.into(),
             provider: CommentaryProviderKind::EnduringWord,
-            enabled: true,
+            enabled: false,
             priority: 0,
             language: "eng".into(),
             url_template: None,
+            tradition: "Calvary Chapel · Evangelical".into(),
+            theological_summary: "Contemporary conservative evangelical exposition from the Calvary Chapel tradition. Emphasizes verse-by-verse practical application, literal grammatical-historical interpretation, premillennial eschatology, and moderate continuationism.".into(),
         }
     }
 
     pub fn helloao(id: impl Into<String>, name: impl Into<String>) -> Self {
+        let id_str = id.into();
+        let (tradition, summary) = default_theological_info(&id_str);
         Self {
-            id: id.into(),
+            id: id_str,
             name: name.into(),
             provider: CommentaryProviderKind::HelloAo,
-            enabled: true,
+            enabled: false,
             priority: 0,
             language: "eng".into(),
             url_template: None,
+            tradition: tradition.into(),
+            theological_summary: summary.into(),
         }
     }
 
@@ -97,6 +109,8 @@ impl CommentarySourceConfig {
             priority: 0,
             language: "eng".into(),
             url_template: Some(url_template.into()),
+            tradition: "Custom Source".into(),
+            theological_summary: "User-configured external commentary endpoint.".into(),
         }
     }
 
@@ -151,22 +165,22 @@ fn default_version() -> u32 {
 }
 
 impl Default for CommentarySources {
-    /// David Guzik's Enduring Word first, then the public-domain classics.
-    /// John Calvin is available but disabled by default.
+    /// All built-in commentary sources start disabled (opt-in) so the user
+    /// consciously chooses which theological perspectives to load.
     fn default() -> Self {
         let mut sources = vec![CommentarySourceConfig::enduring_word()];
-        for (id, name, enabled) in [
-            ("matthew-henry", "Matthew Henry", true),
-            ("adam-clarke", "Adam Clarke", true),
-            ("jamieson-fausset-brown", "Jamieson-Fausset-Brown", true),
-            ("john-gill", "John Gill", true),
-            ("catena", "Catena Aurea (Aquinas)", true),
-            ("john-calvin", "John Calvin", false),
+        for (id, name) in [
+            ("matthew-henry", "Matthew Henry"),
+            ("adam-clarke", "Adam Clarke"),
+            ("jamieson-fausset-brown", "Jamieson-Fausset-Brown"),
+            ("john-gill", "John Gill"),
+            ("catena", "Catena Aurea (Aquinas)"),
+            ("john-calvin", "John Calvin"),
         ] {
             let display = helloao::builtin_commentary(id)
                 .map(|b| b.short_name)
                 .unwrap_or(name);
-            sources.push(CommentarySourceConfig::helloao(id, display).with_enabled(enabled));
+            sources.push(CommentarySourceConfig::helloao(id, display).with_enabled(false));
         }
         let mut list = Self {
             version: CONFIG_VERSION,
@@ -174,6 +188,43 @@ impl Default for CommentarySources {
         };
         list.normalize();
         list
+    }
+}
+
+pub fn default_theological_info(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "enduring-word" | "guzik" => (
+            "Calvary Chapel · Evangelical",
+            "Contemporary conservative evangelical exposition from the Calvary Chapel tradition. Emphasizes verse-by-verse practical application, literal grammatical-historical interpretation, premillennial eschatology, and moderate continuationism.",
+        ),
+        "matthew-henry" => (
+            "Reformed · Puritan (1706)",
+            "Classic 18th-century English Presbyterian / Puritan devotional commentary. Reformed and covenantal in theology, prized for warm pastoral insight, Christ-centered typology, and practical Christian living.",
+        ),
+        "adam-clarke" => (
+            "Arminian · Wesleyan (1832)",
+            "Early 19th-century Methodist scholar known for deep engagement with Hebrew, Greek, and ancient Near Eastern languages. Explicitly Wesleyan-Arminian in soteriology, emphasizing prevenient grace and human moral responsibility.",
+        ),
+        "jamieson-fausset-brown" => (
+            "Reformed · Classic Evangelical (1871)",
+            "19th-century Scottish and Anglican scholarly commentary combining concise critical exegesis with conservative Reformed evangelical theology and rich scriptural cross-referencing.",
+        ),
+        "john-gill" => (
+            "Reformed Baptist · High Calvinist (1746)",
+            "18th-century English Particular Baptist theologian deeply versed in rabbinic and Talmudic literature. Strongly Calvinistic in soteriology with extensive Hebrew and Jewish historical background.",
+        ),
+        "catena" | "catena-aurea" => (
+            "Catholic · Patristic & Medieval (1260s)",
+            "St. Thomas Aquinas's woven anthology of early Church Fathers (Chrysostom, Augustine, Jerome, Ambrose, Origen, Gregory, and others) on the Four Gospels. Reflects historic Catholic and patristic exegesis.",
+        ),
+        "john-calvin" => (
+            "Reformed · Magisterial Reformation (1550s)",
+            "Landmark 16th-century Protestant Reformation exegesis focused on the plain grammatical-historical sense, divine sovereignty, justification by faith alone, and covenant continuity.",
+        ),
+        _ => (
+            "Commentary Source",
+            "External or public-domain biblical commentary source.",
+        ),
     }
 }
 
@@ -344,9 +395,9 @@ mod tests {
         );
         assert_eq!(d.all()[0].provider, CommentaryProviderKind::EnduringWord);
         assert!(d.all()[1..].iter().all(|s| s.provider == CommentaryProviderKind::HelloAo));
-        let enabled: Vec<_> = d.enabled().iter().map(|s| s.id.clone()).collect();
-        assert_eq!(enabled.len(), 6);
-        assert!(!enabled.contains(&"john-calvin".to_string()));
+        // All built-in commentaries are strictly opt-in (disabled by default)
+        assert!(d.enabled().is_empty());
+        assert!(d.all().iter().all(|s| !s.tradition.is_empty() && !s.theological_summary.is_empty()));
         let priorities: Vec<u32> = d.all().iter().map(|s| s.priority).collect();
         assert!(priorities.windows(2).all(|w| w[0] < w[1]));
     }
@@ -405,11 +456,11 @@ mod tests {
             .add(CommentarySourceConfig::custom("y", "Y", "https://no-chapter/{book}"))
             .is_err());
 
-        // Toggle / enable
-        assert!(!d.toggle("enduring-word").unwrap());
-        assert_eq!(d.enabled()[0].id, "matthew-henry");
-        d.set_enabled("enduring-word", true).unwrap();
+        // Toggle / enable (defaults start disabled, so first toggle enables)
+        assert!(d.toggle("enduring-word").unwrap());
         assert_eq!(d.enabled()[0].id, "enduring-word");
+        d.set_enabled("enduring-word", false).unwrap();
+        assert!(d.enabled().iter().all(|s| s.id != "enduring-word"));
         assert!(d.toggle("missing").is_err());
 
         // Reorder

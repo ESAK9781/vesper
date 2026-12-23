@@ -2,8 +2,9 @@ use crate::models::{Chapter, LanguageCode, PassageRef, Verse};
 use crate::state::AppState;
 use crate::theme::{ReaderFont, ReadingStyle, Theme, ThemeMode};
 use crate::ui::BibleApp;
+use crate::ui::ornaments::{DROP_CAP_GOLD_SVG, DROP_CAP_RUBRIC_SVG};
 use crate::ui::study_panels::{VerseActionBarProps, format_passage_ref, render_verse_action_bar};
-use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg};
 use std::rc::Rc;
 
 /// Groups verses into natural literary paragraphs (preserving poetic lines for
@@ -45,6 +46,54 @@ fn split_drop_cap(text: &str) -> Option<(String, String, String)> {
     let lead = remainder[..split_at].to_uppercase();
     let tail = remainder[split_at..].to_string();
     Some((first.to_uppercase().to_string(), lead, tail))
+}
+
+/// Splits `text` at a word boundary around ~2 lines so the opening lines sit
+/// beside the 64px illuminated initial and the rest wraps full-width underneath.
+fn split_for_drop_cap_wrap(text: &str, font_size_px: f32) -> (String, String) {
+    let target_chars = ((94.0 * (18.5 / font_size_px.max(12.0))).round() as usize).clamp(55, 130);
+    if text.chars().count() <= target_chars {
+        return (text.to_string(), String::new());
+    }
+    let mut last_space_byte = None;
+    for (count, (byte_idx, ch)) in text.char_indices().enumerate() {
+        if count >= target_chars {
+            break;
+        }
+        if ch.is_whitespace() {
+            last_space_byte = Some(byte_idx);
+        }
+    }
+    match last_space_byte {
+        Some(idx) => (
+            text[..idx].trim_end().to_string(),
+            text[idx..].trim_start().to_string(),
+        ),
+        None => (text.to_string(), String::new()),
+    }
+}
+
+/// Identifies Words of Christ verses (e.g. Sermon on the Mount, John 3, 14-17)
+/// so Red Letter mode renders them in rubric crimson when enabled.
+fn is_red_letter_verse(book_id: &str, chapter: u16, verse: u16) -> bool {
+    match (book_id.to_uppercase().as_str(), chapter) {
+        ("MAT", 5) => verse >= 3,
+        ("MAT", 6) => true,
+        ("MAT", 7) => verse <= 27,
+        ("JHN", 3) => (3..=21).contains(&verse) && verse != 4 && verse != 9,
+        ("JHN", 14) => verse != 5 && verse != 8 && verse != 22,
+        ("JHN", 15) => true,
+        ("JHN", 17) => true,
+        _ => false,
+    }
+}
+
+fn paragraph_is_red_letter(chapter: &Chapter, verses: &[Verse], red_letter: bool) -> bool {
+    red_letter
+        && !verses.is_empty()
+        && verses
+            .iter()
+            .all(|v| is_red_letter_verse(&chapter.book_id, chapter.number, v.number))
 }
 
 fn to_superscript(n: u16) -> String {
@@ -308,6 +357,7 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
             .when_some(action_bar, |d, bar| d.child(bar))
             .when_some(note_editor, |d, ed| d.child(ed))
             .child(body)
+            .child(render_chapter_colophon(theme, state.typography.font.family_name(), cx))
             .into_any_element()
     } else {
         div()
@@ -331,8 +381,30 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .child(content)
 }
 
-/// Schuyler Treveris-inspired running book header with centered serif title,
-/// crimson chapter numeral, and hairline rules.
+fn to_roman(mut n: u16) -> String {
+    const TABLE: &[(u16, &str)] = &[
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut out = String::new();
+    for &(val, sym) in TABLE {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    out
+}
+
+/// Schuyler Treveris-inspired running book header with subtle classical manuscript
+/// Roman-numeral chapter line, serif title, and a restrained hairline-and-diamond finial.
 fn render_chapter_masthead(
     chapter: &Chapter,
     colophon: &str,
@@ -348,10 +420,11 @@ fn render_chapter_masthead(
         .collect::<String>()
         .trim_end()
         .to_string();
+    let roman = to_roman(chapter.number);
 
     div()
         .w_full()
-        .pb(px(20.0))
+        .pb(px(22.0))
         .mb(px(8.0))
         .flex()
         .flex_col()
@@ -373,9 +446,9 @@ fn render_chapter_masthead(
                 .child(
                     div()
                         .font_family(font)
-                        .text_xs()
-                        .text_color(theme.rubric)
-                        .child("✦"),
+                        .text_size(px(9.0))
+                        .text_color(theme.accent)
+                        .child("◆"),
                 )
                 .child(
                     div()
@@ -383,23 +456,32 @@ fn render_chapter_masthead(
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.rubric)
-                        .child(format!("CHAPTER {}", chapter.number)),
+                        .child(format!("CHAPTER {roman}")),
                 ),
         )
         .child(
             div()
                 .font_family(font)
-                .text_size(px(30.0))
+                .text_size(px(31.0))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(theme.text_primary)
                 .child(format!("{} {}", chapter.book_name, chapter.number)),
         )
         .child(
+            // Subtle manuscript hairline rule with centered gold diamond finial
             div()
-                .w(px(64.0))
-                .h(px(1.0))
                 .mt(px(4.0))
-                .bg(theme.rubric),
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(div().w(px(42.0)).h(px(1.0)).bg(theme.border))
+                .child(
+                    div()
+                        .text_size(px(8.0))
+                        .text_color(theme.rubric)
+                        .child("◆"),
+                )
+                .child(div().w(px(42.0)).h(px(1.0)).bg(theme.border)),
         )
         .child(
             div()
@@ -411,56 +493,48 @@ fn render_chapter_masthead(
         )
 }
 
-/// Embellished rubricated drop cap inspired by the Schuyler Treveris.
+/// Embellished illuminated manuscript drop cap: synchronous two-layer vector
+/// acanthus filigree frame (gold + rubric) paired with native CoreText serif initial.
 fn render_ornamental_drop_cap(letter: String, font: &'static str, theme: Theme) -> impl IntoElement {
     div()
-        .w(px(54.0))
-        .h(px(54.0))
+        .relative()
+        .w(px(64.0))
+        .h(px(64.0))
         .flex_shrink_0()
-        .mt(px(4.0))
-        .p(px(3.0))
-        .rounded(px(4.0))
-        .bg(theme.rubric_soft)
-        .border_1()
-        .border_color(theme.rubric)
+        .mt(px(3.0))
+        .rounded(px(5.0))
+        .bg(theme.bg_surface)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            svg()
+                .data(DROP_CAP_GOLD_SVG)
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(64.0))
+                .h(px(64.0))
+                .text_color(theme.accent),
+        )
+        .child(
+            svg()
+                .data(DROP_CAP_RUBRIC_SVG)
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(64.0))
+                .h(px(64.0))
+                .text_color(theme.rubric),
+        )
         .child(
             div()
-                .relative()
-                .size_full()
-                .rounded(px(2.0))
-                .border_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_center()
-                // Delicate corner ornaments
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(1.0))
-                        .left(px(3.0))
-                        .text_size(px(6.5))
-                        .text_color(theme.rubric)
-                        .child("✦"),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(1.0))
-                        .right(px(3.0))
-                        .text_size(px(6.5))
-                        .text_color(theme.rubric)
-                        .child("✦"),
-                )
-                .child(
-                    div()
-                        .font_family(font)
-                        .text_size(px(36.0))
-                        .line_height(px(36.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.rubric)
-                        .child(letter),
-                ),
+                .font_family(font)
+                .text_size(px(38.0))
+                .line_height(px(38.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.rubric)
+                .child(letter),
         )
 }
 
@@ -513,25 +587,53 @@ fn render_treveris_paragraphs(
 
             let para_id = SharedString::from(format!("treveris-para-{p_idx}"));
 
+            let prose_color = if paragraph_is_red_letter(chapter, verses, typo.red_letter) {
+                theme.rubric
+            } else {
+                theme.text_primary
+            };
+
             let prose_block = if p_idx == 0 && with_drop_cap {
                 if let Some((drop_letter, small_caps, rest)) = split_drop_cap(&joined_text) {
+                    let combined = format!("{small_caps}{rest}");
+                    let (beside_cap, below_cap) =
+                        split_for_drop_cap_wrap(&combined, typo.font_size_px);
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .items_start()
-                        .gap(px(8.0))
-                        .child(render_ornamental_drop_cap(drop_letter, font, theme))
+                        .flex_col()
                         .child(
                             div()
-                                .flex_1()
+                                .w_full()
                                 .min_w_0()
-                                .font_family(font)
-                                .text_size(font_size)
-                                .line_height(line_height)
-                                .text_color(theme.text_primary)
-                                .child(format!("{small_caps}{rest}")),
+                                .flex()
+                                .items_start()
+                                .gap(px(10.0))
+                                .child(render_ornamental_drop_cap(drop_letter, font, theme))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font_family(font)
+                                        .text_size(font_size)
+                                        .line_height(line_height)
+                                        .text_color(prose_color)
+                                        .child(beside_cap),
+                                ),
                         )
+                        .when(!below_cap.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .font_family(font)
+                                    .text_size(font_size)
+                                    .line_height(line_height)
+                                    .text_color(prose_color)
+                                    .child(below_cap),
+                            )
+                        })
                         .into_any_element()
                 } else {
                     div()
@@ -540,7 +642,7 @@ fn render_treveris_paragraphs(
                         .font_family(font)
                         .text_size(font_size)
                         .line_height(line_height)
-                        .text_color(theme.text_primary)
+                        .text_color(prose_color)
                         .child(joined_text)
                         .into_any_element()
                 }
@@ -551,7 +653,7 @@ fn render_treveris_paragraphs(
                     .font_family(font)
                     .text_size(font_size)
                     .line_height(line_height)
-                    .text_color(theme.text_primary)
+                    .text_color(prose_color)
                     .child(format!("\u{2003}{joined_text}"))
                     .into_any_element()
             };
@@ -654,6 +756,12 @@ fn render_classic_paragraphs(
                 .collect::<Vec<_>>()
                 .join("  ");
 
+            let prose_color = if paragraph_is_red_letter(chapter, verses, typo.red_letter) {
+                theme.rubric
+            } else {
+                theme.text_primary
+            };
+
             let para_id = SharedString::from(format!("classic-para-{p_idx}"));
 
             div()
@@ -698,7 +806,7 @@ fn render_classic_paragraphs(
                         .font_family(font)
                         .text_size(font_size)
                         .line_height(line_height)
-                        .text_color(theme.text_primary)
+                        .text_color(prose_color)
                         .child(inline_text),
                 )
         }))
@@ -734,6 +842,14 @@ fn render_verse_by_verse(
             let has_note = state.study.note_for_passage(&v_ref).is_some();
             let is_bm = state.study.is_bookmarked(&v_ref);
             let elem_id = SharedString::from(format!("verse-{verse_num}"));
+
+            let verse_color = if typo.red_letter
+                && is_red_letter_verse(&book_id, ch_num, verse_num)
+            {
+                theme.rubric
+            } else {
+                theme.text_primary
+            };
 
             div()
                 .id(elem_id)
@@ -800,10 +916,84 @@ fn render_verse_by_verse(
                         .font_family(font)
                         .text_size(font_size)
                         .line_height(line_height)
-                        .text_color(theme.text_primary)
+                        .text_color(verse_color)
                         .child(verse.text),
                 )
         }))
+}
+
+/// Subtle manuscript end-of-chapter finial and prev/next navigation.
+fn render_chapter_colophon(
+    theme: Theme,
+    font: &'static str,
+    cx: &mut Context<BibleApp>,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .pt(px(28.0))
+        .mt(px(12.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(14.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(div().w(px(54.0)).h(px(1.0)).bg(theme.border))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.accent)
+                        .child("◆"),
+                )
+                .child(div().w(px(54.0)).h(px(1.0)).bg(theme.border)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(20.0))
+                .child(
+                    div()
+                        .id("colophon-prev-ch")
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .font_family(font)
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            s.bg(theme.bg_surface_hover)
+                                .text_color(theme.text_primary)
+                        })
+                        .on_click(cx.listener(|app, _e, _w, cx| {
+                            app.go_prev_chapter(cx);
+                        }))
+                        .child("← Previous Chapter"),
+                )
+                .child(
+                    div()
+                        .id("colophon-next-ch")
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .font_family(font)
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            s.bg(theme.bg_surface_hover)
+                                .text_color(theme.text_primary)
+                        })
+                        .on_click(cx.listener(|app, _e, _w, cx| {
+                            app.go_next_chapter(cx);
+                        }))
+                        .child("Next Chapter →"),
+                ),
+        )
 }
 
 /// Quiet `Aa` Typesetting & Theme Popover floating below the top-right header.
@@ -1023,6 +1213,66 @@ pub fn render_typography_popover(
                                     cx.notify();
                                 }))
                         })),
+                ),
+        )
+        .child(
+            // Section 4: Red Letter toggle (Words of Christ in rubric crimson)
+            div()
+                .pt(px(10.0))
+                .border_t_1()
+                .border_color(theme.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child("Red Letter"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.text_muted)
+                                .child("Words of Christ in rubric ink"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("toggle-red-letter-btn")
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(999.0))
+                        .border_1()
+                        .border_color(if typo.red_letter {
+                            theme.rubric
+                        } else {
+                            theme.border
+                        })
+                        .bg(if typo.red_letter {
+                            theme.rubric_soft
+                        } else {
+                            theme.bg_app
+                        })
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if typo.red_letter {
+                            theme.rubric
+                        } else {
+                            theme.text_muted
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _e, _w, cx| {
+                            app.state.typography.red_letter = !app.state.typography.red_letter;
+                            cx.notify();
+                        }))
+                        .child(if typo.red_letter { "On" } else { "Off" }),
                 ),
         )
 }

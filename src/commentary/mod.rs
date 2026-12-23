@@ -1022,12 +1022,14 @@ mod tests {
         ));
         let cfg = dir.join("commentary_sources.json");
         let mut m = CommentaryManager::with_paths(Some(cfg.clone()), dir.join("cache"));
-        assert_eq!(m.default_source().unwrap().id, guzik::GUZIK_SOURCE_ID);
+        assert!(m.default_source().is_none(), "commentaries start opt-in");
 
         m.add_source(CommentarySourceConfig::custom("mine", "Mine", "http://127.0.0.1:9/{book}/{chapter}"))
             .unwrap();
-        m.toggle_source(guzik::GUZIK_SOURCE_ID).unwrap();
-        assert_eq!(m.default_source().unwrap().id, "matthew-henry");
+        // Opt in to Enduring Word, then disable it again
+        assert!(m.toggle_source(guzik::GUZIK_SOURCE_ID).unwrap());
+        assert_eq!(m.default_source().unwrap().id, guzik::GUZIK_SOURCE_ID);
+        assert!(!m.toggle_source(guzik::GUZIK_SOURCE_ID).unwrap());
         m.move_source("mine", 0).unwrap();
         assert_eq!(m.default_source().unwrap().id, "mine");
 
@@ -1055,7 +1057,8 @@ mod tests {
         m3.remove_source("mine").unwrap();
         assert!(m3.remove_source("mine").is_err());
         m3.reset_to_defaults().unwrap();
-        assert_eq!(m3.default_source().unwrap().id, guzik::GUZIK_SOURCE_ID);
+        assert!(m3.default_source().is_none());
+        assert_eq!(m3.sources().all()[0].id, guzik::GUZIK_SOURCE_ID);
         let _ = fs::remove_dir_all(&dir);
     }
 }

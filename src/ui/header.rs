@@ -1,7 +1,8 @@
 use crate::models::{AppTab, LanguageCode};
 use crate::state::AppState;
 use crate::ui::BibleApp;
-use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use crate::ui::ornaments::{SWORD_LOGO_BLADE_SVG, SWORD_LOGO_GOLD_SVG, SWORD_LOGO_RUBRIC_SVG};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
 
 /// Calm, minimalist, borderless top bar inspired by fine print readers.
 pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoElement {
@@ -291,12 +292,47 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             div()
-                .text_sm()
-                .text_color(theme.rubric)
-                .child("✦"),
+                .relative()
+                .w(px(26.0))
+                .h(px(26.0))
+                .rounded(px(6.0))
+                .bg(theme.bg_surface)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .data(SWORD_LOGO_BLADE_SVG)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .text_color(theme.text_primary),
+                )
+                .child(
+                    svg()
+                        .data(SWORD_LOGO_GOLD_SVG)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .text_color(theme.accent),
+                )
+                .child(
+                    svg()
+                        .data(SWORD_LOGO_RUBRIC_SVG)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .text_color(theme.rubric),
+                ),
         )
         .child(
             div()

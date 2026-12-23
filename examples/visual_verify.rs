@@ -1,6 +1,5 @@
-use bible_app::commentary::offline_preview;
 use bible_app::models::{AppTab, PassageRef};
-use bible_app::theme::{HighlightColor, ThemeMode};
+use bible_app::theme::ThemeMode;
 use bible_app::ui::BibleApp;
 use bible_app::ui::memorize_session::PracticeStage;
 use gpui::{
@@ -67,21 +66,19 @@ fn main() {
                 });
                 capture(cx, handle, out_dir.join("02_treveris_typography_popover.png")).await;
 
-                // 3. Treveris View with Highlighted Paragraph, Action Bar & Commentary Panel
+                // 3. Treveris View with Commentary Settings & Theological Leanings Info (i) expanded
                 let _ = handle.update(cx, |app, _w, cx| {
                     app.state.typography_popover_open = false;
                     app.state.select_verse(Some(1), false);
-                    app.state
-                        .study
-                        .set_highlight(&PassageRef::verse("GEN", 1, 1), HighlightColor::Gold);
-                    app.state.loaded_commentary = offline_preview("GEN", 1);
-                    app.open_commentary_for_selection(cx);
+                    app.state.commentary_open = true;
+                    app.state.commentary_settings_open = true;
+                    app.state.expanded_commentary_info_id = Some("enduring-word".into());
                     app.snap_animations();
                     cx.notify();
                 });
                 capture(cx, handle, out_dir.join("03_treveris_commentary.png")).await;
 
-                // 4. Deep Ink Dark Treveris + Latin Vulgate (Iohannem 1)
+                // 4. Deep Ink Dark Treveris + Latin Vulgate (Iohannem 1) + Sidebar showing Deuterocanon
                 let _ = handle.update(cx, |app, _w, cx| {
                     app.state.set_theme_mode(ThemeMode::Dark);
                     app.state.commentary_open = false;
@@ -93,15 +90,16 @@ fn main() {
                 });
                 capture(cx, handle, out_dir.join("04_treveris_dark_latin.png")).await;
 
-                // 5. Sepia Theme + Classic Paragraph Style (German Luther 1912)
+                // 5. Sepia Theme + Red Letter (Matthew 6, BSB)
                 let _ = handle.update(cx, |app, _w, cx| {
                     app.state.set_theme_mode(ThemeMode::Sepia);
-                    app.state.typography.style = bible_app::theme::ReadingStyle::ClassicParagraph;
-                    let _ = app.state.bible_repo.switch_translation("deu_l12");
-                    let _ = app.state.navigate_to(PassageRef::chapter("PSA", 23));
+                    app.state.typography.style = bible_app::theme::ReadingStyle::Treveris;
+                    app.state.typography.red_letter = true;
+                    let _ = app.state.bible_repo.switch_translation("BSB");
+                    let _ = app.state.navigate_to(PassageRef::chapter("MAT", 6));
                     cx.notify();
                 });
-                capture(cx, handle, out_dir.join("05_sepia_german_paragraph.png")).await;
+                capture(cx, handle, out_dir.join("05_sepia_red_letter.png")).await;
 
                 // 6. Memorize Dashboard
                 let _ = handle.update(cx, |app, _w, cx| {

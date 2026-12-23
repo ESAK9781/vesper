@@ -92,11 +92,12 @@ pub struct AppState {
     pub library_refreshing: bool,
     pub library_status: Option<String>,
 
-    // Commentary side panel
+    // Commentary side panel (strictly opt-in; no source loaded until enabled in settings)
     pub commentary_manager: Arc<Mutex<CommentaryManager>>,
     pub commentary_open: bool,
     pub commentary_settings_open: bool,
-    pub active_commentary_source_id: String,
+    pub expanded_commentary_info_id: Option<String>,
+    pub active_commentary_source_id: Option<String>,
     pub loaded_commentary: Option<ChapterCommentary>,
     pub commentary_loading: bool,
     pub commentary_error: Option<String>,
@@ -135,8 +136,7 @@ impl AppState {
         let commentary_mgr = CommentaryManager::load_default();
         let active_commentary_source_id = commentary_mgr
             .default_source()
-            .map(|s| s.id.clone())
-            .unwrap_or_else(|| "guzik".into());
+            .map(|s| s.id.clone());
 
         let memorize_store = MemorizeStore::open_default();
         let mut memorize_data = memorize_store.load().unwrap_or_default();
@@ -195,6 +195,7 @@ impl AppState {
             commentary_manager: Arc::new(Mutex::new(commentary_mgr)),
             commentary_open: false,
             commentary_settings_open: false,
+            expanded_commentary_info_id: None,
             active_commentary_source_id,
             loaded_commentary: None,
             commentary_loading: false,

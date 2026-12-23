@@ -160,6 +160,13 @@ fn render_books_body(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .cloned()
         .collect();
 
+    let deut_books: Vec<Book> = state
+        .books()
+        .iter()
+        .filter(|b| b.testament == Testament::Deuterocanon)
+        .cloned()
+        .collect();
+
     let nt_books: Vec<Book> = state
         .books()
         .iter()
@@ -172,6 +179,15 @@ fn render_books_body(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .flex_col()
         .gap(px(16.0))
         .child(render_section("Old Testament", &ot_books, &active_book_id, state, cx))
+        .when(!deut_books.is_empty(), |d| {
+            d.child(render_section(
+                "Deuterocanon",
+                &deut_books,
+                &active_book_id,
+                state,
+                cx,
+            ))
+        })
         .child(render_section("New Testament", &nt_books, &active_book_id, state, cx))
 }
 

@@ -117,7 +117,25 @@ impl BibleApp {
     }
 
     pub fn refresh_commentary_if_needed(&mut self, cx: &mut Context<Self>) {
-        let source_id = self.state.active_commentary_source_id.clone();
+        // Strictly opt-in: never fetch commentary unless the user has enabled a source.
+        let Some(source_id) = self.state.active_commentary_source_id.clone() else {
+            self.state.loaded_commentary = None;
+            self.state.commentary_loading = false;
+            self.state.commentary_error = None;
+            return;
+        };
+        let is_enabled = self
+            .state
+            .commentary_manager
+            .lock()
+            .ok()
+            .and_then(|mgr| mgr.sources().get(&source_id).map(|s| s.enabled))
+            .unwrap_or(false);
+        if !is_enabled {
+            self.state.loaded_commentary = None;
+            self.state.commentary_loading = false;
+            return;
+        }
         let book_id = self.state.current.book_id.clone();
         let chapter = self.state.current.chapter;
 
@@ -470,19 +488,33 @@ impl BibleApp {
                 mgr.sources()
                     .all()
                     .iter()
-                    .map(|s| CommentarySourceItem {
-                        id: s.id.clone(),
-                        name: s.name.clone(),
-                        short_name: s
-                            .name
-                            .split(" — ")
-                            .next()
-                            .unwrap_or(&s.name)
-                            .to_string(),
-                        enabled: s.enabled,
-                        is_custom: s.provider
-                            == crate::commentary::CommentaryProviderKind::CustomJsonUrl,
-                        url_template: s.url_template.clone(),
+                    .map(|s| {
+                        let (fallback_trad, fallback_sum) =
+                            crate::commentary::config::default_theological_info(&s.id);
+                        CommentarySourceItem {
+                            id: s.id.clone(),
+                            name: s.name.clone(),
+                            short_name: s
+                                .name
+                                .split(" — ")
+                                .next()
+                                .unwrap_or(&s.name)
+                                .to_string(),
+                            enabled: s.enabled,
+                            is_custom: s.provider
+                                == crate::commentary::CommentaryProviderKind::CustomJsonUrl,
+                            url_template: s.url_template.clone(),
+                            tradition: if s.tradition.is_empty() {
+                                fallback_trad.into()
+                            } else {
+                                s.tradition.clone()
+                            },
+                            theological_summary: if s.theological_summary.is_empty() {
+                                fallback_sum.into()
+                            } else {
+                                s.theological_summary.clone()
+                            },
+                        }
                     })
                     .collect()
             })
@@ -511,9 +543,14 @@ impl BibleApp {
         CommentaryPanelView {
             width_px,
             focused_reference,
-            active_source_id: self.state.active_commentary_source_id.clone(),
+            active_source_id: self
+                .state
+                .active_commentary_source_id
+                .clone()
+                .unwrap_or_default(),
             sources,
             settings_open: self.state.commentary_settings_open,
+            expanded_info_source_id: self.state.expanded_commentary_info_id.clone(),
             is_loading: self.state.commentary_loading,
             is_offline: self.state.commentary_error.is_some() && cards.is_empty(),
             status_message: self.state.commentary_error.clone(),
@@ -848,6 +885,7 @@ impl Render for BibleApp {
                 let e_settings = entity.clone();
                 let e_select = entity.clone();
                 let e_toggle = entity.clone();
+                let e_info = entity.clone();
                 let e_retry = entity.clone();
 
                 let comm_cbs = CommentaryPanelCallbacks {
@@ -863,7 +901,7 @@ impl Render for BibleApp {
                     })),
                     on_select_source: Some(Rc::new(move |id, _w, cx| {
                         e_select.update(cx, |app, cx| {
-                            app.state.active_commentary_source_id = id;
+                            app.state.active_commentary_source_id = Some(id);
                             app.state.loaded_commentary = None;
                             app.refresh_commentary_if_needed(cx);
                             cx.notify();
@@ -871,8 +909,35 @@ impl Render for BibleApp {
                     })),
                     on_toggle_source_enabled: Some(Rc::new(move |id, _w, cx| {
                         e_toggle.update(cx, |app, cx| {
+                            let mut now_enabled = false;
+                            let mut next_default = None;
                             if let Ok(mut mgr) = app.state.commentary_manager.lock() {
-                                let _ = mgr.toggle_source(&id);
+                                if let Ok(enabled) = mgr.toggle_source(&id) {
+                                    now_enabled = enabled;
+                                }
+                                next_default = mgr.default_source().map(|s| s.id.clone());
+                            }
+                            if now_enabled {
+                                app.state.active_commentary_source_id = Some(id);
+                                app.state.loaded_commentary = None;
+                                app.refresh_commentary_if_needed(cx);
+                            } else if app.state.active_commentary_source_id.as_deref()
+                                == Some(id.as_str())
+                            {
+                                app.state.active_commentary_source_id = next_default;
+                                app.state.loaded_commentary = None;
+                                app.refresh_commentary_if_needed(cx);
+                            }
+                            cx.notify();
+                        });
+                    })),
+                    on_toggle_source_info: Some(Rc::new(move |id, _w, cx| {
+                        e_info.update(cx, |app, cx| {
+                            if app.state.expanded_commentary_info_id.as_deref() == Some(id.as_str())
+                            {
+                                app.state.expanded_commentary_info_id = None;
+                            } else {
+                                app.state.expanded_commentary_info_id = Some(id);
                             }
                             cx.notify();
                         });

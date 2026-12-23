@@ -127,6 +127,12 @@ pub struct TypographySettings {
     pub style: ReadingStyle,
     pub font: ReaderFont,
     pub font_size_px: f32,
+    #[serde(default = "default_true")]
+    pub red_letter: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for TypographySettings {
@@ -135,6 +141,7 @@ impl Default for TypographySettings {
             style: ReadingStyle::Treveris,
             font: ReaderFont::IowanOldStyle,
             font_size_px: 18.5,
+            red_letter: true,
         }
     }
 }
@@ -215,54 +222,54 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
-            bg_app: rgb(0xFBF9F4).into(),
-            bg_sidebar: rgb(0xF4F0E8).into(),
-            bg_header: rgb(0xFBF9F4).into(),
-            bg_surface: rgb(0xFFFFFF).into(),
-            bg_surface_hover: rgb(0xEDE7DC).into(),
-            bg_accent_soft: rgb(0xF1E7D8).into(),
-            border: rgb(0xE6DFD3).into(),
-            text_primary: rgb(0x1E1B18).into(),
-            text_secondary: rgb(0x524C44).into(),
-            text_muted: rgb(0x8C8478).into(),
-            accent: rgb(0x8C5A2B).into(),
-            rubric: rgb(0x9E2A2B).into(),
-            rubric_soft: rgb(0xF6EAE8).into(),
-            success: rgb(0x2E7D52).into(),
-            warning: rgb(0xB7791F).into(),
-            danger: rgb(0xB83B3B).into(),
-            hl_gold: rgb(0xFBF0C4).into(),
-            hl_sage: rgb(0xDDEFE2).into(),
-            hl_sky: rgb(0xDCEBF8).into(),
-            hl_rose: rgb(0xF9E0E4).into(),
-            hl_lavender: rgb(0xEAE2F8).into(),
+            bg_app: rgb(0xF9F5EC).into(),
+            bg_sidebar: rgb(0xF2EBDD).into(),
+            bg_header: rgb(0xF9F5EC).into(),
+            bg_surface: rgb(0xFFFDF8).into(),
+            bg_surface_hover: rgb(0xEBE2D2).into(),
+            bg_accent_soft: rgb(0xF0E5D1).into(),
+            border: rgb(0xE2D8C6).into(),
+            text_primary: rgb(0x201B16).into(),
+            text_secondary: rgb(0x574D40).into(),
+            text_muted: rgb(0x8D8272).into(),
+            accent: rgb(0x9A7034).into(),
+            rubric: rgb(0x8F2424).into(),
+            rubric_soft: rgb(0xF5E8E5).into(),
+            success: rgb(0x2E734B).into(),
+            warning: rgb(0xA66E1D).into(),
+            danger: rgb(0xA83232).into(),
+            hl_gold: rgb(0xFAF0C2).into(),
+            hl_sage: rgb(0xDCECE0).into(),
+            hl_sky: rgb(0xDAE8F4).into(),
+            hl_rose: rgb(0xF6DCE0).into(),
+            hl_lavender: rgb(0xE8E0F4).into(),
         }
     }
 
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            bg_app: rgb(0x151412).into(),
-            bg_sidebar: rgb(0x1B1917).into(),
-            bg_header: rgb(0x151412).into(),
-            bg_surface: rgb(0x22201C).into(),
-            bg_surface_hover: rgb(0x2C2924).into(),
-            bg_accent_soft: rgb(0x382C1F).into(),
-            border: rgb(0x2B2823).into(),
-            text_primary: rgb(0xECE7DF).into(),
-            text_secondary: rgb(0xB5AEA2).into(),
-            text_muted: rgb(0x80796D).into(),
-            accent: rgb(0xD69E63).into(),
-            rubric: rgb(0xD86460).into(),
-            rubric_soft: rgb(0x2D1D1C).into(),
+            bg_app: rgb(0x151311).into(),
+            bg_sidebar: rgb(0x1B1815).into(),
+            bg_header: rgb(0x151311).into(),
+            bg_surface: rgb(0x211E1A).into(),
+            bg_surface_hover: rgb(0x2C2822).into(),
+            bg_accent_soft: rgb(0x362A1C).into(),
+            border: rgb(0x2E2922).into(),
+            text_primary: rgb(0xECE4D6).into(),
+            text_secondary: rgb(0xB6AC9D).into(),
+            text_muted: rgb(0x82786A).into(),
+            accent: rgb(0xC99A58).into(),
+            rubric: rgb(0xCE5E58).into(),
+            rubric_soft: rgb(0x2B1B1A).into(),
             success: rgb(0x52B788).into(),
-            warning: rgb(0xE9B949).into(),
-            danger: rgb(0xE06C6C).into(),
-            hl_gold: rgb(0x4A3F1F).into(),
-            hl_sage: rgb(0x233B2C).into(),
-            hl_sky: rgb(0x20354A).into(),
-            hl_rose: rgb(0x47252C).into(),
-            hl_lavender: rgb(0x35294A).into(),
+            warning: rgb(0xE2B14A).into(),
+            danger: rgb(0xDD6868).into(),
+            hl_gold: rgb(0x473B1C).into(),
+            hl_sage: rgb(0x223829).into(),
+            hl_sky: rgb(0x1E3346).into(),
+            hl_rose: rgb(0x452329).into(),
+            hl_lavender: rgb(0x332747).into(),
         }
     }
 
