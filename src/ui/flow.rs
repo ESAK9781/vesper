@@ -48,6 +48,8 @@ pub struct VerseInk {
     pub numeral: Option<Hsla>,
     /// Colour of the mark after a verse that is being memorized.
     pub memorized: Option<Hsla>,
+    /// Part of a psalm, whose title is centred like the lines after it.
+    pub psalm: bool,
 }
 
 /// Called with the verse that was clicked.
@@ -127,6 +129,29 @@ impl Block {
         self.verses.iter().any(|(_, v)| *v == verse)
     }
 
+    /// A line written from the right, as pieces of one verse and style each.
+    /// GPUI colours text in the order it stands from the left, which would
+    /// mark the wrong words here.
+    fn pieces(&self) -> Vec<Piece<'_>> {
+        let mut cuts: Vec<usize> = (self.verses.iter().map(|v| &v.0))
+            .chain(self.styles.iter().map(|s| &s.0))
+            .flat_map(|range| [range.start, range.end])
+            .chain([0, self.text.len()])
+            .collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        fn at<T: Copy>(ranges: &[(Range<usize>, T)], byte: usize) -> Option<T> {
+            ranges.iter().find(|(range, _)| range.contains(&byte)).map(|(_, value)| *value)
+        }
+        cuts.windows(2)
+            .map(|cut| Piece {
+                text: &self.text[cut[0]..cut[1]],
+                verse: at(&self.verses, cut[0]),
+                style: at(&self.styles, cut[0]).unwrap_or_default(),
+            })
+            .collect()
+    }
+
     fn element(self, id: ElementId, on_verse: Option<&OnVerse>) -> AnyElement {
         let text = StyledText::new(self.text).with_highlights(self.styles);
         let Some(on_verse) = on_verse.cloned() else {
@@ -153,6 +178,12 @@ impl Block {
     }
 }
 
+struct Piece<'a> {
+    text: &'a str,
+    verse: Option<VerseId>,
+    style: HighlightStyle,
+}
+
 /// Sets verses as running text. Prose verses join into one block; every line
 /// of poetry gets its own.
 pub fn blocks<'a>(verses: impl IntoIterator<Item = (&'a Verse, VerseInk)>) -> Vec<Block> {
@@ -172,6 +203,9 @@ pub fn blocks<'a>(verses: impl IntoIterator<Item = (&'a Verse, VerseInk)>) -> Ve
         let mut starts: Vec<(usize, u8)> = verse.lines.clone();
         if starts.first().is_none_or(|(at, _)| *at > 0) {
             starts.insert(0, (0, 0));
+        }
+        if ink.psalm && !verse.lines.is_empty() {
+            starts[0].1 = starts[0].1.max(1);
         }
         for (i, (start, level)) in starts.iter().enumerate() {
             let end = starts.get(i + 1).map_or(verse.text.len(), |next| next.0);
@@ -446,7 +480,7 @@ impl Column {
                     .child(illuminated_initial(letter, cap_size, self.ty.font, self.theme))
                     .child(
                         div().w(px(text_width)).flex_shrink_0().flex().flex_col().children(
-                            beside.into_iter().enumerate().map(|(i, block)| self.row(block, i)),
+                            beside.into_iter().enumerate().map(|(i, block)| self.row(block, i, window)),
                         ),
                     ),
             )
@@ -476,7 +510,7 @@ impl Column {
             .collect();
         let mut out = Vec::new();
         for (i, block) in blocks.into_iter().enumerate() {
-            out.push(self.row(block, first + i));
+            out.push(self.row(block, first + i, window));
             out.extend(after.extract_if(.., |(at, _)| *at == i).map(|(_, insert)| insert));
         }
         out
@@ -513,17 +547,57 @@ impl Column {
         out
     }
 
-    fn row(&self, block: Block, index: usize) -> AnyElement {
+    fn row(&self, block: Block, index: usize, window: &Window) -> AnyElement {
         let id = ElementId::from(SharedString::from(format!("{}-{index}", self.id)));
         let row = div().w_full().min_w_0();
-        let row = if block.level > 0 {
-            row.flex().justify_center().whitespace_nowrap()
-        } else if is_rtl(&block.text) {
-            row.pr(px(block.lead)).flex().justify_end().whitespace_nowrap()
-        } else {
-            row
-        };
-        row.child(block.element(id, self.on_verse.as_ref())).into_any_element()
+        let poetry = block.level > 0;
+        if is_rtl(&block.text) {
+            return row
+                .id(id)
+                .flex()
+                .flex_row_reverse()
+                .whitespace_nowrap()
+                .pr(px(block.lead))
+                .when(poetry, |d| d.justify_center())
+                .children(self.rtl_pieces(&block, window))
+                .into_any_element();
+        }
+        row.when(poetry, |d| d.flex().justify_center().whitespace_nowrap())
+            .child(block.element(id, self.on_verse.as_ref()))
+            .into_any_element()
+    }
+
+    fn rtl_pieces(&self, block: &Block, window: &Window) -> Vec<AnyElement> {
+        let space = text_width(" ", self.ty, window);
+        let spaces = |text: &str| px(text.chars().count() as f32 * space);
+        (block.pieces().into_iter().enumerate())
+            .map(|(i, Piece { text, verse, style })| {
+                // Spaces at the edges could end up on the wrong side.
+                let word = text.trim();
+                let (before, after) = match text.split_once(word) {
+                    Some(around) if !word.is_empty() => around,
+                    _ => (text, ""),
+                };
+                let whole = 0..word.len();
+                let text_style = HighlightStyle { background_color: None, ..style };
+                let shown = StyledText::new(word.to_string()).with_highlights([(whole, text_style)]);
+                let on_verse = self.on_verse.clone().zip(verse);
+                div()
+                    .id(i)
+                    .flex_shrink_0()
+                    .pr(spaces(before))
+                    .pl(spaces(after))
+                    .when_some(style.background_color, |d, color| d.bg(color))
+                    .when_some(on_verse, |d, (on_verse, verse)| {
+                        d.cursor_pointer().on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            on_verse(verse, window, cx);
+                        })
+                    })
+                    .child(shown)
+                    .into_any_element()
+            })
+            .collect()
     }
 }
 
@@ -761,6 +835,33 @@ mod tests {
         assert_eq!(words.line_starts(70.0, 0.0), [6, 9]);
         assert_eq!(words.line_starts(70.0, 20.0), [3, 9]);
         assert!(words.line_starts(500.0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_line_from_the_right_falls_into_pieces_of_one_verse_and_style() {
+        let ink = VerseInk { numeral: Some(gpui::blue()), ..Default::default() };
+        let set = blocks([(&verse(1, "אחד שנים"), ink), (&verse(2, "שלשה"), ink)]);
+        let pieces: Vec<_> = set[0].pieces().iter().map(|p| (p.text, p.verse, p.style.color)).collect();
+        assert_eq!(
+            pieces,
+            [
+                ("¹\u{a0}", Some((0, 1)), ink.numeral),
+                ("אחד שנים ", Some((0, 1)), None),
+                ("²\u{a0}", Some((0, 2)), ink.numeral),
+                ("שלשה", Some((0, 2)), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_title_of_a_psalm_belongs_to_the_poem() {
+        let mut v = verse(1, "A Psalm of David. The LORD is my shepherd;");
+        v.lines = vec![(18, 1)];
+        let levels = |psalm| {
+            let set = blocks([(&v, VerseInk { psalm, ..Default::default() })]);
+            set.iter().map(|b| b.level).collect::<Vec<_>>()
+        };
+        assert_eq!((levels(true), levels(false)), (vec![1, 1], vec![0, 1]));
     }
 
     #[test]

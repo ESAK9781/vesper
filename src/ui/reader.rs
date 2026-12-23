@@ -121,6 +121,8 @@ impl Turn {
 struct Dropdown {
     verses: (u16, u16),
     open: AnimatedValue,
+    /// Has been drawn at its full height.
+    settled: bool,
 }
 
 /// Called with the translation alongside that was tapped, if it was one, and
@@ -168,9 +170,11 @@ impl ReaderPage {
             self.drops.extend(wanted.map(|verses| Dropdown {
                 verses,
                 open: AnimatedValue::new(0.0, UNFOLDING, Easing::EaseOutCubic),
+                settled: false,
             }));
         }
         for drop in &mut self.drops {
+            drop.settled = drop.open.current() >= 1.0;
             let target = if wanted == Some(drop.verses) { 1.0 } else { 0.0 };
             if at_once {
                 drop.open.snap(target);
@@ -545,12 +549,12 @@ impl BibleApp {
             let mut unfold = Unfold::new(content, px(width), open);
             if drop.open.is_animating() {
                 window.request_animation_frame();
-                if drop.open.target() > 0.0 {
-                    let (list, phone) = (self.page.list.clone(), sheet.layout.phone);
-                    unfold = unfold.on_placed(move |bounds, window, _| {
-                        keep_above_card(&list, bounds, phone, window);
-                    });
-                }
+            }
+            if drop.open.target() > 0.0 && !drop.settled {
+                let (list, phone) = (self.page.list.clone(), sheet.layout.phone);
+                unfold = unfold.on_placed(move |bounds, window, cx| {
+                    keep_above_card(list, bounds, phone, window, cx);
+                });
             }
             out.push(((sheet.chapter.number, end), unfold.into_any_element()));
         }
@@ -654,19 +658,19 @@ impl BibleApp {
 
 /// Scrolls along while a dropdown opens, so that its foot stays clear of the
 /// verse card, unless that would push the verse itself off the page.
-fn keep_above_card(list: &ListState, drop: Bounds<Pixels>, phone: bool, window: &mut Window) {
+fn keep_above_card(list: ListState, drop: Bounds<Pixels>, phone: bool, window: &mut Window, cx: &mut App) {
     const VERSE_ROOM: f32 = 90.0;
     let card = px(if phone { 236.0 } else { 196.0 });
-    let page = list.viewport_bounds();
-    let hidden = drop.bottom() - (page.bottom() - card);
-    let by = hidden.min(drop.top() - page.top() - px(VERSE_ROOM));
-    if by >= px(1.0) {
-        let list = list.clone();
-        window.on_next_frame(move |window, _| {
+    // The list is busy until it has been laid out.
+    window.defer(cx, move |window, _| {
+        let page = list.viewport_bounds();
+        let hidden = drop.bottom() - (page.bottom() - card);
+        let by = hidden.min(drop.top() - page.top() - px(VERSE_ROOM));
+        if by >= px(1.0) {
             list.scroll_by(by);
             window.refresh();
-        });
-    }
+        }
+    });
 }
 
 /// How a piece of one translation is set.
@@ -816,6 +820,7 @@ impl<'a> PageSheet<'a> {
             },
             red: state.typography.red_letter.then_some(theme.rubric),
             numeral: None,
+            psalm: self.chapter.book_id == "PSA",
             memorized: self.memorized[side.map_or(0, |s| s + 1)]
                 .iter()
                 .any(|key| key.covers_verse(&self.chapter.book_id, chapter, number))
