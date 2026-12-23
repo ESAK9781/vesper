@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vesper
+GenericName=Bible
+Comment=Read, study and memorize Scripture
+Exec=vesper
+Icon=io.github.esak9781.vesper
+Terminal=false
+Categories=Education;Literature;
+Keywords=Bible;Scripture;Prayer;Commentary;
+StartupWMClass=io.github.esak9781.vesper

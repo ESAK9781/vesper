@@ -5,3 +5,5 @@
 .env
 /dist
 /dist-mac
+/dist-linux
+/dist-windows

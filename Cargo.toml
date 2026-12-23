@@ -23,13 +23,21 @@ web-time = "1"
 dirs = "6"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "runtime_shaders"] }
 ureq = { version = "2", features = ["json", "gzip"] }
-
 # Self-update (`src/update.rs`). All of these are already in the tree.
-[target.'cfg(target_os = "macos")'.dependencies]
 base64 = "0.22"
-libc = "0.2"
 ring = "0.17"
 semver = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Icon and version details of `Vesper.exe`; see `build.rs`.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 # Browsers only share memory between threads on cross-origin isolated pages,
 # which GitHub Pages cannot serve, so the web build is single threaded.
