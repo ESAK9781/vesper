@@ -22,7 +22,9 @@ pub const IS_WEB: bool = cfg!(target_family = "wasm");
 pub fn data_dir() -> Option<PathBuf> {
     #[cfg(test)]
     {
-        Some(std::env::temp_dir().join(format!("vesper-test-{}", process_id())))
+        // One for each test, as one of them erases it.
+        let test = std::thread::current().id();
+        Some(std::env::temp_dir().join(format!("vesper-test-{}-{test:?}", process_id())))
     }
     #[cfg(not(any(test, target_family = "wasm")))]
     {

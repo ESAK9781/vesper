@@ -211,7 +211,11 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let bible_repo = DynamicBibleRepository::new(SourceConfig::default());
+        let bible_repo = DynamicBibleRepository::new(SourceConfig {
+            // Tests stay off the network.
+            offline: cfg!(test),
+            ..SourceConfig::default()
+        });
         let prefs = Prefs::load();
         let current = prefs
             .passage
@@ -229,7 +233,7 @@ impl AppState {
         let memorize_store = MemorizeStore::open_default();
         let memorize_data = memorize_store.load().unwrap_or_default();
 
-        Self {
+        let mut state = Self {
             bible_repo,
             expanded_book_id: Some(current.book_id.clone()),
             current,
@@ -268,7 +272,12 @@ impl AppState {
             memorize_filter: MemorizeFilter::All,
             active_practice: None,
             toast_message: None,
+        };
+        // A favourite from before there was a library belongs to it as well.
+        if let Some(favourite) = state.vespers.settings.verse_translation.clone() {
+            state.add_to_library(favourite);
         }
+        state
     }
 
     pub fn books(&self) -> &[Book] {

@@ -87,6 +87,8 @@ icons! {
     Brain => r##"<path d="M5 19V6.5A2.5 2.5 0 0 1 7.5 4H19v13H7.5A2.5 2.5 0 0 0 5 19.5 1.5 1.5 0 0 0 6.5 21H19M9 8.5h6M9 12h4"/>"##,
     Bookmark => r##"<path d="M7 4h10v16l-5-3.8L7 20z"/>"##,
     BookmarkFilled => r##"<path fill="#000" d="M7 4h10v16l-5-3.8L7 20z"/>"##,
+    Star => r##"<path d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>"##,
+    StarFilled => r##"<path fill="#000" d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>"##,
     Candle => r##"<path d="M12 2.5c1.8 2 2.6 3.2 2.6 4.5a2.6 2.6 0 0 1-5.2 0c0-1.3.8-2.5 2.6-4.5zM12 9.5V12M9 12h6v7.5H9zM5.5 20.5h13"/>"##,
     Columns => r##"<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 5v14M6.5 9h2.5M6.5 12h2.5M15 9h2.5M15 12h2.5"/>"##,
     ChevronLeft => r##"<path d="M14.5 5.5L8 12l6.5 6.5"/>"##,
@@ -302,7 +304,7 @@ pub fn switch(on: bool, theme: Theme) -> impl IntoElement {
         .rounded_full()
         .flex()
         .when(on, |d| d.justify_end().bg(theme.rubric))
-        .when(!on, |d| d.bg(theme.border))
+        .when(!on, |d| d.bg(theme.text_muted.opacity(0.45)))
         .child(div().size(px(18.0)).rounded_full().bg(theme.bg_surface))
 }
 

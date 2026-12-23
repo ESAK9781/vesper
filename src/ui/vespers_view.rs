@@ -838,7 +838,7 @@ impl BibleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.change_vespers(|v| v.settings.verse_translation = info, cx);
+        self.set_favourite(info, cx);
         self.load_daily_verse(cx);
         self.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
     }
@@ -929,7 +929,10 @@ impl BibleApp {
                 chosen.as_ref().map_or_else(|| "The translation I’m reading".into(), |t| t.name.clone()),
                 chosen
                     .as_ref()
-                    .map_or_else(|| "Or choose a favourite to use every day".into(), language_name),
+                    .map_or_else(
+                        || "Or choose a favourite, for search as well".into(),
+                        |t| format!("Your favourite · {}", language_name(t)),
+                    ),
                 layout,
                 theme,
             )

@@ -2,6 +2,8 @@
 //! Set VESPER_DATA_DIR so that your own notes and progress stay out of it:
 //!
 //!     VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- out [desktop|phone] [width height]
+//!
+//! With VISUAL_STEPS=settings,memorize only steps with these words are drawn.
 
 use bible_app::bible_api::bundled::bundled_translation;
 use bible_app::models::{AppTab, PassageRef, TranslationInfo};
@@ -165,6 +167,7 @@ fn main() {
     let out_dir = PathBuf::from(args.next().unwrap_or_else(|| "target/visual_verify".into()));
     let only = args.next();
     let size_given: Vec<f32> = args.filter_map(|a| a.parse().ok()).collect();
+    let wanted = std::env::var("VISUAL_STEPS").unwrap_or_default();
     std::fs::create_dir_all(&out_dir).expect("create output dir");
 
     gpui_platform::application()
@@ -195,6 +198,9 @@ fn main() {
                     let handle = opening.await.expect("open hidden window");
                     for (i, (step, act)) in STEPS.iter().enumerate() {
                         handle.update(cx, |app, window, cx| act(app, window, cx)).expect("step");
+                        if !wanted.split(',').any(|w| step.contains(w)) {
+                            continue;
+                        }
                         // Texts arrive in the background; lists measure on the first frame.
                         let mut image = None;
                         for wait in [260, 340] {
