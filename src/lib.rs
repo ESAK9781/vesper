@@ -1,4 +1,5 @@
 pub mod bible_api;
+pub mod commentary;
 pub mod data;
 pub mod memorize;
 pub mod models;
