@@ -15,4 +15,16 @@
     <string name="update_failed">The update didn’t work</string>
     <string name="update">Update</string>
     <string name="later">Later</string>
+
+    <!-- Kinds of reminder, as the phone's settings list them. -->
+    <string name="reminder_vespers">Vespers</string>
+    <string name="reminder_verse">Verse of the day</string>
+    <string name="reminder_memorize">Memorize</string>
+    <string name="reminder_reading">Reading</string>
+    <string name="reminder_streak">Streak</string>
+    <string name="reminder_prayer">Prayer times</string>
+    <plurals name="passages_due">
+        <item quantity="one">One passage is ready to go over.</item>
+        <item quantity="other">%1$d passages are ready to go over.</item>
+    </plurals>
 </resources>

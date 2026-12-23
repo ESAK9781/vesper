@@ -9,4 +9,24 @@
         <item name="android:windowBackground">@color/paper_light</item>
         <item name="android:colorAccent">#8F2424</item>
     </style>
+
+    <!-- The clock to choose the time of a reminder with. -->
+    <style name="Vesper.Clock.Dark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#CE5E58</item>
+        <item name="android:colorBackgroundFloating">#201C19</item>
+        <item name="android:timePickerStyle">@style/Vesper.Clock.Dark.Face</item>
+    </style>
+    <style name="Vesper.Clock.Dark.Face" parent="android:Widget.Material.TimePicker">
+        <item name="android:headerBackground">#2E2823</item>
+        <item name="android:numbersBackgroundColor">#2E2823</item>
+    </style>
+    <style name="Vesper.Clock.Light" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#8F2424</item>
+        <item name="android:colorBackgroundFloating">@color/paper_light</item>
+        <item name="android:timePickerStyle">@style/Vesper.Clock.Light.Face</item>
+    </style>
+    <style name="Vesper.Clock.Light.Face" parent="android:Widget.Material.Light.TimePicker">
+        <item name="android:headerBackground">#8F2424</item>
+        <item name="android:numbersBackgroundColor">#E9DFCF</item>
+    </style>
 </resources>
