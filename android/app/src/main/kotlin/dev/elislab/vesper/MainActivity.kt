@@ -130,6 +130,10 @@ class MainActivity : ComponentActivity() {
         overScrollMode = WebView.OVER_SCROLL_NEVER
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
+        // Vesper answers a long press itself. Android would select the page,
+        // with handles, a menu and a buzz.
+        isHapticFeedbackEnabled = false
+        setOnLongClickListener { true }
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

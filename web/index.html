@@ -22,6 +22,13 @@
     .light { --paper: #F3ECE0; --ink: #201B16; --rubric: #8F2424; --muted: #887C6B; }
     html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--paper); }
     body { position: fixed; inset: 0; }
+    /* Vesper draws its own page and shows itself what is touched or selected.
+       It sets the cursor on the body, so with the cursor of a button a browser
+       on a phone would take the whole page for the button and flash it blue. */
+    html { -webkit-tap-highlight-color: transparent; }
+    body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    /* The hidden field that typing and pasting go through. */
+    textarea { user-select: text; -webkit-user-select: text; outline: none; }
     #loading {
       position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 18px;
       padding: 24px; text-align: center; background: var(--paper); color: var(--ink); font: 17px/1.5 Georgia, serif;
@@ -30,7 +37,7 @@
     #loading svg { width: 64px; height: 64px; color: var(--rubric); }
     #loading p { margin: 0; color: var(--muted); }
     #loading a { color: var(--rubric); }
-    [data-ready] #loading { opacity: 0; pointer-events: none; }
+    [data-ready] #loading { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .25s ease-out, visibility 0s .25s; }
   </style>
 </head>
 <body>
@@ -52,6 +59,15 @@
         if (event.key === 'vesper-erased' && event.newValue !== null) location.reload();
       });
     } catch {}
+  </script>
+  <script>
+    // A long press selects nothing and opens no menu of the browser's, except
+    // in the field for typing.
+    for (const name of ['selectstart', 'contextmenu', 'dragstart']) {
+      addEventListener(name, (event) => {
+        if (document.documentElement.hasAttribute('data-ready') && event.target.nodeName !== 'TEXTAREA') event.preventDefault();
+      });
+    }
   </script>
   <script type="module">
     const say = (html) => { document.getElementById('loading-text').innerHTML = html; };
