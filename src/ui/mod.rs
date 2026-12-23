@@ -11,6 +11,7 @@ pub mod pager;
 pub mod paintings;
 pub mod panels;
 pub mod reader;
+pub mod reminders;
 pub mod settings;
 pub mod search;
 pub mod sheets;

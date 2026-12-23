@@ -70,6 +70,7 @@ pub struct BibleApp {
     pub(super) turn: Turn,
     /// How many parts of the office are filled in at the top.
     pub(super) office_fill: AnimatedValue,
+    pub reminders: crate::ui::reminders::RemindersPage,
 }
 
 impl BibleApp {
@@ -124,6 +125,7 @@ impl BibleApp {
             tonight: Tonight::default(),
             turn: Turn::default(),
             office_fill: AnimatedValue::for_progress(0.0),
+            reminders: crate::ui::reminders::RemindersPage::new(cx),
         };
         app.begin(cx);
         app

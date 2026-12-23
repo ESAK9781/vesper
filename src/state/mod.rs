@@ -132,16 +132,18 @@ pub enum SettingsTab {
     Commentaries,
     Prayers,
     Vespers,
+    Reminders,
     Data,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         SettingsTab::Reading,
         SettingsTab::Translations,
         SettingsTab::Commentaries,
         SettingsTab::Prayers,
         SettingsTab::Vespers,
+        SettingsTab::Reminders,
         SettingsTab::Data,
     ];
 
@@ -152,6 +154,7 @@ impl SettingsTab {
             SettingsTab::Commentaries => "Commentaries",
             SettingsTab::Prayers => "Prayers",
             SettingsTab::Vespers => "Vespers",
+            SettingsTab::Reminders => "Reminders",
             SettingsTab::Data => "Your data",
         }
     }

@@ -84,7 +84,7 @@ fn side(layout: Layout) -> f32 {
     if layout.phone { 20.0 } else { 26.0 }
 }
 
-fn note(text: impl Into<SharedString>, layout: Layout, theme: Theme) -> Div {
+pub(super) fn note(text: impl Into<SharedString>, layout: Layout, theme: Theme) -> Div {
     div()
         .text_size(layout.small_text())
         .line_height(px(if layout.phone { 19.0 } else { 17.0 }))
@@ -168,6 +168,8 @@ fn section_detail(tab: SettingsTab, state: &AppState) -> String {
             let settings = &state.vespers.settings;
             format!("{} · {}", settings.preset.label(), settings.plan.label())
         }
+        // Known to the page itself; see `render_sections`.
+        SettingsTab::Reminders => String::new(),
         SettingsTab::Data => "Version, and starting over".into(),
     }
 }
@@ -193,10 +195,11 @@ impl BibleApp {
             }
             self.load_catalog(cx);
         }
+        self.enter_reminders(cx);
     }
 
     /// Goes one step back within the settings. Returns whether there was one.
-    pub(super) fn settings_back(&mut self, phone: bool, cx: &mut Context<Self>) -> bool {
+    pub fn settings_back(&mut self, phone: bool, cx: &mut Context<Self>) -> bool {
         let place = &mut self.settings;
         if place.confirming {
             place.confirming = false;
@@ -204,8 +207,9 @@ impl BibleApp {
             place.choosing_language = false;
         } else if place.prayer.is_some() {
             place.prayer = None;
-        } else if phone && !place.sections {
-            place.sections = true;
+        } else if self.reminders.back() {
+        } else if phone && !self.settings.sections {
+            self.settings.sections = true;
         } else {
             return false;
         }
@@ -230,6 +234,7 @@ impl BibleApp {
                 SettingsTab::Commentaries => self.commentaries_page(layout, cx),
                 SettingsTab::Prayers => self.prayers_page(layout, cx),
                 SettingsTab::Vespers => self.vespers_page(layout, cx),
+                SettingsTab::Reminders => self.reminders_page(layout, cx),
                 SettingsTab::Data => self.data_page(layout, cx),
             }
         };
@@ -262,6 +267,12 @@ impl BibleApp {
         )
     }
 
+    /// The pages there are on this device.
+    fn settings_tabs(&self) -> impl Iterator<Item = SettingsTab> + use<> {
+        let reminders = self.reminders.offered();
+        SettingsTab::ALL.into_iter().filter(move |tab| *tab != SettingsTab::Reminders || reminders)
+    }
+
     fn render_settings_tabs(&self, open: SettingsTab, layout: Layout, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
         div()
@@ -276,7 +287,7 @@ impl BibleApp {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .children(SettingsTab::ALL.map(|tab| {
+            .children(self.settings_tabs().map(|tab| {
                 let active = tab == open;
                 div()
                     .id(tab.label())
@@ -310,8 +321,12 @@ impl BibleApp {
         let theme = self.state.theme;
         settings_page("settings-sections", layout)
             .gap(px(8.0))
-            .children(SettingsTab::ALL.map(|tab| {
-                link_row(tab.label(), tab.label(), section_detail(tab, &self.state), layout, theme)
+            .children(self.settings_tabs().map(|tab| {
+                let detail = match tab {
+                    SettingsTab::Reminders => self.reminders.summary(),
+                    _ => section_detail(tab, &self.state),
+                };
+                link_row(tab.label(), tab.label(), detail, layout, theme)
                     .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
                         app.open_overlay(Overlay::Settings(tab), window, cx);
                     }))
@@ -698,7 +713,7 @@ impl BibleApp {
     }
 
     /// On a desktop, the way back within a page. A phone has it in the title.
-    fn back_row(&self, to: &'static str, layout: Layout, cx: &mut Context<Self>) -> Div {
+    pub(super) fn back_row(&self, to: &'static str, layout: Layout, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
         div().flex_shrink_0().px(px(side(layout) - 8.0)).flex().child(
             div()
@@ -1120,6 +1135,7 @@ impl BibleApp {
 
         // Whatever could not be removed is still there, so it is read again.
         self.state = AppState::new();
+        self.start_reminders_over(cx);
         self.settings = SettingsPlace::default();
         let turn = self.search.turn + 1;
         self.search = SearchState::default();
