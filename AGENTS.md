@@ -45,6 +45,8 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
+- `data/vespers/verses.json` and the list of paintings decide who sees what on which day. Replace an entry, never add or remove one or change the order, or every day moves and copies of different versions disagree.
+- `vespers::today()` changes at four in the morning. Use it for anything counted by day, and never the UTC date.
 - Copies of 0.1.0 still read `latest.json`. Its name and form have to stay.
 
 ## Releasing

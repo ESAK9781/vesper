@@ -55,15 +55,43 @@ the text first needs it.
 ## Vespers
 
 `vespers.rs` arranges the day (verse, prayer, psalm, reading, memory, prayer) from the
-settings; `vespers_view.rs` shows it. The verse of the day fills the page over a
+settings, once a day; `vespers_view.rs` shows it. The verse of the day fills the page over a
 painting (`paintings.rs`). The paintings are graded, and shaded in the app, so
 that cream text keeps a contrast of at least 5:1 anywhere on them. Moving on is a
 line at the end of the text, not a bar across the screen.
+
+The office is the same all day, but its names follow the clock (`TimeOfDay`):
+morning, midday or evening psalm. An office, a streak and time spent belong to
+`vespers::today()`, which changes at four in the morning. The verse and the
+painting go by the calendar date alone, so everyone has the same ones.
+
+A timed office keeps to its time as a whole: the reading gets what the other
+parts leave. `data/vespers/chapters.json` has the sections of every chapter with
+their words (made by `scripts/chapter_sections.py`). A reading ends with a
+chapter, unless a break between two sections comes clearly closer to the time. A
+long psalm is spread over days. `plan_verse` and `psalm_verse` keep the place
+within a chapter, and the reader then shows only that part.
+
+`pace.rs` learns how long each kind of part takes the reader, compared with the
+usual time, from the last fifteen times without the odd ones. Parts leafed
+through or left open are not counted.
 
 The schedule lies a page below the verse. `pager.rs` decides what a scroll does
 there: one gesture makes one move, and the momentum after it none. Whatever
 Vespers opens is a detour (`BibleApp::start_detour`): the Read tab keeps its own
 passage and scroll position, on disk as well.
+
+## Activity
+
+`usage.rs` keeps seconds, offices, sessions and chapters by day in `usage.json`,
+on the device only. Time counts while the window is in front and until three
+minutes after the last touch (`Clock`); it is booked before every change of place
+and saved every half minute.
+
+An office, a memorize session or five minutes in Read keep a day. One missed day
+in seven is forgiven and shown as such; today never ends a streak. The tone is
+calm: nothing is lost, nobody is told off. `AppState::streak`, `day_kept` and
+`office_left` answer for the rest of the app.
 
 ## Memorize
 
@@ -117,11 +145,12 @@ code as the desktop.
 | --- | --- |
 | `src/bible_api`, `src/commentary` | texts and their caches |
 | `src/state` | everything the app remembers while running |
-| `src/study`, `src/memorize`, `src/vespers.rs`, `src/prefs.rs` | what is saved |
+| `src/study`, `src/memorize`, `src/vespers.rs`, `src/pace.rs`, `src/usage.rs`, `src/prefs.rs` | what is saved |
 | `src/platform` | files, network and storage on each platform |
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
 | `src/ui/settings.rs` | settings, translations, commentaries, prayers, starting over |
+| `src/ui/activity.rs` | counting time, and the page that shows it |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
 | `web/`, `docs/` | the web app's page and worker; the website |
