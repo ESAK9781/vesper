@@ -18,7 +18,8 @@
   <link rel="preload" href="fonts/EBGaramond-400.ttf" as="fetch" crossorigin>
   <link rel="preload" href="fonts/IBMPlexSans-500.ttf" as="fetch" crossorigin>
   <style>
-    :root { --paper: #F3ECE0; --ink: #201B16; --rubric: #8F2424; --muted: #887C6B; }
+    :root { --paper: #151311; --ink: #ECE4D6; --rubric: #CE5E58; --muted: #82786A; }
+    .light { --paper: #F3ECE0; --ink: #201B16; --rubric: #8F2424; --muted: #887C6B; }
     html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--paper); }
     body { position: fixed; inset: 0; }
     #loading {
@@ -38,14 +39,18 @@
     <p id="loading-text">Opening Vesper…</p>
   </div>
   <script>
-    // Match the paper colour of the reader's last theme so opening doesn't flash.
+    // Vesper is dark unless the reader's last theme was light. Match it, so that
+    // opening doesn't flash.
     try {
-      const paper = localStorage.getItem('vesper-paper');
-      if (paper !== 'light') {
-        const s = document.documentElement.style;
-        s.setProperty('--paper', '#151311'); s.setProperty('--ink', '#ECE4D6'); s.setProperty('--rubric', '#CE5E58');
-        document.querySelector('meta[name=theme-color]').content = '#151311';
+      if (localStorage.getItem('vesper-paper') === 'light') {
+        document.documentElement.classList.add('light');
+        document.querySelector('meta[name=theme-color]').content = '#F3ECE0';
       }
+      // Everything was erased in another tab: what this one still has in memory
+      // must not be saved again.
+      addEventListener('storage', (event) => {
+        if (event.key === 'vesper-erased' && event.newValue !== null) location.reload();
+      });
     } catch {}
   </script>
   <script type="module">
