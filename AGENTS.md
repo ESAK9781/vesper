@@ -41,6 +41,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 
 ## Things that bite
 
+- To try reminders in an emulator, take the clock to just before the time with `adb shell cmd alarm set-time <milliseconds>` (as root) and look at `adb shell dumpsys notification --noredact`. `cmd alarm set-timezone` changes the time zone.
 - The web build is single threaded and cannot block. Await `BibleSource::ensure_*` first, then run the same code as the desktop.
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.

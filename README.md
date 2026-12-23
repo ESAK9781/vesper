@@ -41,7 +41,7 @@ Pushing to `main` publishes the web app and the website.
 
 ### Android
 
-The Android app in `android/` is the web build in a WebView, with a small bridge (`bridge.js`, `MainActivity.kt`) for downloads, which it keeps in files. `scripts/build_android.sh` builds `dist-android/Vesper-unsigned.apk`. It needs what the web build needs, a JDK (17 or later) and `ANDROID_HOME`. To get an installable `Vesper.apk`, also set `ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD_FILE`. For a test build with a throwaway key, run `android/gradlew -p android installDebug` afterwards.
+The Android app in `android/` is the web build in a WebView, with a small bridge (`bridge.js`, `MainActivity.kt`) for downloads, which it keeps in files, and for reminders. `scripts/build_android.sh` builds `dist-android/Vesper-unsigned.apk`. It needs what the web build needs, a JDK (17 or later) and `ANDROID_HOME`. To get an installable `Vesper.apk`, also set `ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD_FILE`. For a test build with a throwaway key, run `android/gradlew -p android installDebug` afterwards.
 
 ## Credits
 
