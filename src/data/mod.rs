@@ -24,9 +24,11 @@ pub struct SampleBibleRepository {
 impl SampleBibleRepository {
     pub fn new() -> Self {
         let translation = TranslationInfo {
+            id: "eng_kjv".into(),
             code: "KJV".into(),
             name: "King James Version (Sample)".into(),
-            language: "en".into(),
+            language: "eng".into(),
+            language_name: "English".into(),
         };
 
         let books = vec![
