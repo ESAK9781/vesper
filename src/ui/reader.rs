@@ -218,6 +218,7 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
 
         div()
             .w_full()
+            .min_w_0()
             .max_w(px(720.0))
             .mx_auto()
             .py(px(36.0))
@@ -262,6 +263,8 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
 
                 div()
                     .id(elem_id)
+                    .w_full()
+                    .min_w_0()
                     .px(px(12.0))
                     .py(px(7.0))
                     .rounded(px(7.0))
@@ -318,6 +321,7 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_base()
                             .line_height(px(27.0))
                             .text_color(theme.text_primary)
@@ -339,6 +343,7 @@ pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
     div()
         .id("reader-pane")
         .flex_1()
+        .min_w_0()
         .h_full()
         .bg(theme.bg_app)
         .overflow_y_scroll()

@@ -736,12 +736,17 @@ fn render_commentary_card(
                 .pt(px(8.0))
                 .border_t_1()
                 .border_color(theme.border)
+                .w_full()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_xs()
                         .text_color(theme.text_muted)
                         .child(card.source_label.clone()),

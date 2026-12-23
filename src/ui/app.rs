@@ -67,6 +67,10 @@ impl BibleApp {
         }
     }
 
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.state.toggle_sidebar();
         self.sidebar_anim.set_target(if self.state.sidebar_open {
@@ -75,6 +79,20 @@ impl BibleApp {
             0.0
         });
         cx.notify();
+    }
+
+    /// Snaps all panel animations immediately to their current target state.
+    pub fn snap_animations(&mut self) {
+        self.sidebar_anim.snap(if self.state.sidebar_open {
+            SIDEBAR_OPEN_WIDTH
+        } else {
+            0.0
+        });
+        self.commentary_anim.snap(if self.state.commentary_open {
+            COMMENTARY_PANEL_OPEN_WIDTH
+        } else {
+            0.0
+        });
     }
 
     pub fn toggle_commentary_panel(&mut self, cx: &mut Context<Self>) {

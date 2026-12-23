@@ -18,7 +18,12 @@ fn main() {
                 ..Default::default()
             };
 
-            let opening = cx.open_window(options, |_window, cx| cx.new(BibleApp::new));
+            let opening = cx.open_window(options, |window, cx| {
+                let app = cx.new(BibleApp::new);
+                let fh = app.read(cx).focus_handle();
+                window.focus(&fh, cx);
+                app
+            });
             cx.spawn(async move |cx| {
                 if let Err(err) = opening.await {
                     eprintln!("failed to open main window: {err:?}");
