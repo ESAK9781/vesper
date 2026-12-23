@@ -47,6 +47,8 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
+- Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.
+- Everything called through the web page has to be checked for first: a missing function, such as `navigator.vibrate` on an iPhone, stops the whole app.
 - Copies of 0.1.0 still read `latest.json`. Its name and form have to stay.
 
 ## Releasing

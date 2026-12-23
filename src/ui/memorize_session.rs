@@ -1,8 +1,9 @@
 //! The practice screen: a passage above, and below it, always in the same
 //! place, whatever there is to do about it.
 
+use crate::memorize::LearningStage;
 use crate::theme::{DISPLAY_FONT, Theme};
-use crate::ui::animation::{AnimatedValue, Easing};
+use crate::ui::animation::{AnimatedValue, Easing, FLASH, SHAKE, shake};
 use crate::ui::flow::is_rtl;
 use crate::ui::kit::{
     ButtonLook, Icon, Layout, TRANSPARENT, heading, icon, icon_button, primary_button, quiet_button,
@@ -10,7 +11,7 @@ use crate::ui::kit::{
 use crate::ui::memorize_view::render_language_badge;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
-    ParentElement, ScrollHandle, SharedString, Styled, Window, canvas, div, point, prelude::*, px,
+    Hsla, ParentElement, ScrollHandle, SharedString, Styled, Window, canvas, div, point, prelude::*, px,
     relative,
 };
 use std::cell::RefCell;
@@ -24,45 +25,11 @@ const TURN: Duration = Duration::from_millis(240);
 /// The answer to a tap.
 const ANSWER: Duration = Duration::from_millis(200);
 
-/// The five steps to knowing a passage by heart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PracticeStage {
-    Read,
-    Cloze,
-    PhraseOrder,
-    FirstLetter,
-    ReferenceQuiz,
-}
-
-impl PracticeStage {
-    pub const ALL: [PracticeStage; 5] = [
-        PracticeStage::Read,
-        PracticeStage::Cloze,
-        PracticeStage::PhraseOrder,
-        PracticeStage::FirstLetter,
-        PracticeStage::ReferenceQuiz,
-    ];
-
-    pub fn short_label(self) -> &'static str {
-        match self {
-            PracticeStage::Read => "Read",
-            PracticeStage::Cloze => "Blanks",
-            PracticeStage::PhraseOrder => "Phrases",
-            PracticeStage::FirstLetter => "Letters",
-            PracticeStage::ReferenceQuiz => "Quiz",
-        }
-    }
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
-
 /// Everything that can be done on the practice screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PracticeAction {
     Exit,
-    Stage(PracticeStage),
+    Stage(LearningStage),
     /// One of the answers offered.
     Choose(usize),
     /// A letter, typed or tapped.
@@ -85,6 +52,10 @@ pub enum Look {
     Hidden,
     /// Hidden, and asked for right now.
     Current,
+    /// Not known, and to be typed now to go on.
+    Again,
+    /// Shown only to tell which passage is meant.
+    Cue,
     /// Filled in by the learner.
     Right,
     /// Typed or placed by the learner: part of the text again.
@@ -96,20 +67,13 @@ pub enum Look {
 /// Pieces that stay together on a line, such as a word and its comma.
 pub type Unit = Vec<(String, Look)>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OptionView {
-    pub label: String,
-    /// Known once answered: whether this is the right one, or the wrong one chosen.
-    pub verdict: Option<bool>,
-}
-
 /// What the learner works with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tray {
     /// Nothing but moving on.
     Next,
     Options {
-        options: Vec<OptionView>,
+        options: Vec<String>,
         /// Whole lines rather than single words.
         lines: bool,
         /// Which question of the exercise this is.
@@ -122,14 +86,28 @@ pub enum Tray {
     },
 }
 
+/// The answer to a mistake, shown right above the keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissedView {
+    pub answer: String,
+    /// What to do about it.
+    pub then: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExerciseView {
+    /// The reference or name, which stands above the text.
+    pub heading: Vec<Unit>,
+    /// Which part of a long text this is.
+    pub part: Option<String>,
+    /// The words before a later part.
+    pub lead: Option<String>,
     pub passage: Vec<Unit>,
-    /// Where the passage is from, unless that is the question.
+    /// The translation or version.
     pub caption: Option<String>,
     pub hint: String,
     /// What was just missed, shown in place of the hint.
-    pub missed: Option<String>,
+    pub missed: Option<MissedView>,
     pub counter: Option<String>,
     pub tray: Tray,
     /// Label of the button that gives the answer.
@@ -214,15 +192,22 @@ pub struct MemorizeSessionView {
     /// Empty while it would give the answer away.
     pub title: String,
     pub language_badge: String,
-    pub stage: PracticeStage,
+    pub stage: LearningStage,
     /// Stages below this one are done.
-    pub reached: PracticeStage,
+    pub reached: LearningStage,
     pub content: SessionContentView,
     /// Changes whenever something else is shown.
     pub turn: u64,
-    /// Counts wrong letters, each of which shakes the word.
-    pub slips: usize,
+    /// Counts mistakes, each of which shakes the passage.
+    pub mistakes: usize,
+    /// The last one was only just made, and nothing is taken for an answer.
+    pub pausing: bool,
+    /// Its red is still fading.
+    pub fresh_mistake: bool,
+    /// The key it was made with.
+    pub wrong_key: Option<char>,
     pub follow: Follow,
+    pub reduce_motion: bool,
 }
 
 fn on_click(on: &OnPractice, action: PracticeAction) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -244,6 +229,47 @@ fn appear(
     )
 }
 
+/// Throws the passage from side to side after a mistake: hard on a phone,
+/// where the eyes are on the keys, and slightly on a desktop.
+fn shaking(card: Div, view: &MemorizeSessionView) -> AnyElement {
+    if view.mistakes == 0 {
+        return card.into_any_element();
+    }
+    let reach = if view.layout.phone { 11.0 } else { 4.0 };
+    card.relative()
+        .with_animation(
+            SharedString::from(format!("shake-{}-{}", view.turn, view.mistakes)),
+            Animation::new(SHAKE),
+            move |d, t| d.left(px(shake(t) * reach)),
+        )
+        .into_any_element()
+}
+
+/// Colours something red at a mistake, and lets it fade to `rest`. If the
+/// system asks for less movement, it stays red while the mistake is new.
+fn flashing(
+    element: Div,
+    name: &str,
+    view: &MemorizeSessionView,
+    rest: Hsla,
+    theme: Theme,
+) -> AnyElement {
+    let strong = if view.layout.phone { theme.danger.blend(gpui::black().opacity(0.18)) } else { rest.blend(theme.danger.opacity(0.3)) };
+    if view.pausing && view.reduce_motion {
+        return element.bg(strong).into_any_element();
+    }
+    if !view.fresh_mistake {
+        return element.bg(rest).into_any_element();
+    }
+    element
+        .with_animation(
+            SharedString::from(format!("{name}-{}-{}", view.turn, view.mistakes)),
+            Animation::new(FLASH).with_easing(|t| Easing::EaseInOutCubic.apply(t)),
+            move |d, t| d.bg(strong.opacity(1.0 - t).blend(rest.opacity(t))),
+        )
+        .into_any_element()
+}
+
 pub fn render_memorize_session(
     view: &MemorizeSessionView,
     theme: Theme,
@@ -262,7 +288,7 @@ pub fn render_memorize_session(
 
     let (main, tray) = match &view.content {
         SessionContentView::Exercise(exercise, result) => (
-            render_passage_card(view, exercise, theme).into_any_element(),
+            shaking(render_passage_card(view, exercise, theme), view),
             Some(render_tray(view, exercise, result.as_ref(), theme, on)),
         ),
         SessionContentView::Complete { was_daily, items, right_pct, streak_days } => (
@@ -366,10 +392,10 @@ fn render_header(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
         )
 }
 
-/// The five steps, each with a line that is filled once it is behind.
+/// The six steps, each with a line that is filled once it is behind.
 fn render_stages(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> impl IntoElement {
     let settled = matches!(&view.content, SessionContentView::Exercise(_, Some(_)));
-    div().w_full().flex().gap(px(6.0)).children(PracticeStage::ALL.map(|stage| {
+    div().w_full().flex().gap(px(if view.layout.phone { 4.0 } else { 6.0 })).children(LearningStage::ALL.map(|stage| {
         let active = stage == view.stage;
         let done = stage.index() < view.reached.index();
         div()
@@ -388,7 +414,7 @@ fn render_stages(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
                     .hover(move |s| s.text_color(theme.rubric))
                     .on_click(on_click(on, PracticeAction::Stage(stage)))
             })
-            .child(div().flex_1().flex().items_center().child(stage.short_label()))
+            .child(div().flex_1().flex().items_center().whitespace_nowrap().child(stage.label()))
             .child(div().w_full().h(px(3.0)).rounded_full().bg(if active {
                 theme.rubric
             } else if done {
@@ -403,7 +429,15 @@ fn render_passage_card(
     view: &MemorizeSessionView,
     exercise: &ExerciseView,
     theme: Theme,
-) -> impl IntoElement {
+) -> Div {
+    let label = |text: &str| {
+        div()
+            .text_size(view.layout.small_text())
+            .text_color(theme.text_muted)
+            .child(text.to_string())
+    };
+    let rtl = (exercise.heading.iter().chain(&exercise.passage).flatten()).any(|(text, _)| is_rtl(text));
+    let heading = !exercise.heading.is_empty() || exercise.part.is_some();
     div()
         .w_full()
         .p(px(if view.layout.phone { 18.0 } else { 26.0 }))
@@ -413,24 +447,49 @@ fn render_passage_card(
         .border_color(theme.border)
         .flex()
         .flex_col()
-        .gap(px(14.0))
-        .child(render_passage(view, &exercise.passage, theme))
-        .when_some(exercise.caption.clone(), |d, caption| {
+        .gap(px(12.0))
+        .when(heading, |d| {
             d.child(
                 div()
-                    .text_size(view.layout.small_text())
-                    .text_color(theme.text_muted)
-                    .child(caption),
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .when(!exercise.heading.is_empty(), |d| {
+                        d.child(render_passage(view, &exercise.heading, true, rtl, theme))
+                    })
+                    .children(exercise.part.as_deref().map(label)),
             )
         })
+        .children(exercise.lead.as_ref().map(|lead| {
+            div()
+                .w_full()
+                .font_family(DISPLAY_FONT)
+                .italic()
+                .text_size(px(17.0))
+                .line_height(px(24.0))
+                .text_color(theme.text_muted)
+                .when(is_rtl(lead), |d| d.text_right())
+                .child(format!("… {lead}"))
+        }))
+        .child(render_passage(view, &exercise.passage, false, rtl, theme))
+        .children(exercise.caption.as_deref().map(label))
 }
 
-fn render_passage(view: &MemorizeSessionView, units: &[Unit], theme: Theme) -> AnyElement {
-    let rtl = units.iter().flatten().any(|(text, _)| is_rtl(text));
+/// The heading is centred and a little larger than the text under it.
+fn render_passage(
+    view: &MemorizeSessionView,
+    units: &[Unit],
+    heading: bool,
+    rtl: bool,
+    theme: Theme,
+) -> AnyElement {
     let base = div()
         .w_full()
         .font_family(DISPLAY_FONT)
-        .text_size(px(TEXT_SIZE))
+        .text_size(px(if heading { TEXT_SIZE + 2.0 } else { TEXT_SIZE }))
+        .when(heading, |d| d.font_weight(FontWeight::SEMIBOLD))
         .line_height(px(LINE_HEIGHT));
     if !rtl && units.iter().flatten().all(|(_, look)| *look == Look::Plain) {
         let words: Vec<String> =
@@ -438,13 +497,17 @@ fn render_passage(view: &MemorizeSessionView, units: &[Unit], theme: Theme) -> A
         return base.child(words.join(" ")).into_any_element();
     }
     let turn = view.turn as usize;
-    let mut number = 0;
+    // Apart from those of the heading.
+    let mut number = if heading { 0 } else { 1000 };
     base.flex()
+        .when(heading, |d| d.justify_center())
         .flex_wrap()
         .when(rtl, |d| d.flex_row_reverse())
         .gap_x(px(5.5))
         .children(units.iter().map(|unit| {
-            div().flex().max_w_full().when(rtl, |d| d.flex_row_reverse()).children(unit.iter().map(
+            // Numbers run from left to right in every script.
+            let reversed = unit.iter().any(|(text, _)| is_rtl(text));
+            div().flex().max_w_full().when(reversed, |d| d.flex_row_reverse()).children(unit.iter().map(
                 |(text, look)| {
                     number += 1;
                     render_piece(view, text, *look, turn, number, theme)
@@ -476,26 +539,25 @@ fn render_piece(
             .child(text)
             .child(line(theme.text_muted.opacity(0.45)))
             .into_any_element(),
-        Look::Current => {
-            let slips = view.slips;
-            let word = div()
-                .relative()
-                .rounded(px(5.0))
-                .bg(if slips > 0 { theme.hl_rose } else { theme.rubric_soft })
-                .text_color(TRANSPARENT)
-                .child(text)
-                .child(line(theme.rubric))
-                .child(view.follow.marker(number));
-            if slips == 0 {
-                return word.into_any_element();
-            }
-            word.with_animation(
-                ("slip", slips),
-                Animation::new(Duration::from_millis(260)),
-                |d, t| d.left(px((t * std::f32::consts::TAU * 2.0).sin() * 4.0 * (1.0 - t))),
-            )
-            .into_any_element()
-        }
+        Look::Cue => div().text_color(theme.text_muted).child(text).into_any_element(),
+        Look::Current => div()
+            .relative()
+            .rounded(px(5.0))
+            .bg(theme.rubric_soft)
+            .text_color(TRANSPARENT)
+            .child(text)
+            .child(line(theme.rubric))
+            .child(view.follow.marker(number))
+            .into_any_element(),
+        Look::Again => div()
+            .relative()
+            .rounded(px(5.0))
+            .bg(theme.hl_rose)
+            .text_color(theme.danger)
+            .child(text)
+            .child(line(theme.danger))
+            .child(view.follow.marker(number))
+            .into_any_element(),
         Look::Settled => appear(div().child(text), id, ANSWER, 5.0).into_any_element(),
         Look::Right => {
             appear(div().text_color(theme.success).child(text), id, ANSWER, 5.0).into_any_element()
@@ -522,55 +584,20 @@ fn render_tray(
     on: &OnPractice,
 ) -> AnyElement {
     let (layout, phone, turn) = (view.layout, view.layout.phone, view.turn as usize);
-    let missed = exercise.missed.is_some();
-    let hint = div()
-        .w_full()
-        .min_h(px(if phone { 44.0 } else { 34.0 }))
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .text_size(layout.ui_text())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(if missed { theme.danger } else { theme.text_secondary })
-                .child(exercise.missed.clone().unwrap_or_else(|| exercise.hint.clone())),
-        )
-        .when_some(exercise.counter.clone(), |d, counter| {
-            d.child(div().flex_shrink_0().text_color(theme.text_muted).child(counter))
-        })
-        .when_some(exercise.help, |d, (label, action)| {
-            d.child(
-                div()
-                    .id("practice-help")
-                    .h(layout.target())
-                    .px(px(8.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .rounded(px(8.0))
-                    .text_color(theme.text_primary)
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(theme.rubric))
-                    .on_click(on_click(on, action))
-                    .child(label),
-            )
-        });
+    let hint = render_hint(view, exercise, theme, on);
     let next = |label: &'static str| {
         primary_button("practice-next", label, layout, theme).on_click(on_click(on, PracticeAction::Next))
     };
 
-    let options = |options: &[OptionView], lines: bool, step: usize| {
+    let options = |options: &[String], lines: bool, step: usize| {
         appear(
             div()
                 .w_full()
                 .flex()
                 .flex_wrap()
                 .gap(px(8.0))
-                .children(options.iter().enumerate().map(|(i, option)| {
-                    render_option(option, i, options.len(), lines, layout, theme, on)
+                .children(options.iter().enumerate().map(|(i, label)| {
+                    render_option(label, i, options.len(), lines, layout, theme, on)
                 })),
             SharedString::from(format!("options-{turn}-{step}")),
             ANSWER,
@@ -591,7 +618,7 @@ fn render_tray(
             }
             Tray::Letters { keys, always } => column
                 .child(hint)
-                .when(phone || *always, |d| d.child(render_keys(keys, phone, theme, on))),
+                .when(phone || *always, |d| d.child(render_keys(view, keys, theme, on))),
         }
         .into_any_element();
     };
@@ -636,17 +663,83 @@ fn render_tray(
         )
         .when(!result.all_right, |d| d.child(next("Next")));
     column
-        // The right answer of a quiz is among the answers offered.
-        .map(|d| match &exercise.tray {
-            Tray::Options { options: list, lines, step } => d.child(options(list, *lines, *step)),
-            _ => d,
-        })
         .child(appear(summary, ("practice-result", turn), ANSWER, 8.0))
         .into_any_element()
 }
 
+/// The line above the answers: what to do or, after a mistake, what would have
+/// been right. It is never less high, so that the keys stay where they are.
+fn render_hint(
+    view: &MemorizeSessionView,
+    exercise: &ExerciseView,
+    theme: Theme,
+    on: &OnPractice,
+) -> AnyElement {
+    let layout = view.layout;
+    let row = div()
+        .w_full()
+        .min_h(px(if layout.phone { 46.0 } else { 36.0 }))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .text_size(layout.ui_text());
+    let counter = exercise.counter.clone().map(|c| {
+        div().flex_shrink_0().text_color(theme.text_muted).child(c)
+    });
+    if let Some(missed) = &exercise.missed {
+        // Easy to read on the flash as well as on what is left of it.
+        let ink = if view.pausing && layout.phone { gpui::white() } else { theme.danger };
+        let row = row
+            .px(px(12.0))
+            .py(px(4.0))
+            .rounded(px(9.0))
+            .text_color(ink)
+            .child(icon(Icon::Close, 16.0, ink))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(DISPLAY_FONT)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(if missed.answer.chars().count() > 24 { 17.0 } else { 22.0 }))
+                    .line_height(px(25.0))
+                    .child(missed.answer.clone()),
+            )
+            .children(missed.then.clone().map(|then| div().flex_shrink_0().child(then)))
+            .children(counter.filter(|_| missed.then.is_none()));
+        return flashing(row, "missed", view, theme.hl_rose, theme);
+    }
+    row.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_color(theme.text_secondary)
+            .child(exercise.hint.clone()),
+    )
+    .children(counter)
+    .when_some(exercise.help, |d, (label, action)| {
+        d.child(
+            div()
+                .id("practice-help")
+                .h(layout.target())
+                .px(px(8.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .rounded(px(8.0))
+                .text_color(theme.text_primary)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(theme.rubric))
+                .on_click(on_click(on, action))
+                .child(label),
+        )
+    })
+    .into_any_element()
+}
+
 fn render_option(
-    option: &OptionView,
+    label: &str,
     index: usize,
     count: usize,
     lines: bool,
@@ -655,7 +748,6 @@ fn render_option(
     on: &OnPractice,
 ) -> impl IntoElement {
     let phone = layout.phone;
-    let answered = option.verdict.is_some();
     // Two to a row for words on a phone, and for lines on a desktop.
     let width = match (phone, lines) {
         (true, true) => px(300.0),
@@ -677,17 +769,9 @@ fn render_option(
         .gap(px(8.0))
         .text_size(px(if lines { 16.0 } else { 18.0 }))
         .line_height(px(21.0))
-        .map(|d| match option.verdict {
-            None => d.quiet_look(theme).on_click(on_click(on, PracticeAction::Choose(index))),
-            Some(right) => d
-                .font_family(DISPLAY_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .border_1()
-                .bg(if right { theme.hl_sage } else { theme.hl_rose })
-                .border_color(if right { theme.success } else { theme.danger })
-                .text_color(if right { theme.success } else { theme.danger }),
-        })
-        .when(!phone && !answered && count > 1, |d| {
+        .quiet_look(theme)
+        .on_click(on_click(on, PracticeAction::Choose(index)))
+        .when(!phone && count > 1, |d| {
             d.child(
                 div()
                     .flex_shrink_0()
@@ -701,15 +785,19 @@ fn render_option(
                 .flex_1()
                 .min_w_0()
                 .when(!lines, |d| d.text_center())
-                .when(lines && is_rtl(&option.label), |d| d.text_right())
-                .child(option.label.clone()),
+                .when(lines && is_rtl(label), |d| d.text_right())
+                .child(label.to_string()),
         )
-        .when(option.verdict == Some(true), |d| d.child(icon(Icon::Check, 16.0, theme.success)))
-        .when(option.verdict == Some(false), |d| d.child(icon(Icon::Close, 15.0, theme.danger)))
 }
 
 /// Letter keys for screens without a keyboard, or with another alphabet.
-fn render_keys(keys: &[Vec<char>], phone: bool, theme: Theme, on: &OnPractice) -> impl IntoElement {
+fn render_keys(
+    view: &MemorizeSessionView,
+    keys: &[Vec<char>],
+    theme: Theme,
+    on: &OnPractice,
+) -> impl IntoElement {
+    let phone = view.layout.phone;
     div()
         .w_full()
         .flex()
@@ -717,11 +805,13 @@ fn render_keys(keys: &[Vec<char>], phone: bool, theme: Theme, on: &OnPractice) -
         .gap(px(6.0))
         .children(keys.iter().map(|row| {
             div().w_full().flex().justify_center().gap(px(4.0)).children(row.iter().map(|&letter| {
+                let wrong = view.wrong_key == Some(letter);
                 div()
                     .id(("letter", letter as usize))
                     .flex_1()
                     .max_w(px(if phone { 36.0 } else { 44.0 }))
                     .h(px(46.0))
+                    .relative()
                     .rounded(px(7.0))
                     .bg(theme.bg_surface)
                     .border_1()
@@ -729,6 +819,10 @@ fn render_keys(keys: &[Vec<char>], phone: bool, theme: Theme, on: &OnPractice) -
                     .flex()
                     .items_center()
                     .justify_center()
+                    .when(wrong, |d| {
+                        let glow = div().absolute().inset_0().rounded(px(6.0));
+                        d.child(flashing(glow, "key", view, theme.bg_surface, theme))
+                    })
                     .text_size(px(19.0))
                     .text_color(theme.text_primary)
                     .cursor_pointer()
@@ -798,16 +892,4 @@ fn render_complete(
                         .on_click(on_click(on, PracticeAction::Exit)),
                 ),
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn practice_stages_ordered() {
-        for (i, stage) in PracticeStage::ALL.iter().enumerate() {
-            assert_eq!(stage.index(), i);
-        }
-    }
 }

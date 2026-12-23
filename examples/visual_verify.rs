@@ -7,13 +7,13 @@
 //! VESPER_PAPER=light, sepia or dark draws them on that paper.
 
 use bible_app::bible_api::bundled::bundled_translation;
-use bible_app::memorize::add_verse_to_deck;
+use bible_app::memorize::{LearningStage, add_verse_to_deck};
 use bible_app::models::{AppTab, LanguageCode, PassageRef, Testament, TranslationInfo};
 use bible_app::parallel::ParallelMode;
 use bible_app::state::{ActiveExercise, Overlay, SettingsTab, SidebarTab};
 use bible_app::theme::{HighlightColor, ReadingStyle, ThemeMode};
 use bible_app::ui::BibleApp;
-use bible_app::ui::memorize_session::{PracticeAction, PracticeStage};
+use bible_app::ui::memorize_session::PracticeAction;
 use bible_app::ui::pager::Page;
 use bible_app::ui::text_input::InputEvent;
 use gpui::{
@@ -32,7 +32,7 @@ fn fill_deck(app: &mut BibleApp) {
         ("JHN", 3, 16, "John 3:16", "eng", "For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life."),
         ("PSA", 23, 1, "Psalm 23:1", "eng", "The LORD is my shepherd; I shall not want."),
         ("JHN", 1, 1, "ΚΑΤΑ ΙΩΑΝΝΗΝ 1:1", "grc", "Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος."),
-        ("GEN", 1, 1, "בראשית 1:1", "hbo", "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ׃"),
+        ("PSA", 23, 1, "תהילים 23:1", "hbo", "מִזְמוֹר לְדָוִד יְהוָה רֹעִי לֹא אֶחְסָר׃"),
     ] {
         let _ = add_verse_to_deck(
             &mut app.state.memorize_data.deck,
@@ -62,10 +62,7 @@ fn answer(app: &mut BibleApp, right: bool, times: usize, cx: &mut Context<BibleA
                 pick(ex.blanks[blank].options.iter().map(|o| o == ex.answer(blank)).collect())
             }
             ActiveExercise::PhraseOrder(ex) => {
-                pick(ex.options().iter().map(|&i| i == ex.placed.len()).collect())
-            }
-            ActiveExercise::ReferenceQuiz(ex) => {
-                pick((0..4).map(|i| i == ex.question.correct_index).collect())
+                pick(ex.options().iter().map(|o| o.1).collect())
             }
             ActiveExercise::FirstLetter(ex) => {
                 let first = ex.current_word().and_then(|w| w.chars().next()).unwrap();
@@ -75,6 +72,18 @@ fn answer(app: &mut BibleApp, right: bool, times: usize, cx: &mut Context<BibleA
         };
         app.practice_act(action, cx);
     }
+}
+
+/// Opens the Nicene Creed with some of its parts learned.
+fn creed_at(app: &mut BibleApp, learned: usize, joining: bool) {
+    for item in &mut app.state.memorize_data.deck.items {
+        if item.key.canonical_id == "nicene-creed"
+            && let Some(portions) = &mut item.portions
+        {
+            (portions.learned, portions.joining) = (learned, joining);
+        }
+    }
+    app.state.start_practice_single_item("prayer/nicene-creed/eng");
 }
 
 const STEPS: &[Step] = &[
@@ -358,7 +367,7 @@ const STEPS: &[Step] = &[
     ("practice-blanks-result", |app, _, cx| answer(app, true, 99, cx)),
     ("practice-phrases", |app, _, cx| {
         app.state.start_practice_single_item("verse/JHN:3:16/eng");
-        app.practice_act(PracticeAction::Stage(PracticeStage::PhraseOrder), cx);
+        app.practice_act(PracticeAction::Stage(LearningStage::PhraseOrder), cx);
     }),
     ("practice-phrases-wrong", |app, _, cx| {
         answer(app, true, 2, cx);
@@ -368,7 +377,7 @@ const STEPS: &[Step] = &[
     ("practice-phrases-result", |app, _, cx| answer(app, true, 99, cx)),
     ("practice-letters", |app, _, cx| {
         app.state.start_practice_single_item("prayer/lords-prayer/eng");
-        app.practice_act(PracticeAction::Stage(PracticeStage::FirstLetter), cx);
+        app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
         answer(app, true, 8, cx);
         app.practice_act(PracticeAction::Peek, cx);
         answer(app, true, 3, cx);
@@ -379,25 +388,60 @@ const STEPS: &[Step] = &[
     ("practice-letters-result", |app, _, cx| app.practice_act(PracticeAction::ShowRest, cx)),
     ("practice-letters-greek", |app, _, cx| {
         app.state.start_practice_single_item("verse/JHN:1:1/grc");
-        app.practice_act(PracticeAction::Stage(PracticeStage::FirstLetter), cx);
+        app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
         answer(app, true, 3, cx);
     }),
     ("practice-blanks-hebrew", |app, _, cx| {
-        app.state.start_practice_single_item("verse/GEN:1:1/hbo");
+        app.state.start_practice_single_item("verse/PSA:23:1/hbo");
         app.practice_act(PracticeAction::Next, cx);
         answer(app, true, 1, cx);
     }),
-    ("practice-quiz", |app, _, cx| {
-        app.state.start_practice_single_item("verse/PSA:23:1/eng");
-        app.practice_act(PracticeAction::Stage(PracticeStage::ReferenceQuiz), cx);
+    ("practice-letters-hebrew", |app, _, cx| {
+        app.state.start_practice_single_item("verse/PSA:23:1/hbo");
+        app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
+        answer(app, true, 7, cx);
     }),
-    ("practice-quiz-wrong", |app, _, cx| answer(app, false, 1, cx)),
-    ("practice-quiz-wrong-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
-    ("practice-quiz-long", |app, _, cx| {
-        app.state.start_practice_single_item("prayer/lords-prayer/eng");
-        app.practice_act(PracticeAction::Stage(PracticeStage::ReferenceQuiz), cx);
+    ("practice-heart", |app, _, cx| {
+        app.state.start_practice_single_item("verse/JHN:3:16/eng");
+        app.practice_act(PracticeAction::Stage(LearningStage::FromMemory), cx);
+        answer(app, true, 2, cx);
     }),
-    ("practice-quiz-right", |app, _, cx| answer(app, true, 1, cx)),
+    ("practice-heart-on", |app, _, cx| answer(app, true, 14, cx)),
+    ("practice-heart-midway", |app, _, cx| answer(app, false, 1, cx)),
+    ("practice-heart-missed", |_, _, cx| cx.notify()),
+    ("practice-heart-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
+    ("practice-gaps", |app, _, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        app.state.start_practice_single_item("verse/JHN:3:16/eng");
+        app.practice_act(PracticeAction::Stage(LearningStage::ClozeMost), cx);
+        answer(app, true, 1, cx);
+    }),
+    ("practice-gaps-on", |app, _, cx| answer(app, true, 7, cx)),
+    ("practice-reference", |app, _, cx| {
+        app.state.start_practice_single_item("verse/JHN:3:16/eng");
+        app.practice_act(PracticeAction::Stage(LearningStage::PhraseOrder), cx);
+    }),
+    ("practice-creed", |app, _, cx| {
+        app.state.memorize_prayer("nicene-creed", "eng");
+        app.state.start_practice_single_item("prayer/nicene-creed/eng");
+        cx.notify();
+    }),
+    ("practice-creed-part", |app, _, cx| {
+        creed_at(app, 1, false);
+        app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
+        answer(app, true, 6, cx);
+    }),
+    ("practice-creed-joined", |app, _, cx| {
+        creed_at(app, 2, true);
+        app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
+    }),
+    ("practice-creed-gaps", |app, _, cx| app.practice_act(PracticeAction::Stage(LearningStage::ClozeMost), cx)),
+    ("practice-creed-whole", |app, _, cx| {
+        creed_at(app, 6, false);
+        app.practice_act(PracticeAction::Stage(LearningStage::FromMemory), cx);
+        answer(app, true, 150, cx);
+    }),
+    ("practice-creed-whole-midway", |app, _, cx| answer(app, false, 1, cx)),
     ("practice-daily", |app, _, cx| {
         app.state.start_daily_memorize_session();
         cx.notify();

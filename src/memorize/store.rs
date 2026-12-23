@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::platform::{self, fs};
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_VERSION: u32 = 1;
+/// 2: long texts have portions, and the stages are others.
+pub const CURRENT_VERSION: u32 = 2;
 
 /// Everything the memorize tab persists.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,9 +78,16 @@ impl MemorizeStore {
         if raw.trim().is_empty() {
             return Ok(MemorizeData::default());
         }
-        let mut data: MemorizeData = serde_json::from_str(&raw)
-            .with_context(|| format!("parsing {}", self.path.display()))?;
+        let parsed = serde_json::from_str(&raw);
+        if parsed.is_err() {
+            // What is saved next would take its place.
+            let _ = fs::write(self.path.with_extension("unreadable.json"), &raw);
+        }
+        let mut data: MemorizeData =
+            parsed.with_context(|| format!("parsing {}", self.path.display()))?;
         data.deck.name_editions();
+        data.deck.divide();
+        data.version = CURRENT_VERSION;
         Ok(data)
     }
 
@@ -211,6 +219,49 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// `testdata/memorize-0.3.0.json` was written by version 0.3.0.
+    #[test]
+    fn progress_from_before_the_new_stages_is_kept() {
+        use crate::memorize::LearningStage as Stage;
+        const OLD: &str = include_str!("testdata/memorize-0.3.0.json");
+        let path = temp_path("old-stages");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, OLD).unwrap();
+        let store = MemorizeStore::at(&path);
+        let data = store.load().unwrap();
+        let old: serde_json::Value = serde_json::from_str(OLD).unwrap();
+        let old = old["deck"]["items"].as_array().unwrap();
+        assert_eq!((data.deck.len(), old.len()), (10, 10));
+        for (item, old) in data.deck.iter().zip(old) {
+            let mut review = old["review"].clone();
+            review["current_stage"] = serde_json::to_value(item.stage()).unwrap();
+            assert_eq!(item.review, serde_json::from_value(review).unwrap(), "{}", item.key);
+            assert_eq!(old["text"], item.text.as_str());
+        }
+        assert_eq!(data.streak.current, 1);
+
+        let at = |id: &str| {
+            let item = data.deck.iter().find(|i| i.key.storage_id() == id).unwrap();
+            (item.stage(), item.passage().part)
+        };
+        let part = |label: &str| Some(label.to_string());
+        // Long texts at a late stage stay whole, others go on with the first part.
+        assert_eq!(at("prayer/nicene-creed/eng"), (Stage::FromMemory, part("All of it")));
+        assert_eq!(at("prayer/nicene-creed/deu"), (Stage::FirstLetters, part("All of it")));
+        assert_eq!(at("prayer/nicene-creed/lat"), (Stage::PhraseOrder, part("Part 1 of 5")));
+        assert_eq!(at("prayer/apostles-creed/eng"), (Stage::ClozeLight, part("Part 1 of 3")));
+        assert_eq!(at("prayer/st-francis/eng"), (Stage::Read, part("Part 1 of 3")));
+        assert_eq!(at("prayer/glory-be/eng"), (Stage::PhraseOrder, None));
+        assert_eq!(at("prayer/glory-be/lat"), (Stage::PhraseOrder, None));
+        assert_eq!(at("verse/JHN:3:16/eng/KJV"), (Stage::FromMemory, None));
+        assert_eq!(at("verse/JHN:3:17/eng/KJV"), (Stage::FirstLetters, None));
+        assert_eq!(at("verse/JHN:3:18/eng/KJV"), (Stage::Read, None));
+
+        store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap(), data);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn tolerant_of_missing_fields() {
         let path = temp_path("partial");
@@ -221,6 +272,7 @@ mod tests {
         assert_eq!(loaded.streak, DailyStreak::default());
         fs::write(&path, "not json").unwrap();
         assert!(MemorizeStore::at(&path).load().is_err());
+        assert_eq!(fs::read_to_string(path.with_extension("unreadable.json")).unwrap(), "not json");
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

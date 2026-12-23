@@ -66,3 +66,82 @@ pub fn process_id() -> u32 {
         0
     }
 }
+
+/// A short buzz, on devices that can: phones, through the browser.
+pub fn vibrate(_time: std::time::Duration) {
+    #[cfg(target_family = "wasm")]
+    if let Some(window) = web_sys::window() {
+        use wasm_bindgen::{JsCast, JsValue};
+        let navigator = window.navigator();
+        // Not every browser has it.
+        if let Ok(vibrate) = js_sys::Reflect::get(&navigator, &"vibrate".into())
+            && let Some(vibrate) = vibrate.dyn_ref::<js_sys::Function>()
+        {
+            let _ = vibrate.call1(&navigator, &JsValue::from(_time.as_millis() as u32));
+        }
+    }
+}
+
+/// Whether the reader has asked the system for less movement. Linux has no
+/// common setting for it.
+pub fn reduced_motion() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        web_sys::window()
+            .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+            .is_some_and(|query| query.matches())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{CStr, c_char, c_void};
+        #[link(name = "objc")]
+        unsafe extern "C" {
+            fn objc_getClass(name: *const c_char) -> *mut c_void;
+            fn sel_registerName(name: *const c_char) -> *mut c_void;
+            fn objc_msgSend();
+        }
+        type Get = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        type Ask = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
+        let selector = |name: &CStr| unsafe { sel_registerName(name.as_ptr()) };
+        // [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]
+        unsafe {
+            let send = objc_msgSend as unsafe extern "C" fn();
+            let get = std::mem::transmute::<unsafe extern "C" fn(), Get>(send);
+            let ask = std::mem::transmute::<unsafe extern "C" fn(), Ask>(send);
+            let class = objc_getClass(c"NSWorkspace".as_ptr());
+            if class.is_null() {
+                return false;
+            }
+            let workspace = get(class, selector(c"sharedWorkspace"));
+            !workspace.is_null()
+                && ask(workspace, selector(c"accessibilityDisplayShouldReduceMotion"))
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, notify: u32) -> i32;
+        }
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        let mut animated: i32 = 1;
+        let known = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animated).cast(), 0)
+        };
+        known != 0 && animated == 0
+    }
+    #[cfg(not(any(target_family = "wasm", target_os = "macos", windows)))]
+    {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_can_be_asked_about_motion() {
+        // Whatever the answer, it is the same twice.
+        assert_eq!(super::reduced_motion(), super::reduced_motion());
+    }
+}

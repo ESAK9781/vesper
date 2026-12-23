@@ -3,16 +3,17 @@ use crate::commentary::{ChapterCommentary, CommentaryManager};
 use crate::data::BibleRepository;
 use crate::memorize::{
     ActiveSession, ClozeExercise, FirstLetterExercise, FirstLetterOutcome, FreeplayFilter,
-    DeckError, LearningStage, MemorizeData, MemorizeStore, MemoryItem, MemoryItemKey, PhraseOrderExercise,
-    ReferenceQuizExercise, ReviewOutcome, ReviewRating, SessionPlanner, add_prayer_to_deck,
+    DeckError, LearningStage, MemorizeData, MemorizeStore, MemoryItem, MemoryItemKey, Passage,
+    PhraseOrderExercise, ReviewOutcome, ReviewRating, SessionPlanner, add_prayer_to_deck,
     add_verse_to_deck, normalize_language, stages::Tally,
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{ParallelMode, VersePos, counterpart_chapters};
+use crate::platform::time::{Duration, Instant};
 use crate::prefs::Prefs;
 use crate::study::{Favourite, Ribbon, StudyStore, canonical_book_name};
 use crate::theme::{Theme, ThemeMode, TypographySettings};
-use crate::ui::memorize_session::{Follow, PracticeStage};
+use crate::ui::memorize_session::Follow;
 use crate::ui::memorize_view::MemorizeFilter;
 use crate::ui::study_panels::format_passage_ref;
 use crate::vespers::Vespers;
@@ -23,6 +24,10 @@ use std::sync::{Arc, Mutex};
 
 /// Most items in a daily practice session.
 pub const DAILY_ITEMS: usize = 12;
+
+/// After a mistake nothing is taken for an answer for this long, since it was
+/// typed before the mistake was seen.
+pub const MISTAKE_PAUSE: Duration = Duration::from_millis(500);
 
 /// Which panel is active in the left sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -172,7 +177,6 @@ pub enum ActiveExercise {
     Cloze(ClozeExercise),
     PhraseOrder(PhraseOrderExercise),
     FirstLetter(FirstLetterExercise),
-    ReferenceQuiz(ReferenceQuizExercise),
     Complete {
         was_daily: bool,
         items_reviewed: usize,
@@ -190,7 +194,6 @@ impl ActiveExercise {
             ActiveExercise::Cloze(ex) => ex.tally(),
             ActiveExercise::PhraseOrder(ex) => ex.tally(),
             ActiveExercise::FirstLetter(ex) => ex.tally(),
-            ActiveExercise::ReferenceQuiz(ex) => ex.tally(),
         };
         (tally.total > 0).then_some(tally)
     }
@@ -201,7 +204,6 @@ impl ActiveExercise {
             ActiveExercise::Cloze(ex) => ex.current().is_none(),
             ActiveExercise::PhraseOrder(ex) => ex.is_complete(),
             ActiveExercise::FirstLetter(ex) => ex.is_complete(),
-            ActiveExercise::ReferenceQuiz(ex) => ex.is_complete(),
         }
     }
 
@@ -212,7 +214,6 @@ impl ActiveExercise {
             ActiveExercise::Cloze(ex) => ex.blanks.iter().any(|b| b.known == Some(false)),
             ActiveExercise::PhraseOrder(ex) => ex.placed.contains(&Some(false)),
             ActiveExercise::FirstLetter(ex) => ex.known.contains(&false),
-            ActiveExercise::ReferenceQuiz(ex) => ex.is_complete() && !ex.question.is_correct(),
         }
     }
 
@@ -222,7 +223,6 @@ impl ActiveExercise {
             ActiveExercise::Cloze(ex) => ex.show_rest(),
             ActiveExercise::PhraseOrder(ex) => ex.show_rest(),
             ActiveExercise::FirstLetter(ex) => ex.show_rest(),
-            ActiveExercise::ReferenceQuiz(ex) => ex.show_rest(),
         }
     }
 }
@@ -241,19 +241,38 @@ pub struct ActivePracticeState {
     /// The item on screen. The session is already one further once it is answered.
     pub item: Option<MemoryItemKey>,
     pub stage: LearningStage,
+    /// The text asked for. Its item is already further once it is answered.
+    pub passage: Passage,
     pub exercise: ActiveExercise,
     /// The text was looked up, or another exercise left after a mistake.
     pub helped: bool,
     pub result: Option<PracticeResult>,
     /// What was just answered wrongly: the right word or phrase.
     pub missed: Option<String>,
-    /// Wrong letters since the current word was reached.
-    pub slips: usize,
+    /// Mistakes in this exercise, each of which shakes the passage.
+    pub mistakes: usize,
+    /// When the last one was made.
+    pub mistake_at: Option<Instant>,
+    /// The key it was made with.
+    pub wrong_key: Option<char>,
     /// Never the same for two exercises, whatever the session.
     pub turn: u64,
     pub follow: Follow,
     accuracy_sum: f32,
     accuracy_count: usize,
+}
+
+impl ActivePracticeState {
+    /// Whether a mistake was made only just now.
+    pub fn is_pausing(&self) -> bool {
+        self.mistake_at.is_some_and(|at| at.elapsed() < MISTAKE_PAUSE)
+    }
+
+    fn mistake(&mut self, key: Option<char>) {
+        self.mistakes += 1;
+        self.mistake_at = Some(Instant::now());
+        self.wrong_key = key;
+    }
 }
 
 fn next_turn() -> u64 {
@@ -814,11 +833,14 @@ impl AppState {
             session,
             item: None,
             stage: LearningStage::Read,
+            passage: Passage::default(),
             exercise: ActiveExercise::Read,
             helped: false,
             result: None,
             missed: None,
-            slips: 0,
+            mistakes: 0,
+            mistake_at: None,
+            wrong_key: None,
             turn: 0,
             follow: Follow::default(),
             accuracy_sum: 0.0,
@@ -836,7 +858,7 @@ impl AppState {
         practice.helped = false;
         practice.result = None;
         let item = practice.item.as_ref().and_then(|key| self.memorize_data.deck.get(key));
-        if let Some(stage) = item.map(exercise_stage) {
+        if let Some(stage) = item.map(MemoryItem::stage) {
             self.practice_open_stage(stage);
         }
     }
@@ -850,32 +872,24 @@ impl AppState {
             return;
         };
         practice.stage = stage;
-        practice.exercise = build_exercise(item, &deck.items, stage);
+        practice.passage = item.passage();
+        practice.exercise = build_exercise(item, &practice.passage, stage);
         practice.missed = None;
-        practice.slips = 0;
+        practice.mistakes = 0;
+        practice.mistake_at = None;
+        practice.wrong_key = None;
         practice.turn = next_turn();
         practice.follow = Follow::default();
     }
 
     /// Another exercise for the item on screen, chosen by the learner.
-    pub fn practice_select_stage(&mut self, ui_stage: PracticeStage) {
+    pub fn practice_select_stage(&mut self, stage: LearningStage) {
         let Some(practice) = &mut self.active_practice else {
             return;
         };
         if practice.result.is_some() || matches!(practice.exercise, ActiveExercise::Complete { .. }) {
             return;
         }
-        let known = (practice.item.as_ref())
-            .and_then(|key| self.memorize_data.deck.get(key))
-            .map_or(LearningStage::Read, |i| i.review.current_stage);
-        let stage = match ui_stage {
-            PracticeStage::Read => LearningStage::Read,
-            PracticeStage::Cloze if known >= LearningStage::ClozeHeavy => LearningStage::ClozeHeavy,
-            PracticeStage::Cloze => LearningStage::ClozeLight,
-            PracticeStage::PhraseOrder => LearningStage::PhraseOrder,
-            PracticeStage::FirstLetter => LearningStage::FirstLetters,
-            PracticeStage::ReferenceQuiz => LearningStage::ReferenceQuiz,
-        };
         practice.helped |= stage == LearningStage::Read || practice.exercise.has_misses();
         self.practice_open_stage(stage);
     }
@@ -894,13 +908,15 @@ impl AppState {
                 let answer = ex.phrases.get(ex.placed.len()).cloned();
                 (ex.choose(option), answer)
             }
-            ActiveExercise::ReferenceQuiz(ex) => (ex.choose(option), None),
             _ => return false,
         };
         let Some(right) = right else {
             return false;
         };
         practice.missed = answer.filter(|_| !right);
+        if !right {
+            practice.mistake(None);
+        }
         self.practice_settle();
         true
     }
@@ -913,18 +929,12 @@ impl AppState {
         let ActiveExercise::FirstLetter(ex) = &mut practice.exercise else {
             return false;
         };
-        let word = ex.current_word().map(str::to_string);
         if practice.result.is_some() {
             return false;
         }
-        practice.missed = None;
         match ex.handle_char(ch) {
-            FirstLetterOutcome::Matched | FirstLetterOutcome::Completed => practice.slips = 0,
-            FirstLetterOutcome::Shown => {
-                practice.slips = 0;
-                practice.missed = word;
-            }
-            FirstLetterOutcome::Missed => practice.slips += 1,
+            FirstLetterOutcome::Matched | FirstLetterOutcome::Completed => {}
+            FirstLetterOutcome::Missed => practice.mistake(Some(ch)),
             FirstLetterOutcome::Ignored => return false,
         }
         self.practice_settle();
@@ -936,8 +946,6 @@ impl AppState {
         if let Some(practice) = &mut self.active_practice
             && let ActiveExercise::FirstLetter(ex) = &mut practice.exercise
         {
-            practice.missed = ex.current_word().map(str::to_string);
-            practice.slips = 0;
             ex.peek();
             self.practice_settle();
         }
@@ -976,7 +984,6 @@ impl AppState {
             Utc::now(),
             &mut self.memorize_data.streak,
         );
-        practice.slips = 0;
         practice.result = Some(PracticeResult { tally, outcome });
         let _ = self.memorize_store.save(&self.memorize_data);
     }
@@ -990,7 +997,7 @@ impl AppState {
         if matches!(practice.exercise, ActiveExercise::Read) {
             let stage = (practice.item.as_ref())
                 .and_then(|key| self.memorize_data.deck.get(key))
-                .map_or(LearningStage::Read, exercise_stage);
+                .map_or(LearningStage::Read, MemoryItem::stage);
             self.practice_open_stage(stage.max(LearningStage::ClozeLight));
             return;
         }
@@ -1061,48 +1068,24 @@ fn pick(passage: &mut PassageRef, verse: Option<u16>, extend: bool) {
     (passage.verse, passage.verse_end) = (verse, end);
 }
 
-pub fn learning_to_practice_stage(stage: LearningStage) -> PracticeStage {
-    match stage {
-        LearningStage::Read => PracticeStage::Read,
-        LearningStage::ClozeLight | LearningStage::ClozeHeavy => PracticeStage::Cloze,
-        LearningStage::PhraseOrder => PracticeStage::PhraseOrder,
-        LearningStage::FirstLetters => PracticeStage::FirstLetter,
-        LearningStage::ReferenceQuiz => PracticeStage::ReferenceQuiz,
-    }
-}
-
-/// The exercise an item is ready for. Once every stage is passed, the quiz
-/// takes turns with recalling the whole text.
-fn exercise_stage(item: &MemoryItem) -> LearningStage {
-    match item.review.current_stage {
-        LearningStage::ReferenceQuiz if item.review.total_reviews % 2 == 1 => {
-            LearningStage::FirstLetters
-        }
-        stage => stage,
-    }
-}
-
-fn build_exercise(item: &MemoryItem, deck: &[MemoryItem], stage: LearningStage) -> ActiveExercise {
-    let round = item.review.total_reviews;
+fn build_exercise(item: &MemoryItem, passage: &Passage, stage: LearningStage) -> ActiveExercise {
+    let language = &item.key.language;
+    let letters = |by_heart| {
+        ActiveExercise::FirstLetter(FirstLetterExercise::new(passage, language, by_heart))
+    };
     let exercise = match stage {
         LearningStage::Read => return ActiveExercise::Read,
-        LearningStage::ClozeLight | LearningStage::ClozeHeavy => ActiveExercise::Cloze(
-            ClozeExercise::for_stage(&item.text, &item.key.language, stage, round),
+        LearningStage::ClozeLight | LearningStage::ClozeMost => ActiveExercise::Cloze(
+            ClozeExercise::new(passage, language, stage, item.review.total_reviews),
         ),
-        LearningStage::PhraseOrder => ActiveExercise::PhraseOrder(PhraseOrderExercise::new(&item.text)),
-        LearningStage::FirstLetters => ActiveExercise::FirstLetter(
-            FirstLetterExercise::with_language(&item.text, &item.key.language),
-        ),
-        LearningStage::ReferenceQuiz => {
-            // Halved, since only every other round is a quiz at the last stage.
-            ActiveExercise::ReferenceQuiz(ReferenceQuizExercise::new(item, deck, round / 2))
+        LearningStage::PhraseOrder => {
+            ActiveExercise::PhraseOrder(PhraseOrderExercise::new(passage, language))
         }
+        LearningStage::FirstLetters => letters(false),
+        LearningStage::FromMemory => letters(true),
     };
-    // A text too short for the exercise can still be asked for as a whole.
-    if exercise.tally().is_none() {
-        return ActiveExercise::ReferenceQuiz(ReferenceQuizExercise::new(item, deck, round));
-    }
-    exercise
+    // A single word leaves nothing to put in order.
+    if exercise.tally().is_none() { letters(false) } else { exercise }
 }
 
 pub fn format_memory_key_badge(key: &MemoryItemKey) -> String {
@@ -1302,16 +1285,13 @@ mod tests {
                 ex.blanks[i].options.iter().map(|o| o == ex.answer(i)).collect()
             }
             ActiveExercise::PhraseOrder(ex) => {
-                ex.options().iter().map(|&i| i == ex.placed.len()).collect()
-            }
-            ActiveExercise::ReferenceQuiz(ex) => {
-                (0..4).map(|i| i == ex.question.correct_index).collect()
+                ex.options().iter().map(|o| o.1).collect()
             }
             ActiveExercise::FirstLetter(ex) => {
                 let first = ex.current_word().unwrap().chars().next().unwrap();
                 if !right {
-                    state.practice_letter('#');
-                    return state.practice_peek();
+                    assert!(state.practice_letter('0'));
+                    assert!(practice(state).is_pausing() && !practice(state).exercise.is_answered());
                 }
                 assert!(state.practice_letter(first));
                 return;
@@ -1349,7 +1329,7 @@ mod tests {
         assert!(practice(&state).session.reviewed.is_empty());
         answer_all(&mut state, true);
         assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Easy);
-        assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::ClozeHeavy);
+        assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::PhraseOrder);
         state.practice_next();
         assert!(matches!(
             practice(&state).exercise,
@@ -1360,22 +1340,16 @@ mod tests {
     #[test]
     fn every_exercise_is_rated_by_what_was_right() {
         for stage in [
-            PracticeStage::Cloze,
-            PracticeStage::PhraseOrder,
-            PracticeStage::FirstLetter,
-            PracticeStage::ReferenceQuiz,
+            LearningStage::ClozeLight,
+            LearningStage::PhraseOrder,
+            LearningStage::ClozeMost,
+            LearningStage::FirstLetters,
+            LearningStage::FromMemory,
         ] {
             for (right, rating) in [(true, ReviewRating::Easy), (false, ReviewRating::Again)] {
                 let mut state = practising(&["glory-be::eng"]);
                 state.practice_select_stage(stage);
-                let shown = match &practice(&state).exercise {
-                    ActiveExercise::Cloze(_) => PracticeStage::Cloze,
-                    ActiveExercise::PhraseOrder(_) => PracticeStage::PhraseOrder,
-                    ActiveExercise::FirstLetter(_) => PracticeStage::FirstLetter,
-                    ActiveExercise::ReferenceQuiz(_) => PracticeStage::ReferenceQuiz,
-                    other => panic!("{other:?}"),
-                };
-                assert_eq!(shown, stage);
+                assert_eq!(practice(&state).stage, stage);
                 answer_all(&mut state, right);
                 assert_eq!(practice(&state).session.reviewed[0].1, rating, "{stage:?}");
                 assert_eq!(practice(&state).result.as_ref().unwrap().tally.all_right(), right);
@@ -1389,10 +1363,41 @@ mod tests {
     }
 
     #[test]
+    fn a_word_typed_wrong_is_counted_once_and_has_to_be_typed() {
+        let mut state = practising(&["glory-be::eng"]);
+        state.practice_select_stage(LearningStage::FromMemory);
+        answer(&mut state, true);
+        assert!(!practice(&state).is_pausing());
+        for _ in 0..3 {
+            state.practice_letter('0');
+        }
+        let now = practice(&state);
+        assert_eq!((now.mistakes, now.wrong_key), (3, Some('0')));
+        assert!(now.is_pausing());
+        answer_all(&mut state, true);
+        let tally = practice(&state).result.as_ref().unwrap().tally;
+        assert_eq!(tally.right + 1, tally.total);
+    }
+
+    #[test]
+    fn a_long_prayer_goes_on_with_its_next_step_the_same_day() {
+        let mut state = practising(&["nicene-creed::eng"]);
+        assert_eq!(practice(&state).passage.part.as_deref(), Some("Part 1 of 6"));
+        state.practice_next();
+        answer_all(&mut state, true);
+        assert_eq!(practice(&state).passage.part.as_deref(), Some("Part 1 of 6"));
+        state.practice_next();
+        assert_eq!(practice(&state).stage, LearningStage::PhraseOrder);
+        answer_all(&mut state, true);
+        state.practice_next();
+        assert!(matches!(practice(&state).exercise, ActiveExercise::Complete { was_daily: true, .. }));
+    }
+
+    #[test]
     fn looking_at_the_text_first_is_not_knowing_it() {
         let mut state = practising(&["glory-be::eng"]);
         state.practice_next();
-        state.practice_select_stage(PracticeStage::Read);
+        state.practice_select_stage(LearningStage::Read);
         state.practice_next();
         answer_all(&mut state, true);
         assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Hard);
@@ -1400,7 +1405,7 @@ mod tests {
         let mut state = practising(&["glory-be::eng"]);
         state.practice_next();
         answer(&mut state, false);
-        state.practice_select_stage(PracticeStage::ReferenceQuiz);
+        state.practice_select_stage(LearningStage::FromMemory);
         answer_all(&mut state, true);
         assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Hard);
     }
