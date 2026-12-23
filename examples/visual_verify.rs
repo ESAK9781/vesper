@@ -25,6 +25,10 @@ const STEPS: &[Step] = &[
         app.state.select_verse(None, false);
         app.toggle_parallel(w, cx);
     }),
+    ("parallel-shot", |app, _, cx| {
+        app.state.toast_message = None;
+        cx.notify();
+    }),
     ("verse-by-verse", |app, _, cx| {
         app.state.parallel_mode = Some(ParallelMode::VerseByVerse);
         cx.notify();
@@ -43,6 +47,7 @@ const STEPS: &[Step] = &[
         app.go_to(PassageRef::chapter("MAT", 6), cx);
     }),
     ("passages", |app, w, cx| app.open_overlay(Overlay::Passages, w, cx)),
+    ("passages-shot", |app, _, cx| app.set_paper(ThemeMode::Light, cx)),
     ("translations", |app, w, cx| {
         app.set_paper(ThemeMode::Light, cx);
         app.open_overlay(Overlay::Translations, w, cx);
@@ -68,7 +73,12 @@ const STEPS: &[Step] = &[
     ("vespers", |app, w, cx| {
         app.toggle_commentary_panel(cx);
         app.snap_animations();
+        app.state.hide_tab_labels = false;
         app.select_tab(AppTab::Vespers, w, cx);
+    }),
+    ("vespers-shot", |app, _, cx| {
+        app.hang_painting("twilight");
+        cx.notify();
     }),
     ("vespers-latin", |app, w, cx| {
         app.state.hide_tab_labels = false;
@@ -143,7 +153,7 @@ fn main() {
                         handle.update(cx, |app, window, cx| act(app, window, cx)).expect("step");
                         // Texts arrive in the background; lists measure on the first frame.
                         let mut image = None;
-                        for wait in [260, 260] {
+                        for wait in [260, 340] {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             image = cx
                                 .update_window(handle.into(), |_, window, cx| {

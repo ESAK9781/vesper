@@ -42,6 +42,7 @@ static PAINTINGS: &[Painting] = paintings! {
 /// A painting and, once it has arrived, its picture.
 #[derive(Clone)]
 pub struct Backdrop {
+    date: NaiveDate,
     pub painting: &'static Painting,
     image: Option<Arc<Image>>,
 }
@@ -78,27 +79,36 @@ impl Backdrop {
 }
 
 impl BibleApp {
+    /// Shows a painting out of its turn, for the website's pictures.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn hang_painting(&mut self, name: &str) {
+        if let Some(painting) = PAINTINGS.iter().find(|p| p.file.starts_with(name)) {
+            let image = Image::from_bytes(ImageFormat::Webp, painting.bytes.to_vec());
+            self.backdrop = Some(Backdrop { date: super::vespers_view::today(), painting, image: Some(Arc::new(image)) });
+        }
+    }
+
     /// Chooses the day's painting and, on the web, fetches it.
     pub(super) fn load_backdrop(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
         let painting = painting_for(date);
-        if self.backdrop.as_ref().is_some_and(|b| b.painting.file == painting.file) {
+        if self.backdrop.as_ref().is_some_and(|b| b.date == date) {
             return;
         }
         #[cfg(not(target_family = "wasm"))]
         {
             let image = Image::from_bytes(ImageFormat::Webp, painting.bytes.to_vec());
-            self.backdrop = Some(Backdrop { painting, image: Some(Arc::new(image)) });
+            self.backdrop = Some(Backdrop { date, painting, image: Some(Arc::new(image)) });
             cx.notify();
         }
         #[cfg(target_family = "wasm")]
         {
-            self.backdrop = Some(Backdrop { painting, image: None });
+            self.backdrop = Some(Backdrop { date, painting, image: None });
             cx.spawn(async move |this, cx| {
                 let url = format!("paintings/{}", painting.file);
                 let Ok(bytes) = crate::platform::http::fetch_bytes(&url).await else { return };
                 let image = Arc::new(Image::from_bytes(ImageFormat::Webp, bytes));
                 let _ = this.update(cx, |app, cx| {
-                    app.backdrop = Some(Backdrop { painting, image: Some(image) });
+                    app.backdrop = Some(Backdrop { date, painting, image: Some(image) });
                     cx.notify();
                 });
             })

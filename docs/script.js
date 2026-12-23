@@ -204,13 +204,25 @@
   const platform = /iPhone|iPad|iPod/.test(ua) || isIPad ? 'ios'
     : /Android/.test(ua) ? 'android'
     : /Macintosh/.test(ua) ? 'mac'
+    : /Windows/.test(ua) ? 'windows'
+    : /Linux/.test(ua) && !/CrOS/.test(ua) ? 'linux'
     : 'web';
-  const LABELS = { ios: 'For this device', android: 'For this device', mac: 'For this Mac', web: 'For this computer' };
+  const LABELS = { ios: 'For this device', android: 'For this device', mac: 'For this Mac', windows: 'For this PC', linux: 'For this computer', web: 'For this computer' };
 
   const card = document.querySelector(`[data-platform="${platform}"]`);
   card.classList.add('is-yours');
   card.querySelector('h3').before(el('span', 'yours', LABELS[platform]));
   $('platforms').prepend(card);
+
+  // Point the download buttons straight at the right file.
+  const file = platform === 'ios' || platform === 'android' ? null
+    : card.querySelector('a[href*="/releases/latest/download/"]');
+  if (file) {
+    document.querySelectorAll('[data-download]').forEach((link) => {
+      link.href = file.href;
+      link.textContent = file.textContent;
+    });
+  }
 
   if (platform === 'web') {
     $('hero-note').lastElementChild.textContent = 'Other ways to get it';

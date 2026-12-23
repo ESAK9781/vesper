@@ -38,7 +38,7 @@ pub struct DailyText {
 /// In the King James numbering used by the plans, except in name.
 const PLAN_NUMBERING: &str = "eng_kjv";
 
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     office_date(Local::now())
 }
 

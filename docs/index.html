@@ -4,16 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Vesper: a Bible set like an illuminated manuscript</title>
-  <meta name="description" content="Read, compare, study and memorize Scripture in over 1,500 translations. Vesper runs in your browser on a phone, tablet or computer, and as a Mac app." />
+  <meta name="description" content="Read, compare, study and memorize Scripture in over 1,500 translations. Vesper runs in your browser on a phone, tablet or computer, and as an app for Mac, Windows and Linux." />
   <meta name="theme-color" content="#12100E" />
   <meta name="color-scheme" content="dark" />
-  <link rel="canonical" href="https://esak9781.github.io/vesper/about/" />
+  <link rel="canonical" href="https://vesper.elislab.dev/about/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Vesper" />
   <meta property="og:title" content="Vesper: a Bible set like an illuminated manuscript" />
-  <meta property="og:description" content="Read, compare, study and memorize Scripture in over 1,500 translations, in your browser or on your Mac." />
-  <meta property="og:url" content="https://esak9781.github.io/vesper/about/" />
-  <meta property="og:image" content="https://esak9781.github.io/vesper/about/assets/og.jpg" />
+  <meta property="og:description" content="Read, compare, study and memorize Scripture in over 1,500 translations, in your browser or as an app." />
+  <meta property="og:url" content="https://vesper.elislab.dev/about/" />
+  <meta property="og:image" content="https://vesper.elislab.dev/about/assets/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="The Vesper name and Jerusalem cross over a candlelit abbey library" />
@@ -40,12 +40,13 @@
       <nav class="nav-links" aria-label="Sections">
         <a href="#typography">Reading</a>
         <a href="#languages">Two languages</a>
+        <a href="#vespers">Vespers</a>
         <a href="#memorize">Memorize</a>
         <a href="#study">Study</a>
       </nav>
 
       <div class="nav-actions">
-        <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-small btn-ghost nav-mac">Download for Mac</a>
+        <a href="#download" class="btn btn-small btn-ghost nav-mac" data-download>Download</a>
         <a href="../" class="btn btn-small btn-primary">Open Vesper</a>
         <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
           <span></span><span></span>
@@ -56,10 +57,11 @@
     <nav class="mobile-menu" id="mobile-menu" aria-label="Menu" hidden>
       <a href="#typography">Reading</a>
       <a href="#languages">Two languages</a>
+      <a href="#vespers">Vespers</a>
       <a href="#memorize">Memorize</a>
       <a href="#study">Study</a>
       <a href="#download">Get Vesper</a>
-      <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg">Download for Mac</a>
+      <a href="#download">Download</a>
     </nav>
   </header>
 
@@ -83,7 +85,7 @@
           </p>
           <div class="cta-row">
             <a href="../" class="btn btn-primary">Open Vesper</a>
-            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-ghost">Download for Mac</a>
+            <a href="#download" class="btn btn-ghost" data-download>Download</a>
           </div>
           <p class="hero-note" id="hero-note">
             Opens in your browser, with nothing to install and no account.
@@ -251,6 +253,38 @@
       </div>
     </section>
 
+    <!-- Vespers -->
+    <section class="section section-dark" id="vespers" aria-labelledby="vespers-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="vespers-title">An evening, set out for you</h2>
+          <p>
+            Open the Vespers page and the verse of the day is waiting, over a different landscape
+            painting each evening. Begin, and Vesper leads you through a psalm, a reading, something
+            to review and a prayer, one after the other.
+          </p>
+        </div>
+
+        <div class="shot-pair">
+          <figure class="shot shot-desktop">
+            <img src="assets/shots/desktop-vespers.webp" width="1440" height="900" loading="lazy"
+              alt="The Vespers page: 1 John 4:18 set over Frederic Edwin Church&rsquo;s Twilight in the Wilderness" />
+          </figure>
+          <figure class="shot shot-phone">
+            <img src="assets/shots/phone-vespers.webp" width="780" height="1688" loading="lazy"
+              alt="The same Vespers page filling the screen of a phone" />
+          </figure>
+        </div>
+
+        <p class="section-foot">
+          Give it five, fifteen or thirty minutes, or set the length of each part yourself. Follow a
+          plan through the Gospels, the New Testament or the whole Bible, or choose your own books.
+          Leave parts out, change their order, pick the prayers, and choose a favourite translation
+          for the daily verse.
+        </p>
+      </div>
+    </section>
+
     <!-- Memorize -->
     <section class="section section-dark" id="memorize" aria-labelledby="memorize-title">
       <div class="container">
@@ -258,20 +292,20 @@
           <h2 id="memorize-title">Learn it by heart</h2>
           <p>
             Save any verse to your deck while you read, or add a prayer. Vesper works out when each
-            one is due and mixes them into a short daily session. When that is done, Freeplay lets
-            you practise whatever you like.
+            one is due and mixes them into a short daily session. When that is done, free
+            practice lets you go over whatever you like.
           </p>
         </div>
 
         <figure class="shot shot-wide">
           <img src="assets/shots/desktop-memorize.webp" width="1440" height="900" loading="lazy"
-            alt="The Memorize screen: a card with today&rsquo;s session, a Freeplay card, and a deck holding the Lord&rsquo;s Prayer, the Pater Noster and John 1:1" />
+            alt="The Memorize screen: a card with today&rsquo;s session, a card for free practice, and a deck holding the Lord&rsquo;s Prayer, the Pater Noster and John 1:1" />
         </figure>
 
         <ol class="stages">
           <li><h3>Read</h3><p>See the whole passage.</p></li>
-          <li><h3>Cloze</h3><p>A few words are blanked out.</p></li>
-          <li><h3>Cloze+</h3><p>Many words are blanked out.</p></li>
+          <li><h3>Blanks</h3><p>A few words are blanked out.</p></li>
+          <li><h3>More blanks</h3><p>Many words are blanked out.</p></li>
           <li><h3>Phrases</h3><p>Put its phrases back in order.</p></li>
           <li><h3>First letters</h3><p>Type the first letter of each word.</p></li>
           <li><h3>Reference</h3><p>Say where it comes from.</p></li>
@@ -306,14 +340,15 @@
             </p>
             <h3>What stays on your device</h3>
             <p>
-              Any chapter you have opened can be read again without a connection. Notes, highlights
+              A translation you have opened is saved whole soon afterwards, so you can read all of it
+              and search it without a connection. Notes, highlights
               and progress are saved on the device you made them on. There is no account, and they
               do not sync to your other devices.
             </p>
           </div>
           <figure class="shot shot-phone">
             <img src="assets/shots/phone-passages.webp" width="780" height="1688" loading="lazy"
-              alt="Choosing a passage in Vesper on a phone: the books of the Old Testament, with the chapters of Genesis open" />
+              alt="Choosing a passage in Vesper on a phone: the books of the Old and New Testaments" />
           </figure>
         </div>
 
@@ -330,7 +365,7 @@
             <li><strong>Adam Clarke</strong><span>Arminian, Wesleyan. 1832</span></li>
             <li><strong>Jamieson, Fausset and Brown</strong><span>Reformed, classic evangelical. 1871</span></li>
             <li><strong>Catena Aurea</strong><span>Thomas Aquinas on the Gospels. Catholic, patristic and medieval. 1260s</span></li>
-            <li><strong>Enduring Word</strong><span>David Guzik. Calvary Chapel, evangelical. Mac app only, because browsers cannot fetch it</span></li>
+            <li><strong>Enduring Word</strong><span>David Guzik. Calvary Chapel, evangelical. Not in the browser version, because browsers cannot fetch it</span></li>
           </ul>
         </div>
       </div>
@@ -420,8 +455,8 @@
           <article class="platform" data-platform="web">
             <h3>In your browser</h3>
             <p>
-              Nothing to install. Once you have opened Vesper it also works offline, along with every
-              chapter you have already read.
+              Nothing to install. Once you have opened Vesper it also works offline, along with the
+              translations you read.
             </p>
             <a href="../" class="btn btn-primary">Open Vesper</a>
           </article>
@@ -450,8 +485,7 @@
             <div>
               <h3>Mac</h3>
               <p>
-                A native app that updates itself, and the only version that can show the Enduring Word
-                commentary.
+                A native app that updates itself, for Apple silicon and Intel.
               </p>
               <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-primary">Download for Mac</a>
               <p class="platform-more"><a href="https://github.com/ESAK9781/vesper/releases">All releases</a></p>
@@ -467,6 +501,29 @@
               <p>You only need to do this once.</p>
             </div>
           </article>
+
+          <article class="platform platform-half" data-platform="windows">
+            <h3>Windows</h3>
+            <p>
+              A native app that updates itself. It installs for your account only and needs no
+              administrator password.
+            </p>
+            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper-windows-x64-setup.exe" class="btn btn-primary">Download for Windows</a>
+            <p class="platform-more">
+              The installer is not signed with a paid certificate, so Windows may warn you once. Choose
+              <b>More info</b>, then <b>Run anyway</b>.
+            </p>
+          </article>
+
+          <article class="platform platform-half" data-platform="linux">
+            <h3>Linux</h3>
+            <p>A single AppImage that updates itself, for Wayland and X11.</p>
+            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper-linux-x86_64.AppImage" class="btn btn-primary">Download for Linux</a>
+            <p class="platform-more">
+              Allow it to run before you open it: <b>Properties</b>, then
+              <b>Allow executing file as program</b>, or <code>chmod +x</code>.
+            </p>
+          </article>
         </div>
       </div>
     </section>
@@ -478,7 +535,7 @@
       <p class="motto" lang="la">Soli Deo Gloria</p>
       <ul class="colophon-links">
         <li><a href="../">Open Vesper</a></li>
-        <li><a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg">Download for Mac</a></li>
+        <li><a href="#download">Download</a></li>
         <li><a href="https://github.com/ESAK9781/vesper/releases">Releases</a></li>
         <li><a href="https://github.com/ESAK9781/vesper">Source on GitHub</a></li>
       </ul>
