@@ -713,12 +713,7 @@ impl BibleApp {
         self.state.commentary_loading = true;
         self.state.commentary_error = None;
         cx.spawn(async move |this, cx| {
-            #[cfg(target_family = "wasm")]
-            if let Some((url, key)) = manager.raw_document(&source_id, &book, chapter)
-                && let Ok(body) = crate::platform::http::fetch_text(&url).await
-            {
-                let _ = manager.cache().put(&key, &body);
-            }
+            manager.ensure_cached(&source_id, &book, chapter).await;
             let (wanted, wanted_book) = (source_id.clone(), book.clone());
             let result = cx
                 .background_executor()
@@ -749,6 +744,52 @@ impl BibleApp {
 
     // --------------------------------------------------------------- Keyboard
 
+    /// Closes whatever was opened last. Returns false if nothing was.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(overlay) = self.state.overlay {
+            let settings = matches!(overlay, Overlay::Settings(_));
+            if !(settings && self.settings_back(Layout::of(window).phone, cx)) {
+                self.close_overlay(window, cx);
+            }
+        } else if self.state.note_editor_open {
+            self.state.note_editor_open = false;
+            self.focus_page(window, cx);
+        } else if self.state.current.verse.is_some() && self.chapter_on_screen() {
+            self.state.select_verse(None, false);
+        } else if self.state.within_vespers() {
+            if self.state.commentary_open {
+                self.toggle_commentary_panel(cx);
+            } else {
+                self.back_to_tonight(cx);
+            }
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Android's back button. Returns false when there is nothing left to go
+    /// back to, which is when it leaves the app.
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // On a phone the commentary covers the page.
+        let covered = Layout::of(window).phone
+            && self.state.commentary_open
+            && self.state.overlay.is_none()
+            && self.state.active_tab != AppTab::Memorize;
+        if covered {
+            self.toggle_commentary_panel(cx);
+        } else if self.dismiss(window, cx) {
+        } else if self.state.active_practice.take().is_some() {
+        } else if self.state.active_tab != AppTab::Read {
+            self.state.active_tab = AppTab::Read;
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
@@ -765,24 +806,7 @@ impl BibleApp {
             return;
         }
         if key == "escape" {
-            if let Some(overlay) = self.state.overlay {
-                let settings = matches!(overlay, Overlay::Settings(_));
-                if !(settings && self.settings_back(Layout::of(window).phone, cx)) {
-                    self.close_overlay(window, cx);
-                }
-            } else if self.state.note_editor_open {
-                self.state.note_editor_open = false;
-                self.focus_page(window, cx);
-            } else if self.state.current.verse.is_some() && self.chapter_on_screen() {
-                self.state.select_verse(None, false);
-            } else if self.state.within_vespers() {
-                if self.state.commentary_open {
-                    self.toggle_commentary_panel(cx);
-                } else {
-                    self.back_to_tonight(cx);
-                }
-            }
-            cx.notify();
+            self.dismiss(window, cx);
             return;
         }
         // The rest are plain keys, which belong to a text field if one is open.

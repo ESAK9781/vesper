@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notes and the like are backed up. Texts can be downloaded again. -->
+<full-backup-content>
+    <exclude domain="file" path="texts/" />
+</full-backup-content>

@@ -788,6 +788,7 @@ impl BibleApp {
                             .child(or(source.theological_summary, known.1)),
                     )
             })))
+            .children(CommentaryManager::missing_note().map(|text| note(text, layout, theme)))
             .into_any_element()
     }
 

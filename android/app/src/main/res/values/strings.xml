@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vesper</string>
+
+    <string name="webview_outdated">Vesper needs a newer Android System WebView. Update it in the Play Store, then open Vesper again.</string>
+    <string name="open_play_store">Open the Play Store</string>
+
+    <string name="host_question">Read commentary from %1$s?</string>
+    <string name="host_explanation">Vesper only connects to the sites it uses itself. This one is from a commentary you added.</string>
+    <string name="allow">Allow</string>
+    <string name="refuse">Don’t allow</string>
+
+    <string name="update_available">Vesper %1$s is available</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_failed">The update could not be downloaded</string>
+    <string name="update">Update</string>
+    <string name="later">Later</string>
+</resources>

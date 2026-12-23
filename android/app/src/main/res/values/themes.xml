@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The paper Vesper opens on. MainActivity keeps to the reader's choice. -->
+    <style name="Vesper.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/paper_dark</item>
+        <item name="android:colorAccent">#CE5E58</item>
+    </style>
+    <style name="Vesper.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper_light</item>
+        <item name="android:colorAccent">#8F2424</item>
+    </style>
+</resources>

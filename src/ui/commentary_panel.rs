@@ -378,7 +378,7 @@ fn render_offline_or_empty_state(
     let title = if none_added {
         "Choose your commentaries"
     } else if view.is_offline {
-        "Commentary Offline"
+        "Nothing to Show"
     } else if view.focused_reference.is_none() {
         "Select a Verse"
     } else {
