@@ -51,6 +51,9 @@ import org.json.JSONObject
 private const val HOME = "https://appassets.androidplatform.net"
 private const val PAPER = "paper"
 
+/** Where `Layout::of` in src/ui/kit.rs stops being a phone's. */
+private const val WIDE_LAYOUT = 720
+
 /** Only what the page itself needs; other sites are reached through the bridge. */
 private const val POLICY = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; " +
     "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; form-action 'none'"
@@ -277,17 +280,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The page reaches under the bars at the top and bottom and is told how
-     * high they are. The keyboard, cutouts at the sides and the update offer
-     * take their room away from it instead.
+     * On a phone the page reaches under the bars at the top and bottom and is
+     * told how high they are. The keyboard, cutouts at the sides and the update
+     * offer take their room away from it instead, and so does every bar where
+     * there is room for Vesper's wide layout, which is made for windows.
      */
     private fun fit(insets: WindowInsetsCompat) {
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         val offered = offer.isVisible
-        root.setPadding(bars.left, 0, bars.right, keyboard)
-        offer.updatePadding(bottom = if (keyboard > 0) 0 else bars.bottom)
-        pageInsets = Insets.of(0, bars.top, 0, if (keyboard > 0 || offered) 0 else bars.bottom)
+        val width = resources.displayMetrics.run { (widthPixels - bars.left - bars.right) / density }
+        val wide = width >= WIDE_LAYOUT
+        root.setPadding(bars.left, if (wide) bars.top else 0, bars.right, if (wide) maxOf(keyboard, bars.bottom) else keyboard)
+        offer.updatePadding(bottom = if (wide || keyboard > 0) 0 else bars.bottom)
+        pageInsets = when {
+            wide -> Insets.NONE
+            keyboard > 0 || offered -> Insets.of(0, bars.top, 0, 0)
+            else -> Insets.of(0, bars.top, 0, bars.bottom)
+        }
         tellInsets()
     }
 

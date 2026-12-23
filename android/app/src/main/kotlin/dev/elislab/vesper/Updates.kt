@@ -41,6 +41,7 @@ class Updates(
     private val background: ExecutorService,
     private val offer: UpdateOffer,
 ) {
+    private val file = File(activity.cacheDir, "updates/$FILE")
     private var busy = false
 
     fun look() {
@@ -55,6 +56,7 @@ class Updates(
         background.execute {
             try {
                 val found = latest()
+                file.delete() // from the last update
                 saved.edit {
                     putLong(CHECKED, now)
                     putString(VERSION, found?.version)
@@ -108,7 +110,6 @@ class Updates(
         }
         progress(0)
         background.execute {
-            val file = File(activity.cacheDir, "updates/$FILE")
             val failure = try {
                 fetch(address, file, progress)
                 verify(file)

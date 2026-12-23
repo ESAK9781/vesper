@@ -39,3 +39,7 @@ jobs:
   desktop:
     name: Desktop
     uses: ./.github/workflows/desktop.yml
+
+  android:
+    name: Android and web
+    uses: ./.github/workflows/android.yml

@@ -14,9 +14,11 @@ A Bible set like an illuminated manuscript. Read in over 1,500 translations, or 
 | Windows | [Vesper-windows-x64-setup.exe](https://github.com/ESAK9781/vesper/releases/latest/download/Vesper-windows-x64-setup.exe) |
 | Linux | [Vesper-linux-x86_64.AppImage](https://github.com/ESAK9781/vesper/releases/latest/download/Vesper-linux-x86_64.AppImage) |
 | iPhone and iPad | Open the web version in Safari, tap Share, then Add to Home Screen |
-| Android | Open the web version in Chrome, then Install app from the menu |
+| Android (8 or later) | [Vesper.apk](https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.apk) |
 
-Installed apps keep themselves up to date.
+Installed apps keep themselves up to date. On Android, Vesper offers the update and Android asks before installing it.
+
+Everything is in every version, except that browsers may not read the Enduring Word commentary from its site; the apps can.
 
 Vesper is not notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. The Windows installer is not signed with a paid certificate either: if SmartScreen stops it, choose More info, then Run anyway.
 
@@ -35,6 +37,12 @@ The web build needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` a
 
 Pushing to `main` publishes the web app and the website.
 
+`node scripts/test_web.mjs dist` tries the web build in Chromium and WebKit; it needs `playwright-core`.
+
+### Android
+
+The Android app in `android/` is the web build in a WebView, with a small bridge (`bridge.js`, `MainActivity.kt`) for downloads, which it keeps in files. `scripts/build_android.sh` builds `dist-android/Vesper-unsigned.apk`. It needs what the web build needs, a JDK (17 or later) and `ANDROID_HOME`. To get an installable `Vesper.apk`, also set `ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD_FILE`. For a test build with a throwaway key, run `android/gradlew -p android installDebug` afterwards.
+
 ## Credits
 
 Scripture comes from the [Free Use Bible API](https://bible.helloao.org/). The paintings behind the daily verse are [CC0 images from the Cleveland Museum of Art](assets/paintings/README.md).
@@ -44,4 +52,4 @@ Scripture comes from the [Free Use Bible API](https://bible.helloao.org/). The p
 1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
 2. Push a matching tag: `git tag v0.3.0 && git push origin v0.3.0`.
 
-`.github/workflows/release.yml` tests, builds, signs and publishes it, and installed copies update themselves. The signing key is the `UPDATE_SIGNING_KEY` secret. Keep a backup: without it, no installed copy can be updated again.
+`.github/workflows/release.yml` tests, builds, signs and publishes it, and installed copies update themselves. The signing key is the `UPDATE_SIGNING_KEY` secret. The Android app is signed with its own key, the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets. Keep backups of both keys: without them, no installed copy can be updated again.

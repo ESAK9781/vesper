@@ -1,0 +1,57 @@
+# Builds the web app, tries it in a browser, and bundles it into the Android
+# app. Used by ci.yml and release.yml. Leaves the artifact release-android, not
+# signed yet: that happens when it is published.
+name: Android
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BINARYEN: version_124
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: web
+      - name: Install wasm-bindgen and wasm-opt
+        run: |
+          version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)"
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
+            tar -xz -C "$RUNNER_TEMP/tools" --strip-components=1
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz" |
+            tar -xz -C "$RUNNER_TEMP/tools" --strip-components=1
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - run: scripts/build_android.sh
+      - run: android/gradlew -p android --console=plain :app:testDebugUnitTest :app:lintRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android
+          path: dist-android/Vesper-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Try the web app
+        env:
+          CHROME_CHANNEL: chrome
+        run: |
+          tests="$PWD/scripts/test_web.mjs" dist="$PWD/dist" shots="$PWD/pictures"
+          mkdir "$RUNNER_TEMP/browser" && cd "$RUNNER_TEMP/browser"
+          npm install --no-audit --no-fund playwright-core@1.66.1
+          node "$tests" "$dist" --shots "$shots" chromium
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-web
+          path: pictures
