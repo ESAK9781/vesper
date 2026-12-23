@@ -1,17 +1,15 @@
 use crate::models::{Book, PassageRef, Testament};
 use crate::state::{AppState, SidebarTab};
 use crate::ui::BibleApp;
-use crate::ui::study_panels::{
-    BookmarksListProps, NotesListProps, render_bookmarks_list, render_notes_list,
-};
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
-use std::rc::Rc;
+use crate::ui::kit::Layout;
+use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 pub const SIDEBAR_OPEN_WIDTH: f32 = 248.0;
 
 pub fn render_sidebar(
-    state: &AppState,
+    app: &BibleApp,
     width_px: f32,
+    layout: Layout,
     cx: &mut Context<BibleApp>,
 ) -> impl IntoElement {
     let clamped = width_px.max(0.0);
@@ -23,10 +21,11 @@ pub fn render_sidebar(
             .overflow_hidden();
     }
 
+    let state = &app.state;
     let theme = state.theme;
     let body = match state.sidebar_tab {
         SidebarTab::Books => render_books_body(state, cx).into_any_element(),
-        tab => saved_list(state, tab, cx),
+        SidebarTab::Places => app.places(layout, cx).into_any_element(),
     };
 
     let inner = div()
@@ -36,7 +35,7 @@ pub fn render_sidebar(
         .flex_col()
         .bg(theme.bg_sidebar)
         .child(
-            // Sidebar mode tabs: Books | Bookmarks | Notes
+            // Sidebar mode tabs: Books | Places
             div()
                 .p(px(10.0))
                 .border_b_1()
@@ -45,15 +44,15 @@ pub fn render_sidebar(
                 .items_center()
                 .gap(px(4.0))
                 .child(render_sidebar_tab("sb-books", "Books", SidebarTab::Books, state.sidebar_tab, theme, cx))
-                .child(render_sidebar_tab("sb-bookmarks", "Bookmarks", SidebarTab::Bookmarks, state.sidebar_tab, theme, cx))
-                .child(render_sidebar_tab("sb-notes", "Notes", SidebarTab::Notes, state.sidebar_tab, theme, cx)),
+                .child(render_sidebar_tab("sb-places", "Places", SidebarTab::Places, state.sidebar_tab, theme, cx)),
         )
         .child(
             div()
-                .id("book-sidebar-scroll")
+                .id(if state.sidebar_tab == SidebarTab::Books { "book-sidebar-scroll" } else { "places-sidebar-scroll" })
                 .flex_1()
                 .min_h_0()
-                .p(px(10.0))
+                .p(px(if state.sidebar_tab == SidebarTab::Books { 10.0 } else { 4.0 }))
+                .pt(px(12.0))
                 .overflow_y_scroll()
                 .child(body),
         );
@@ -68,58 +67,6 @@ pub fn render_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(inner)
-}
-
-/// Bookmarks or notes, for the sidebar and the phone's Saved sheet.
-pub fn saved_list(state: &AppState, tab: SidebarTab, cx: &mut Context<BibleApp>) -> AnyElement {
-    let theme = state.theme;
-    let entity = cx.entity();
-    match tab {
-        SidebarTab::Bookmarks => {
-            let e_jump = entity.clone();
-            let e_remove = entity.clone();
-            render_bookmarks_list(BookmarksListProps {
-                theme,
-                bookmarks: &state.study.bookmarks,
-                on_select: Some(Rc::new(move |passage, window, cx| {
-                    e_jump.update(cx, |app, cx| {
-                        app.close_overlay(window, cx);
-                        app.go_to(passage, cx);
-                    });
-                })),
-                on_remove: Some(Rc::new(move |id, _window, cx| {
-                    e_remove.update(cx, |app, cx| {
-                        app.state.study.remove_bookmark(&id);
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    });
-                })),
-            })
-            .into_any_element()
-        }
-        _ => {
-            let e_jump = entity.clone();
-            let e_delete = entity.clone();
-            render_notes_list(NotesListProps {
-                theme,
-                notes: &state.study.notes,
-                on_select: Some(Rc::new(move |passage, window, cx| {
-                    e_jump.update(cx, |app, cx| {
-                        app.close_overlay(window, cx);
-                        app.go_to(passage, cx);
-                    });
-                })),
-                on_delete: Some(Rc::new(move |id, _window, cx| {
-                    e_delete.update(cx, |app, cx| {
-                        app.state.study.delete_note(&id);
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    });
-                })),
-            })
-            .into_any_element()
-        }
-    }
 }
 
 fn render_sidebar_tab(

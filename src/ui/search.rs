@@ -2,7 +2,7 @@
 //! the reader's favourite translation.
 
 use crate::bible_api::{BibleSource, Loan, SearchFilter, SearchHit, search::in_order, with_loans};
-use crate::models::{Book, Chapter, PassageRef, Testament, TranslationInfo};
+use crate::models::{AppTab, Book, Chapter, PassageRef, Testament, TranslationInfo};
 use crate::parallel::{align, counterpart_chapters};
 use crate::state::{AppState, Overlay};
 use crate::study::{TypedPassage, parse_typed};
@@ -14,7 +14,7 @@ use crate::ui::kit::{Icon, Layout, Sheet, icon, section_label, segmented, switch
 use crate::ui::study_panels::format_passage_ref;
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
-    Stateful, Styled, WeakEntity, Window, div, prelude::*, px,
+    Stateful, Styled, WeakEntity, Window, div, point, prelude::*, px,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +74,26 @@ impl BibleApp {
             input.set_text("", cx);
             input.focus(window, cx);
         });
+        self.ready_search(cx);
+    }
+
+    /// Finds the tab as it was left. Only when another translation is to be
+    /// searched than before, or it has other books, is the search made again.
+    pub(super) fn resume_search(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.state.favourite();
+        let same = self.search.translation.as_ref().is_some_and(|t| t.id == wanted.id)
+            && self.search.loans == self.state.loans_for(&wanted.id)
+            && !self.search.books.is_empty();
+        if self.state.active_tab != AppTab::Search || same {
+            return;
+        }
+        let (filter, advanced) = (std::mem::take(&mut self.search.filter), self.search.advanced);
+        self.ready_search(cx);
+        (self.search.filter, self.search.advanced) = (filter, advanced);
+        self.look(Duration::ZERO, cx);
+    }
+
+    fn ready_search(&mut self, cx: &mut Context<Self>) {
         let state = &self.state;
         let info = state.favourite().clone();
         let books = if info.id == state.current_translation().id { state.books().to_vec() } else { Vec::new() };
@@ -112,6 +132,7 @@ impl BibleApp {
         let query = self.search_input.read(cx).text().trim().to_string();
         let search = &mut self.search;
         search.turn += 1;
+        self.search_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
         let Some(favourite) = search.translation.clone().filter(|_| query.chars().count() >= 2) else {
             search.hits.clear();
@@ -234,7 +255,7 @@ impl BibleApp {
             && let Some(favourite) = favourite.filter(|f| f.id != self.state.current_translation().id)
         {
             self.end_detour();
-            self.state.active_tab = crate::models::AppTab::Read;
+            self.show_reader();
             self.go_next = Some(passage);
             self.open_translation(favourite.id, false, cx);
             return;
@@ -249,9 +270,21 @@ impl BibleApp {
         self.look(Duration::ZERO, cx);
     }
 
-    // --------------------------------------------------------------- The sheet
+    // ------------------------------------------------------ The sheet and the tab
 
     pub(super) fn render_search(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let body = self.search_page(layout, window, cx);
+        Sheet { id: "search", title: "Search".into(), width: 600.0, tall: true, leading: None }
+            .render(body, layout, self.state.theme, cx)
+    }
+
+    /// The Search tab of a phone.
+    pub(super) fn render_search_tab(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.search_page(layout, window, cx).w_full().max_w(px(600.0)).pt(px(12.0));
+        div().flex_1().min_h_0().w_full().flex().flex_col().items_center().child(page).into_any_element()
+    }
+
+    fn search_page(&self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
         let query = self.search_input.read(cx).text().trim().to_string();
         let asked = query.chars().count() >= 2;
@@ -357,7 +390,7 @@ impl BibleApp {
             });
         }
 
-        let body = div()
+        div()
             .flex_1()
             .min_h_0()
             .flex()
@@ -365,7 +398,7 @@ impl BibleApp {
             .child(
                 div()
                     .px(px(if layout.phone { 16.0 } else { 22.0 }))
-                    .child(self.input_box(&self.search_input, layout)),
+                    .child(self.input_box(&self.search_input, layout, Icon::Search)),
             )
             .child(
                 div()
@@ -385,11 +418,10 @@ impl BibleApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.search_scroll)
                     .pb(px(16.0))
                     .child(results),
-            );
-        Sheet { id: "search", title: "Search".into(), width: 600.0, tall: true, leading: None }
-            .render(body, layout, theme, cx)
+            )
     }
 
     /// What was found and in which translation, in one line.
@@ -563,7 +595,7 @@ impl BibleApp {
             .child(section_label(label, layout, theme));
         let rows = recent.into_iter().enumerate().map(|(i, entry)| {
             result_row(("recent", i), layout, theme)
-                .child(div().text_size(px(15.0)).child(entry.label))
+                .child(div().text_size(px(15.0)).child(self.state.place_name(&entry.passage)))
                 .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
                     app.close_overlay(window, cx);
                     app.go_to(entry.passage.clone(), cx);
@@ -575,8 +607,8 @@ impl BibleApp {
 
     /// Opens the search with a query, for screenshots.
     pub fn search_for(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.overlay != Some(Overlay::Search) {
-            self.open_overlay(Overlay::Search, window, cx);
+        if self.state.overlay != Some(Overlay::Search) && self.state.active_tab != AppTab::Search {
+            self.open_search(window, cx);
         }
         self.search_input.update(cx, |input, cx| input.set_text(query, cx));
         self.look(Duration::ZERO, cx);
@@ -637,7 +669,7 @@ fn verses_of(chapter: &Chapter, passage: &PassageRef) -> Vec<(u16, String)> {
 
 /// The same place in the translation being read, which may count chapters and
 /// verses differently.
-fn in_reading(state: &AppState, passage: PassageRef, from: &str) -> PassageRef {
+pub(super) fn in_reading(state: &AppState, passage: PassageRef, from: &str) -> PassageRef {
     let to = &state.bible_repo.translation_of(&passage.book_id).id;
     if from == to {
         return passage;

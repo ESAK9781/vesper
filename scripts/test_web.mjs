@@ -93,12 +93,47 @@ async function updates(context) {
   site.close();
 }
 
+/** A finger never makes the browser colour or select the page, and the hidden
+ * field still takes what is typed and pasted. */
+async function touches(context, name) {
+  const site = await serve(dist);
+  const page = await context.newPage();
+  await page.goto(site.url);
+  await open(page);
+  await page.waitForTimeout(1000);
+  await page.touchscreen.tap(200, 450);
+  const [highlight, cursor] = await page.evaluate(() => [
+    getComputedStyle(document.body).webkitTapHighlightColor, document.body.style.cursor]);
+  if (highlight && !/, 0\)|transparent/.test(highlight)) throw new Error(`taps flash ${highlight} with the cursor ${cursor}`);
+  await page.evaluate(() => { document.activeElement.blur(); document.execCommand('selectAll'); });
+  const selected = await page.evaluate(() => String(getSelection()).trim());
+  if (selected) throw new Error(`the page can be selected: ${selected}`);
+
+  const { width, height } = page.viewportSize();
+  const field = () => page.evaluate(() => document.querySelector('textarea').value);
+  await page.touchscreen.tap(width / 2, height - 30); // Search, the tab in the middle
+  await page.waitForTimeout(400);
+  await page.touchscreen.tap(200, 87);
+  await page.waitForTimeout(400);
+  await page.keyboard.type('still');
+  await until('the field has what was typed', async () => (await field()) === 'still');
+  await page.keyboard.insertText(' waters');
+  await until('the field has what was put in', async () => (await field()) === 'still waters');
+  for (const key of ['a', 'x', 'v', 'v']) {
+    await page.keyboard.press(`ControlOrMeta+${key}`);
+    await page.waitForTimeout(300); // The clipboard answers in its own time.
+  }
+  await until('the field has what was pasted', async () => (await field()) === 'still waters'.repeat(2));
+  await picture(page, `${name}-touched`);
+  site.close();
+}
+
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const results = await Promise.allSettled((browsers.length ? browsers : ['chromium', 'webkit']).flatMap((kind) => {
   const browser = playwright[kind].launch(kind === 'chromium' && process.env.CHROME_CHANNEL
     ? { channel: process.env.CHROME_CHANNEL } : {});
-  const runs = [['phone', phone, downloads], ['desktop', {}, downloads], ...(older ? [['returning', {}, updates]] : [])]
+  const runs = [['phone', phone, downloads], ['touch', phone, touches], ['desktop', {}, downloads], ...(older ? [['returning', {}, updates]] : [])]
     .map(async ([size, options, run]) => {
       const name = `${kind}-${size}`;
       const context = await (await browser).newContext(options);

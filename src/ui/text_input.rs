@@ -65,6 +65,11 @@ impl TextInput {
         &self.text
     }
 
+    /// Shown while the field is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
+        self.placeholder = placeholder.into();
+    }
+
     /// Replaces the contents without reporting a change.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.text = text.to_string();
@@ -107,6 +112,13 @@ impl TextInput {
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(InputEvent::Changed);
         cx.notify();
+    }
+
+    fn insert(&mut self, item: ClipboardItem, window: &Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.text() {
+            let text = if self.multiline { text } else { text.replace('\n', " ") };
+            self.replace(self.selection.clone(), &text, window, cx);
+        }
     }
 
     fn before(&self, offset: usize, word: bool) -> usize {
@@ -205,10 +217,11 @@ impl TextInput {
                     }
                 }
             }
-            "v" if command => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let text = if self.multiline { text } else { text.replace('\n', " ") };
-                    self.replace(self.selection.clone(), &text, window, cx);
+            // A browser hands over the clipboard only in an event of its own,
+            // which follows this key and ends in `paste`.
+            "v" if command && !cfg!(target_family = "wasm") => {
+                if let Some(item) = cx.read_from_clipboard() {
+                    self.insert(item, window, cx);
                 }
             }
             // Escape, shortcuts and plain typing are handled elsewhere.
@@ -338,6 +351,10 @@ impl EntityInputHandler for TextInput {
         }
         let range = self.target_range(range);
         self.replace(range, new, window, cx);
+    }
+
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.insert(item, window, cx);
     }
 
     fn replace_and_mark_text_in_range(

@@ -42,6 +42,8 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 ## Things that bite
 
 - The web build is single threaded and cannot block. Await `BibleSource::ensure_*` first, then run the same code as the desktop.
+- GPUI sets the cursor on the web page's body. Whatever a browser does to a "button" (a tap highlight, a long-press menu) it then does to the whole screen; `web/index.html` turns that off.
+- A key that Vesper handles never reaches the browser. On the web, leave Ctrl+V alone: the text arrives in `paste`, and reading the clipboard gives nothing.
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.

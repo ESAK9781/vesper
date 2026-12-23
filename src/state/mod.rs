@@ -8,12 +8,13 @@ use crate::memorize::{
     add_verse_to_deck, normalize_language, stages::Tally,
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
-use crate::parallel::{ParallelMode, VersePos};
+use crate::parallel::{ParallelMode, VersePos, counterpart_chapters};
 use crate::prefs::Prefs;
-use crate::study::StudyStore;
+use crate::study::{Favourite, Ribbon, StudyStore, canonical_book_name};
 use crate::theme::{Theme, ThemeMode, TypographySettings};
 use crate::ui::memorize_session::{Follow, PracticeStage};
 use crate::ui::memorize_view::MemorizeFilter;
+use crate::ui::study_panels::format_passage_ref;
 use crate::vespers::Vespers;
 use chrono::Utc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,8 +29,7 @@ pub const DAILY_ITEMS: usize = 12;
 pub enum SidebarTab {
     #[default]
     Books,
-    Bookmarks,
-    Notes,
+    Places,
 }
 
 /// A translation shown next to the main one, for the chapter on screen.
@@ -120,7 +120,7 @@ pub enum Overlay {
     Translations,
     Appearance,
     Search,
-    Saved,
+    Ribbons,
     Settings(SettingsTab),
 }
 
@@ -308,7 +308,7 @@ pub struct AppState {
     pub theme: Theme,
     pub typography: TypographySettings,
 
-    // Study tools (highlights, notes, bookmarks, history)
+    // Study tools (highlights, notes, ribbons, favourites, history)
     pub study: StudyStore,
     pub note_editor_open: bool,
 
@@ -650,6 +650,60 @@ impl AppState {
         let picked = self.picked()?;
         let language = LanguageCode(picked.translation.language.clone());
         Some(MemoryItemKey::verse(picked.passage, language).in_edition(&picked.translation.code))
+    }
+
+    /// Takes the selected verses out of the deck again and returns their entry
+    /// with its place in it, so that this can be undone.
+    pub fn forget_selection(&mut self) -> Option<(usize, MemoryItem)> {
+        let key = self.picked_key()?;
+        let at = self.memorize_data.deck.items.iter().position(|i| i.key == key)?;
+        let item = self.memorize_data.deck.remove(&key)?;
+        let _ = self.memorize_store.save(&self.memorize_data);
+        Some((at, item))
+    }
+
+    /// "John 3:16" in the words of the translation being read.
+    pub fn place_name(&self, passage: &PassageRef) -> String {
+        let book = self.books().iter().find(|b| b.id.eq_ignore_ascii_case(&passage.book_id));
+        format_passage_ref(passage, book.map(|b| b.name.as_str()))
+    }
+
+    /// The book's name as the translation being read has it.
+    pub fn book_name(&self, book_id: &str) -> String {
+        let book = self.books().iter().find(|b| b.id.eq_ignore_ascii_case(book_id));
+        book.map_or_else(|| canonical_book_name(book_id).unwrap_or(book_id).to_string(), |b| b.name.clone())
+    }
+
+    /// The chapter in which a saved place is found in the translation being read.
+    fn chapter_here(&self, passage: &PassageRef, translation: &str) -> u16 {
+        if translation.is_empty() {
+            return passage.chapter;
+        }
+        let shown = &self.bible_repo.translation_of(&passage.book_id).id;
+        let chapters = counterpart_chapters(translation, shown, &passage.book_id, passage.chapter);
+        chapters.first().copied().unwrap_or(passage.chapter)
+    }
+
+    /// Whether a ribbon lies in a chapter.
+    pub fn lies_in(&self, ribbon: &Ribbon, book_id: &str, chapter: u16) -> bool {
+        ribbon.passage.book_id.eq_ignore_ascii_case(book_id)
+            && self.chapter_here(&ribbon.passage, &ribbon.translation) == chapter
+    }
+
+    /// The ribbon that goes along from a chapter to the next one: of those in
+    /// it, the one last used.
+    pub fn followed_ribbon(&self, book_id: &str, chapter: u16) -> Option<&Ribbon> {
+        let here = self.study.ribbons.iter().filter(|r| self.lies_in(r, book_id, chapter));
+        here.max_by_key(|r| r.used_at)
+    }
+
+    /// The favourite for exactly this passage of the translation being read.
+    pub fn favourite_at(&self, passage: &PassageRef) -> Option<&Favourite> {
+        self.study.favourites.iter().find(|f| {
+            f.passage.book_id.eq_ignore_ascii_case(&passage.book_id)
+                && f.passage.selected_range() == passage.selected_range()
+                && self.chapter_here(&f.passage, &f.translation) == passage.chapter
+        })
     }
 
     /// Whether exactly the selected verses are in the deck.
@@ -1164,6 +1218,37 @@ mod tests {
             state.memorized_in(&bundled::bundled_translation(id).unwrap().info, "PSA").len()
         };
         assert_eq!((marked(&state, "lat_clv"), marked(&state, "eng_kjv"), marked(&state, "BSB")), (1, 1, 0));
+    }
+
+    #[test]
+    fn memorizing_again_takes_the_verse_out_and_keeps_what_was_learned() {
+        let mut state = shepherd_psalm();
+        state.select_side_verse(0, 22, 4, false);
+        save(&mut state);
+        state.select_verse(Some(4), false);
+        save(&mut state);
+        assert!(state.forget_selection().is_some() && !state.is_selection_memorized());
+        assert!(state.forget_selection().is_none());
+        state.select_side_verse(0, 22, 4, false);
+        assert!(state.is_selection_memorized(), "the Latin verse is still there");
+        state.memorize_data.deck.items[0].review.total_reviews = 7;
+        let (at, item) = state.forget_selection().unwrap();
+        assert_eq!((at, item.review.total_reviews), (0, 7));
+    }
+
+    #[test]
+    fn a_ribbon_is_found_where_psalms_are_numbered_differently() {
+        let mut state = AppState::new();
+        state.study = StudyStore::new();
+        state.study.add_ribbon("Psalms", PassageRef::chapter("PSA", 22), "lat_clv");
+        state.study.add_ribbon("John", PassageRef::chapter("JHN", 3), "lat_clv");
+        assert_eq!(state.current_translation().id, "eng_kjv");
+        assert_eq!(state.followed_ribbon("PSA", 23).unwrap().label, "Psalms");
+        assert!(state.followed_ribbon("PSA", 22).is_none());
+        assert_eq!(state.followed_ribbon("JHN", 3).unwrap().label, "John");
+        state.study.add_favourite(PassageRef::verse("PSA", 22, 1), "lat_clv", "");
+        assert!(state.favourite_at(&PassageRef::verse("PSA", 23, 1)).is_some());
+        assert!(state.favourite_at(&PassageRef::chapter("PSA", 23)).is_none());
     }
 
     #[test]

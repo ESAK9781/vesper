@@ -1,7 +1,7 @@
 use crate::models::PassageRef;
 use crate::theme::HighlightColor;
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use crate::platform::{self, fs};
@@ -21,13 +21,43 @@ pub struct VerseNote {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A saved bookmark pointing to a chapter, verse, or verse range.
+/// A named place in the Bible that moves along with the reader.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Bookmark {
+pub struct Ribbon {
+    pub id: String,
+    pub label: String,
+    /// A chapter, or a verse in it.
+    pub passage: PassageRef,
+    /// Whose numbering `passage` follows. Empty if that is not known.
+    #[serde(default)]
+    pub translation: String,
+    pub created_at: DateTime<Utc>,
+    /// When it was last placed, opened or moved. Of several ribbons in one
+    /// chapter, the latest is the one that follows the reader.
+    pub used_at: DateTime<Utc>,
+}
+
+/// A chapter, a verse or several verses the reader wants to find again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Favourite {
     pub id: String,
     pub passage: PassageRef,
-    pub label: String,
+    /// Whose numbering `passage` follows. Empty if that is not known.
+    #[serde(default)]
+    pub translation: String,
+    /// How the passage begins, to recognise it by.
+    #[serde(default)]
+    pub text: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// What ribbons and favourites were made from until version 0.3.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Bookmark {
+    id: String,
+    passage: PassageRef,
+    label: String,
+    created_at: DateTime<Utc>,
 }
 
 /// A recently visited passage in the user's reading history.
@@ -38,7 +68,7 @@ pub struct HistoryEntry {
     pub visited_at: DateTime<Utc>,
 }
 
-/// Persistent store for highlights, notes, bookmarks, and reading history.
+/// Persistent store for highlights, notes, ribbons, favourites, and reading history.
 ///
 /// Serializes cleanly as JSON to `dirs::data_dir()/bible-app/study.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +78,13 @@ pub struct StudyStore {
     #[serde(default)]
     pub notes: Vec<VerseNote>,
     #[serde(default)]
-    pub bookmarks: Vec<Bookmark>,
+    pub ribbons: Vec<Ribbon>,
+    /// The newest first.
+    #[serde(default)]
+    pub favourites: Vec<Favourite>,
+    /// Only read, from files of older versions.
+    #[serde(default, skip_serializing)]
+    bookmarks: Vec<Bookmark>,
     #[serde(default)]
     pub history: Vec<HistoryEntry>,
 }
@@ -81,8 +117,9 @@ impl StudyStore {
         }
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read study store from {}", path.display()))?;
-        let store: Self = serde_json::from_str(&raw)
+        let mut store: Self = serde_json::from_str(&raw)
             .with_context(|| format!("failed to parse study store JSON at {}", path.display()))?;
+        store.adopt_bookmarks();
         Ok(store)
     }
 
@@ -208,51 +245,115 @@ impl StudyStore {
     }
 
     // -------------------------------------------------------------------------
-    // Bookmarks
+    // Ribbons and favourites
     // -------------------------------------------------------------------------
 
-    /// Toggle a bookmark for `passage`.
-    ///
-    /// If already bookmarked (matching `storage_key()`), removes it and returns `false`.
-    /// Otherwise adds it (most recent first) and returns `true`.
-    pub fn toggle_bookmark(&mut self, passage: PassageRef, label: impl Into<String>) -> bool {
-        let key = passage.storage_key();
-        if let Some(pos) = self
-            .bookmarks
-            .iter()
-            .position(|b| b.passage.storage_key() == key)
-        {
-            self.bookmarks.remove(pos);
-            return false;
+    /// Bookmarks of whole chapters become ribbons, those of verses favourites.
+    fn adopt_bookmarks(&mut self) {
+        for mark in std::mem::take(&mut self.bookmarks) {
+            if mark.passage.verse.is_some() {
+                if !self.favourites.iter().any(|f| f.passage.storage_key() == mark.passage.storage_key()) {
+                    self.favourites.push(Favourite {
+                        id: mark.id,
+                        passage: mark.passage,
+                        translation: String::new(),
+                        text: String::new(),
+                        created_at: mark.created_at,
+                    });
+                }
+            } else if !self.ribbons.iter().any(|r| r.id == mark.id) {
+                // "Psalm 23" would be wrong as soon as the ribbon moves on.
+                let chapter = format!(" {}", mark.passage.chapter);
+                let label = mark.label.trim();
+                self.ribbons.push(Ribbon {
+                    id: mark.id,
+                    label: label.strip_suffix(&chapter).unwrap_or(label).to_string(),
+                    passage: mark.passage,
+                    translation: String::new(),
+                    created_at: mark.created_at,
+                    used_at: mark.created_at,
+                });
+            }
         }
+    }
 
+    /// Now, but always later than any ribbon was last used.
+    fn next_use(&self) -> DateTime<Utc> {
+        let last = self.ribbons.iter().map(|r| r.used_at).max();
         let now = Utc::now();
-        let id = format!("bm-{}-{}", key.to_lowercase(), now.timestamp_millis());
-        self.bookmarks.insert(
+        last.map_or(now, |last| now.max(last + Duration::milliseconds(1)))
+    }
+
+    /// Lays a new ribbon. Returns its `id`.
+    pub fn add_ribbon(&mut self, label: &str, passage: PassageRef, translation: &str) -> String {
+        let now = self.next_use();
+        let id = format!("ribbon-{}", now.timestamp_millis());
+        self.ribbons.push(Ribbon {
+            id: id.clone(),
+            label: label.trim().to_string(),
+            passage,
+            translation: translation.to_string(),
+            created_at: now,
+            used_at: now,
+        });
+        id
+    }
+
+    pub fn ribbon(&self, id: &str) -> Option<&Ribbon> {
+        self.ribbons.iter().find(|r| r.id == id)
+    }
+
+    pub fn move_ribbon(&mut self, id: &str, passage: PassageRef, translation: &str) {
+        let now = self.next_use();
+        if let Some(ribbon) = self.ribbons.iter_mut().find(|r| r.id == id) {
+            ribbon.passage = passage;
+            ribbon.translation = translation.to_string();
+            ribbon.used_at = now;
+        }
+    }
+
+    /// Makes a ribbon the one that follows the reader from its chapter.
+    pub fn use_ribbon(&mut self, id: &str) {
+        let now = self.next_use();
+        if let Some(ribbon) = self.ribbons.iter_mut().find(|r| r.id == id) {
+            ribbon.used_at = now;
+        }
+    }
+
+    /// Gives a ribbon another label. An empty one is ignored.
+    pub fn rename_ribbon(&mut self, id: &str, label: &str) {
+        let label = label.trim();
+        if let Some(ribbon) = self.ribbons.iter_mut().find(|r| r.id == id)
+            && !label.is_empty()
+        {
+            ribbon.label = label.to_string();
+        }
+    }
+
+    /// Takes a ribbon out and returns it with its place in the list.
+    pub fn remove_ribbon(&mut self, id: &str) -> Option<(usize, Ribbon)> {
+        let at = self.ribbons.iter().position(|r| r.id == id)?;
+        Some((at, self.ribbons.remove(at)))
+    }
+
+    pub fn add_favourite(&mut self, passage: PassageRef, translation: &str, text: &str) {
+        let now = Utc::now();
+        self.favourites.insert(
             0,
-            Bookmark {
-                id,
+            Favourite {
+                id: format!("favourite-{}-{}", passage.storage_key().to_lowercase(), now.timestamp_millis()),
                 passage,
-                label: label.into(),
+                translation: translation.to_string(),
+                text: text.to_string(),
                 created_at: now,
             },
         );
-        true
     }
 
-    /// Check whether `passage` is currently bookmarked.
-    pub fn is_bookmarked(&self, passage: &PassageRef) -> bool {
-        let key = passage.storage_key();
-        self.bookmarks
-            .iter()
-            .any(|b| b.passage.storage_key() == key)
-    }
-
-    /// Remove a bookmark by its `id`. Returns `true` if a bookmark was removed.
-    pub fn remove_bookmark(&mut self, id: &str) -> bool {
-        let before = self.bookmarks.len();
-        self.bookmarks.retain(|b| b.id != id);
-        self.bookmarks.len() < before
+    /// Takes a favourite out and returns it with its place in the list.
+    pub fn remove_favourite(&mut self, id: &str) -> Option<(usize, Favourite)> {
+        let at = self.favourites.iter().position(|f| f.id == id)?;
+        Some((at, self.favourites.remove(at)))
     }
 
     // -------------------------------------------------------------------------
@@ -375,32 +476,57 @@ mod tests {
         assert!(store.note_for_passage(&v16).is_none());
     }
 
+    /// A file as version 0.3 wrote it.
+    const OLD_FILE: &str = r#"{
+        "highlights": { "JHN:3:16": "Gold" },
+        "notes": [],
+        "bookmarks": [
+            { "id": "bm-1", "label": "John 3:16", "created_at": "2025-11-02T08:00:00Z",
+              "passage": { "book_id": "JHN", "chapter": 3, "verse": 16, "verse_end": null } },
+            { "id": "bm-2", "label": "Psalms 23", "created_at": "2025-11-01T08:00:00Z",
+              "passage": { "book_id": "PSA", "chapter": 23, "verse": null, "verse_end": null } },
+            { "id": "bm-3", "label": "Romans 8:28–30", "created_at": "2025-10-01T08:00:00Z",
+              "passage": { "book_id": "ROM", "chapter": 8, "verse": 28, "verse_end": 30 } }
+        ],
+        "history": []
+    }"#;
+
     #[test]
-    fn bookmarks_toggle_check_and_remove() {
+    fn bookmarks_of_older_versions_become_ribbons_and_favourites() {
+        let path = unique_temp_path("old");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, OLD_FILE).unwrap();
+        let store = StudyStore::load_from_path(&path).unwrap();
+        let keys: Vec<_> = store.favourites.iter().map(|f| f.passage.storage_key()).collect();
+        assert_eq!(keys, ["JHN:3:16", "ROM:8:28-30"]);
+        let ribbons: Vec<_> = store.ribbons.iter().map(|r| (r.label.as_str(), r.passage.storage_key())).collect();
+        assert_eq!(ribbons, [("Psalms", "PSA:23".to_string())]);
+        assert_eq!(store.highlights.len(), 1);
+
+        // Once saved, there is nothing left to take over.
+        store.save_to_path(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("bookmarks"));
+        assert_eq!(StudyStore::load_from_path(&path).unwrap(), store);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn ribbons_are_laid_moved_renamed_and_taken_out() {
         let mut store = StudyStore::new();
-        let ps23 = PassageRef::chapter("PSA", 23);
-        let jhn1 = PassageRef::verse_range("JHN", 1, 1, 5);
-
-        assert!(!store.is_bookmarked(&ps23));
-        assert!(store.toggle_bookmark(ps23.clone(), "Psalm 23"));
-        assert!(store.is_bookmarked(&ps23));
-        assert!(store.is_bookmarked(&PassageRef::chapter("psa", 23)));
-
-        assert!(store.toggle_bookmark(jhn1.clone(), "John 1:1–5"));
-        assert_eq!(store.bookmarks.len(), 2);
-        // Most recent bookmark is first
-        assert_eq!(store.bookmarks[0].passage.storage_key(), "JHN:1:1-5");
-
-        // Toggle off
-        assert!(!store.toggle_bookmark(ps23.clone(), "Psalm 23"));
-        assert!(!store.is_bookmarked(&ps23));
-        assert_eq!(store.bookmarks.len(), 1);
-
-        // Remove by id
-        let bm_id = store.bookmarks[0].id.clone();
-        assert!(store.remove_bookmark(&bm_id));
-        assert!(!store.remove_bookmark(&bm_id));
-        assert!(store.bookmarks.is_empty());
+        let first = store.add_ribbon(" Evening ", PassageRef::chapter("JHN", 3), "eng_kjv");
+        let second = store.add_ribbon("Group", PassageRef::chapter("ROM", 1), "eng_kjv");
+        assert_ne!(first, second);
+        assert!(store.ribbon(&second).unwrap().used_at > store.ribbon(&first).unwrap().used_at);
+        store.move_ribbon(&first, PassageRef::chapter("JHN", 4), "lat_clv");
+        let moved = store.ribbon(&first).unwrap();
+        assert_eq!((moved.label.as_str(), moved.passage.chapter, moved.translation.as_str()), ("Evening", 4, "lat_clv"));
+        assert!(moved.used_at > store.ribbon(&second).unwrap().used_at);
+        store.rename_ribbon(&first, "  ");
+        assert_eq!(store.ribbon(&first).unwrap().label, "Evening");
+        store.rename_ribbon(&first, "Morning");
+        let (at, taken) = store.remove_ribbon(&first).unwrap();
+        assert_eq!((at, taken.label.as_str(), store.ribbons.len()), (0, "Morning", 1));
+        assert!(store.remove_ribbon(&first).is_none());
     }
 
     #[test]
@@ -443,7 +569,8 @@ mod tests {
             HighlightColor::Lavender,
         );
         store.upsert_note(PassageRef::verse("JHN", 3, 16), "John", "Key verse.");
-        store.toggle_bookmark(PassageRef::chapter("PSA", 23), "Psalm 23");
+        store.add_ribbon("Psalms", PassageRef::chapter("PSA", 23), "eng_kjv");
+        store.add_favourite(PassageRef::verse_range("JHN", 1, 1, 5), "eng_kjv", "In the beginning");
         store.record_history(PassageRef::chapter("GEN", 1), "Genesis 1");
 
         store.save_to_path(&path).expect("save store");

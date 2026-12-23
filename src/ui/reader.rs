@@ -505,7 +505,10 @@ impl BibleApp {
         });
         let sheet = PageSheet::new(&self.state, &chapter, sides, !past, layout, width);
         let body = match item {
-            Item::Masthead => sheet.masthead().into_any_element(),
+            Item::Masthead => {
+                let place = PassageRef::chapter(chapter.book_id.clone(), chapter.number);
+                sheet.masthead(self.chapter_star("chapter-star", place, layout, cx)).into_any_element()
+            }
             Item::ColumnTitles => sheet.column_titles().into_any_element(),
             Item::Paragraph(range) => {
                 let drops = self.dropdowns(&sheet, range.clone(), &on_tap, window);
@@ -616,6 +619,18 @@ impl BibleApp {
             .items_center()
             .gap(px(20.0))
             .child(render_foliate_divider((layout.width - 110.0).min(250.0)))
+            .when(!self.state.within_vespers(), |d| {
+                let place = PassageRef::chapter(chapter.book_id.clone(), chapter.number);
+                d.child(
+                    div()
+                        .max_w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(self.ribbon_at_end(&place, layout, cx))
+                        .child(self.chapter_star("chapter-star-at-end", place, layout, cx)),
+                )
+            })
             .when(in_office, |d| d.child(self.office_onward(theme.rubric, cx)))
             .when(!in_office, |d| {
                 d.child(
@@ -823,7 +838,7 @@ impl<'a> PageSheet<'a> {
             underline: if selected {
                 Some(theme.rubric)
             } else {
-                has_note.then_some(theme.accent.opacity(0.6))
+                has_note.then_some(theme.accent.opacity(0.85))
             },
             red: state.typography.red_letter.then_some(theme.rubric),
             numeral: None,
@@ -831,7 +846,7 @@ impl<'a> PageSheet<'a> {
             memorized: self.memorized[side.map_or(0, |s| s + 1)]
                 .iter()
                 .any(|key| key.covers_verse(&self.chapter.book_id, chapter, number))
-                .then_some(theme.accent),
+                .then_some(theme.text_muted.opacity(0.8)),
         }
     }
 
@@ -885,7 +900,7 @@ impl<'a> PageSheet<'a> {
         }
     }
 
-    fn masthead(&self) -> impl IntoElement {
+    fn masthead(&self, star: impl IntoElement) -> impl IntoElement {
         let (theme, chapter) = (self.theme, self.chapter);
         let phone = self.layout.phone;
         let font = self.ty.font;
@@ -897,6 +912,11 @@ impl<'a> PageSheet<'a> {
         }
         let translation = self.state.shown_translation();
         let edition = format!("{} · {}", translation.name, language_name(translation));
+        // Which ribbon goes along from here.
+        let ribbon = (!self.state.within_vespers())
+            .then(|| self.state.followed_ribbon(&chapter.book_id, chapter.number))
+            .flatten()
+            .map(|ribbon| ribbon.label.clone());
         let small = |text: String, color| {
             div().font_family(font).text_size(px(12.5)).text_color(color).child(text)
         };
@@ -925,18 +945,37 @@ impl<'a> PageSheet<'a> {
             )
             .child(
                 div()
-                    .font_family(font)
-                    .text_size(px(if phone { 28.0 } else { 32.0 }))
-                    .line_height(px(if phone { 36.0 } else { 42.0 }))
-                    .text_center()
-                    .text_color(theme.text_primary)
-                    .child(format!("{} {}", chapter.book_name, chapter.number)),
+                    .max_w_full()
+                    // The title stays in the middle, with the star beside it.
+                    .pl(self.layout.target())
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_family(font)
+                            .text_size(px(if phone { 28.0 } else { 32.0 }))
+                            .line_height(px(if phone { 36.0 } else { 42.0 }))
+                            .text_center()
+                            .text_color(theme.text_primary)
+                            .child(format!("{} {}", chapter.book_name, chapter.number)),
+                    )
+                    .child(star),
             )
             .child(render_foliate_divider((self.width - 90.0).min(290.0)))
             // Columns are headed by their own titles.
             .when(self.arrangement.parallel != Parallel::Columns, |d| {
                 d.child(small(edition, theme.text_muted).text_center())
             })
+            .children(ribbon.map(|label| {
+                div()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(icon(Icon::RibbonFilled, 13.0, theme.rubric))
+                    .child(small(label, theme.rubric).min_w_0().truncate())
+            }))
             .when_some(chapter.subtitle.clone(), |d, subtitle| {
                 d.child(
                     div()

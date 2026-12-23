@@ -10,6 +10,7 @@ pub mod ornaments;
 pub mod pager;
 pub mod paintings;
 pub mod panels;
+pub mod places;
 pub mod reader;
 pub mod settings;
 pub mod search;
@@ -18,6 +19,8 @@ pub mod sidebar;
 pub mod study_panels;
 pub mod text_input;
 pub mod verse_card;
+#[cfg(test)]
+mod places_tests;
 #[cfg(test)]
 mod vespers_tests;
 pub mod vespers_view;

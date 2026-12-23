@@ -402,7 +402,7 @@ impl BibleApp {
             && match self.state.active_tab {
                 AppTab::Memorize => true,
                 AppTab::Vespers => self.state.office_place.is_some(),
-                AppTab::Read => false,
+                AppTab::Read | AppTab::Search | AppTab::Places => false,
             }
     }
 

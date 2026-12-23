@@ -21,8 +21,6 @@ const MIN_WIDTH_FOR_CAP: f32 = 230.0;
 const INDENT: f32 = 1.5;
 /// The same as text, an em space and an en space.
 const INDENT_SPACES: &str = "\u{2003}\u{2002}";
-/// Stands after a verse that is being learned by heart.
-const MEMORY_MARK: &str = "\u{a0}❦";
 
 /// Typeface and measure of a run of text.
 #[derive(Debug, Clone, Copy)]
@@ -46,7 +44,8 @@ pub struct VerseInk {
     pub red: Option<Hsla>,
     /// Colour of the verse number, if numbers are set in the text.
     pub numeral: Option<Hsla>,
-    /// Colour of the mark after a verse that is being memorized.
+    /// Colour of the thin line under a verse that is being memorized. The line
+    /// is heavier, in the colour of `underline`, where both are asked for.
     pub memorized: Option<Hsla>,
     /// Part of a psalm, whose title is centred like the lines after it.
     pub psalm: bool,
@@ -192,9 +191,9 @@ pub fn blocks<'a>(verses: impl IntoIterator<Item = (&'a Verse, VerseInk)>) -> Ve
         let id = (ink.chapter, verse.number);
         let base = HighlightStyle {
             background_color: ink.background,
-            underline: ink.underline.map(|color| gpui::UnderlineStyle {
+            underline: ink.underline.or(ink.memorized).map(|color| gpui::UnderlineStyle {
                 color: Some(color),
-                thickness: px(1.0),
+                thickness: px(if ink.underline.is_some() && ink.memorized.is_some() { 2.0 } else { 1.0 }),
                 wavy: false,
             }),
             ..Default::default()
@@ -243,11 +242,6 @@ pub fn blocks<'a>(verses: impl IntoIterator<Item = (&'a Verse, VerseInk)>) -> Ve
                     ..base
                 };
                 block.push(&verse.text[range], id, style);
-            }
-            if i + 1 == starts.len()
-                && let Some(color) = ink.memorized
-            {
-                block.push(MEMORY_MARK, id, HighlightStyle { color: Some(color), ..Default::default() });
             }
         }
     }
@@ -805,15 +799,19 @@ mod tests {
     }
 
     #[test]
-    fn a_verse_being_learned_is_marked_at_its_end() {
+    fn a_verse_being_learned_is_underlined() {
         let mut poem = verse(3, "He makes me lie down. He leads me.");
         poem.lines = vec![(0, 1), (22, 1)];
         let ink = VerseInk { chapter: 23, memorized: Some(gpui::blue()), ..Default::default() };
         let set = blocks([(&poem, ink)]);
         assert_eq!(set[0].text, "He makes me lie down.");
-        assert_eq!(set[1].text, "He leads me.\u{a0}❦");
-        assert!(set[1].holds((23, 3)));
-        assert_eq!(&set[1].text[set[1].styles[0].0.clone()], MEMORY_MARK);
+        assert_eq!(set[1].text, "He leads me.");
+        let line = |ink: VerseInk| {
+            let line = blocks([(&poem, ink)])[1].styles[0].1.underline.unwrap();
+            (line.color.unwrap(), line.thickness)
+        };
+        assert_eq!(line(ink), (gpui::blue(), px(1.0)));
+        assert_eq!(line(VerseInk { underline: Some(gpui::red()), ..ink }), (gpui::red(), px(2.0)));
     }
 
     #[test]
