@@ -177,12 +177,17 @@ pub fn word_count(text: &str) -> usize {
 /// How good a place to pause this is after a word; less is better.
 fn pause(after: &str) -> Option<f32> {
     let has = |marks: &str| after.chars().any(|c| marks.contains(c));
-    if after.contains('\n') || has(".!?…。！？؟۔׃") {
+    if after.matches('\n').count() > 1 {
+        // A stanza or paragraph is worth a portion of a less even length.
+        Some(-0.8)
+    } else if has(".!?…。！？؟۔׃") {
         Some(0.2)
     } else if has(";:；：·؛׀") {
         Some(0.8)
     } else if has(",—–，、،") {
         Some(2.2)
+    } else if after.contains('\n') {
+        Some(3.0)
     } else {
         None
     }
@@ -255,10 +260,11 @@ mod tests {
                 continue;
             }
             let pieces = pieces(prayer.text);
-            assert_eq!(pieces.join(" "), prayer.text, "nothing is lost");
+            let words = |text: &str| text.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+            assert_eq!(words(&pieces.join(" ")), words(prayer.text), "nothing is lost");
             for piece in &pieces {
-                assert!((22..=48).contains(&word_count(piece)), "{} {piece}", word_count(piece));
-                assert!(piece.ends_with(['.', ',', ';', ':', '!', '?']), "{piece}");
+                assert!((20..=50).contains(&word_count(piece)), "{} {piece}", word_count(piece));
+                assert!(piece.ends_with(['.', ',', ';', ':', '!', '?', '·']), "{piece}");
             }
         }
     }

@@ -41,6 +41,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 
 ## Things that bite
 
+- To try reminders in an emulator, take the clock to just before the time with `adb shell cmd alarm set-time <milliseconds>` (as root) and look at `adb shell dumpsys notification --noredact`. `cmd alarm set-timezone` changes the time zone.
 - The web build is single threaded and cannot block. Await `BibleSource::ensure_*` first, then run the same code as the desktop.
 - GPUI sets the cursor on the web page's body. Whatever a browser does to a "button" (a tap highlight, a long-press menu) it then does to the whole screen; `web/index.html` turns that off.
 - A key that Vesper handles never reaches the browser. On the web, leave Ctrl+V alone: the text arrives in `paste`, and reading the clipboard gives nothing.

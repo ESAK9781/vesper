@@ -54,6 +54,7 @@ pub fn start() {
             crate::script_fonts::install(cx);
             crate::window::open(cx);
             answer_back_button(cx);
+            answer_reminders(cx);
             announce_ready();
 
             cx.spawn(async move |cx| {
@@ -76,6 +77,39 @@ fn announce_ready() {
         .and_then(|d| d.document_element())
     {
         let _ = root.set_attribute("data-ready", "");
+    }
+}
+
+/// Lets the Android app open what a notification is about, and say when it
+/// comes to the front or leaves it.
+fn answer_reminders(cx: &gpui::App) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let with_app = |cx: &gpui::App, act: fn(&mut crate::ui::BibleApp, JsValue, &mut gpui::Window, &mut gpui::Context<crate::ui::BibleApp>)| {
+        let cx = cx.to_async();
+        Closure::<dyn Fn(JsValue)>::new(move |what: JsValue| {
+            cx.update(|cx| {
+                let vesper = cx.windows().iter().find_map(|w| w.downcast::<crate::ui::BibleApp>());
+                if let Some(vesper) = vesper {
+                    let _ = vesper.update(cx, |app, window, cx| act(app, what, window, cx));
+                }
+            });
+        })
+    };
+    let open = with_app(cx, |app, target, window, cx| {
+        app.open_reminder(&target.as_string().unwrap_or_default(), window, cx);
+    });
+    let attend = with_app(cx, |app, in_front, _, cx| app.attend(in_front.is_truthy(), cx));
+    for (name, answer) in [("vesperOpen", open), ("vesperAttend", attend)] {
+        let _ = js_sys::Reflect::set(&window, &name.into(), answer.as_ref());
+        answer.forget();
+    }
+    // What was tapped to start Vesper is waiting until now.
+    if let Ok(ready) = js_sys::Reflect::get(&window, &"vesperReady".into())
+        && let Some(ready) = ready.dyn_ref::<js_sys::Function>()
+    {
+        let _ = ready.call0(&JsValue::NULL);
     }
 }
 

@@ -14,7 +14,7 @@ cargo build --lib --profile "$profile" --target wasm32-unknown-unknown
 rm -rf "$out"
 mkdir -p "$out/about"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name vesper \
-  "target/wasm32-unknown-unknown/$profile/bible_app.wasm"
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/bible_app.wasm"
 if [ "$profile" = web ] && command -v wasm-opt >/dev/null; then
   # Only features every current browser has; --all-features would also write
   # formats that browsers do not read yet.

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Notes and the like are backed up. Texts can be downloaded again. -->
+<!-- Notes and the like are backed up. Texts can be downloaded
+     again, and the page hands the reminders over when it is opened. -->
 <full-backup-content>
     <exclude domain="file" path="texts/" />
+    <exclude domain="sharedpref" path="reminders.xml" />
 </full-backup-content>

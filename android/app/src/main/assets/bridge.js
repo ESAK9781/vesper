@@ -3,6 +3,17 @@
 //                      keeps the texts on the device: Promise<{status, body}>
 //   vesperForget()     deletes those texts
 //   vesperPaper(name)  colours the bars around the page: "dark" or "light"
+//   vesperReminders(json)             replaces the schedule; see src/reminders.rs
+//   vesperNotifications(ask)          whether they may be sent, after asking the
+//                                     reader if `ask`: Promise<{body}> of JSON
+//   vesperNotificationSettings()      opens the phone's settings for them
+//   vesperPickTime(minutes)           a clock to choose a time of day with:
+//                                     Promise<{body}>, empty if none was chosen
+//   vesperReady()      says that `vesperOpen` can be called
+// And calls what Vesper offers (src/web.rs):
+//   vesperBack()       the back button; whether there was anything to leave
+//   vesperOpen(place)  what a tapped notification leads to
+//   vesperAttend(on)   the app came to the front, or left it
 // `vesperNative` is the message channel of MainActivity.kt.
 (() => {
   if (window.top !== window || !window.vesperNative) return;
@@ -27,6 +38,12 @@
 
   window.vesperFetch = (url) => ask({ get: String(url) });
   window.vesperForget = () => ask({ forget: true });
+  const tell = (what) => native.postMessage(JSON.stringify(what));
+  window.vesperReminders = (json) => tell({ reminders: String(json) });
+  window.vesperNotifications = (asking) => ask({ notifications: Boolean(asking) });
+  window.vesperNotificationSettings = () => tell({ notificationSettings: true });
+  window.vesperPickTime = (minutes) => ask({ time: Number(minutes) });
+  window.vesperReady = () => tell({ ready: true });
   const paper = (color) => native.postMessage(JSON.stringify({ paper: color }));
   window.vesperPaper = (name) => paper(name === 'dark' ? '#151311' : '#F3ECE0');
 

@@ -2,4 +2,5 @@
 <resources>
     <color name="paper_dark">#151311</color>
     <color name="paper_light">#F3ECE0</color>
+    <color name="rubric">#8F2424</color>
 </resources>

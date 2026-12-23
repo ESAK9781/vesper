@@ -10,6 +10,8 @@ use bible_app::bible_api::bundled::bundled_translation;
 use bible_app::memorize::{LearningStage, add_verse_to_deck};
 use bible_app::models::{AppTab, LanguageCode, PassageRef, Testament, TranslationInfo};
 use bible_app::parallel::ParallelMode;
+use bible_app::platform::reminders::{Access, Delivery};
+use bible_app::reminders::Kind;
 use bible_app::state::{ActiveExercise, Overlay, SettingsTab, SidebarTab};
 use bible_app::theme::{HighlightColor, ReadingStyle, ThemeMode};
 use bible_app::ui::BibleApp;
@@ -216,8 +218,8 @@ const STEPS: &[Step] = &[
     ("settings-prayer", |app, _, cx| {
         app.show_prayer("lords-prayer", "eng", cx);
     }),
-    ("settings-prayer-verse", |app, _, cx| app.show_prayer("breastplate", "eng", cx)),
-    ("settings-prayer-greek", |app, _, cx| app.show_prayer("lords-prayer", "grc", cx)),
+    ("settings-prayer-verse", |app, _, cx| { app.show_prayer("breastplate", "eng", cx); }),
+    ("settings-prayer-greek", |app, _, cx| { app.show_prayer("lords-prayer", "grc", cx); }),
     ("settings-prayer-forget", |app, _, cx| {
         app.state.memorize_prayer("glory-be", "eng");
         app.forget_prayer(("glory-be", "eng"), cx);
@@ -234,6 +236,31 @@ const STEPS: &[Step] = &[
         app.find_prayers("", None, "eng", cx);
         app.show_prayer("nicene-creed", "lat", cx);
         app.set_paper(ThemeMode::Dark, cx);
+    }),
+    ("settings-reminders", |app, w, cx| {
+        app.reminders.delivery = Delivery::App;
+        app.reminders.access = Some(Access { allowed: true, clock24: true, ..Access::default() });
+        app.open_overlay(Overlay::Settings(SettingsTab::Reminders), w, cx);
+    }),
+    ("settings-reminders-on", |app, _, cx| {
+        app.reminders.chosen.add_time(Kind::Vespers);
+        app.switch_reminder(Kind::Vespers, cx);
+        app.switch_reminder(Kind::Verse, cx);
+    }),
+    ("settings-reminders-refused", |app, _, cx| {
+        app.reminders.access = Some(Access::default());
+        cx.notify();
+    }),
+    ("settings-reminders-prayer", |app, _, cx| app.add_prayer_time(cx)),
+    ("settings-reminders-prayers", |app, _, cx| {
+        for kind in [Kind::Vespers, Kind::Verse] {
+            app.switch_reminder(kind, cx);
+        }
+        app.settings_back(false, cx);
+    }),
+    ("settings-reminders-web", |app, _, cx| {
+        app.reminders.delivery = Delivery::Browser;
+        cx.notify();
     }),
     ("settings-data", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Data), w, cx)),
     ("settings-data-confirm", |app, _, cx| {

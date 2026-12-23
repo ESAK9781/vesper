@@ -199,6 +199,34 @@ commentaries someone has added (`AppState::library`) and links here for more.
 
 A sheet has to `occlude()` what lies under it, or the page scrolls along.
 
+## Reminders
+
+Only the Android app can send them. A closed web page would need a server to wake
+it, and Vesper has none: in a browser the page says so in one line, and on a
+computer it is not there. All are off until chosen, and Android's question about
+notifications comes with the first one.
+
+`reminders.rs` holds the choices and writes the hand-over: the schedule, the
+wording, the verses of the next 60 days, when each memory item is due, and
+whether today is finished or has counted. `ui/reminders.rs` gives it to the phone
+shortly after anything changes and whenever the app is left. The phone keeps its
+own copy, and `Schedule.kt` decides from that when an alarm rings, without the page:
+
+- Vespers comes until the day's is finished, Memorize only when something is due,
+  Streak only if the day has not counted (`today_has_counted`). Days end at 4 am,
+  as in Vespers, and so do their notifications.
+- Each time comes once a day, whatever clock and time zone do, and not at all if it
+  is more than 90 minutes late. While Vesper is on screen, only verses and prayer
+  times come.
+- Alarms are inexact, which needs no permission. Two are set for each moment: one
+  is prompt while the phone is in use, the other also comes while it sleeps.
+- Several reminders stand in one bundle, and a tap on it opens the newest. Android's
+  own bundle would open nothing in particular.
+- Every kind has its own channel. Where a locked phone hides private notifications,
+  only the verse is readable.
+
+Wording is quiet and never blames.
+
 ## Loading
 
 Anything on the device shows at once. Otherwise the chapter is fetched, then the
@@ -220,10 +248,12 @@ code as the desktop.
 | `src/platform` | files, network and storage on each platform |
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
+| `src/reminders.rs`, `src/ui/reminders.rs` | reminders: what is chosen and handed to the phone; their page |
 | `src/ui/settings.rs` | settings, translations, commentaries, starting over |
 | `src/ui/places.rs` | ribbons, favourites and the list of places |
 | `src/ui/activity.rs` | counting time, and the page that shows it |
 | `src/ui/prayer_library.rs` | the prayer library, and the prayers of Vespers |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
+| `android/` | the app around the web build: files, updates, reminders; `bridge.js` lists what it offers the page |
 | `web/`, `docs/` | the web app's page and worker; the website |

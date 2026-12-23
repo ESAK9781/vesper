@@ -9,6 +9,7 @@ pub mod pace;
 pub mod parallel;
 pub mod platform;
 pub mod prefs;
+pub mod reminders;
 pub mod state;
 pub mod study;
 pub mod theme;

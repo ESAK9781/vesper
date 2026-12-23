@@ -94,6 +94,7 @@ pub struct BibleApp {
     pub(super) activity: Activity,
     /// Shown instead of the real one, for screenshots.
     pub time_shown: Option<TimeOfDay>,
+    pub reminders: crate::ui::reminders::RemindersPage,
 }
 
 impl BibleApp {
@@ -168,6 +169,7 @@ impl BibleApp {
             office_fill: AnimatedValue::for_progress(0.0),
             activity: Activity::new(window, cx),
             time_shown: None,
+            reminders: crate::ui::reminders::RemindersPage::new(cx),
         };
         app.begin(cx);
         app

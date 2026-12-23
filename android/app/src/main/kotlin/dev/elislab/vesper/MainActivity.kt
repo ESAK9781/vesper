@@ -1,13 +1,18 @@
 package dev.elislab.vesper
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -23,6 +28,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
@@ -71,6 +78,16 @@ class MainActivity : ComponentActivity() {
     /** Room at the top and bottom of the page that system bars cover. */
     private var pageInsets = Insets.NONE
 
+    /** What a tapped notification opens, until the page is there to be told. */
+    private var toOpen: String? = null
+    private var pageReady = false
+
+    /** Waiting for the reader to allow notifications or not. */
+    private val asking = mutableListOf<() -> Unit>()
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asking.toList().also { asking.clear() }.forEach { it() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
@@ -96,6 +113,9 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { goBack() }
         updates = Updates(this, saved, background, offer)
+        // Neither turning the page back on nor the list of recent apps is a tap.
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !again) toOpen = intent.getStringExtra(OPEN)
         page?.loadUrl("$HOME/")
     }
 
@@ -103,9 +123,20 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         page?.onResume()
         if (page != null) updates.look()
+        Reminders.inFront = true
+        tell("vesperAttend(true)")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        toOpen = intent.getStringExtra(OPEN) ?: return
+        openPlace()
     }
 
     override fun onPause() {
+        Reminders.inFront = false
+        tell("vesperAttend(false)")
         page?.onPause()
         super.onPause()
     }
@@ -167,6 +198,10 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            pageReady = false
+        }
+
         override fun onPageFinished(view: WebView, url: String) = tellInsets()
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -219,6 +254,16 @@ class MainActivity : ComponentActivity() {
             ?: leave()
     }
 
+    private fun tell(call: String) {
+        if (pageReady) page?.evaluateJavascript(call, null)
+    }
+
+    private fun openPlace() {
+        if (!pageReady) return
+        tell("vesperOpen(${JSONObject.quote(toOpen ?: return)})")
+        toOpen = null
+    }
+
     // --------------------------------------------------------- The bridge
 
     /** Answers `assets/bridge.js`, which describes the messages. */
@@ -235,6 +280,27 @@ class MainActivity : ComponentActivity() {
             return
         }
         val id = question.optInt("id")
+        fun give(document: Document) {
+            val bytes = ByteBuffer.allocate(8 + document.body.size)
+                .putInt(id).putInt(document.status).put(document.body).array()
+            if (page === view) reply.postMessage(bytes)
+        }
+        fun give(text: String) = give(Document(HttpURLConnection.HTTP_OK, text.toByteArray()))
+        when {
+            question.has("ready") -> {
+                pageReady = true
+                openPlace()
+                return
+            }
+            question.has("reminders") -> return Reminders.take(this, question.optString("reminders"))
+            question.has("notificationSettings") -> return openNotificationSettings()
+            question.has("notifications") -> {
+                val answer = { give(Reminders.access(this)) }
+                if (question.optBoolean("notifications")) askForNotifications(answer) else answer()
+                return
+            }
+            question.has("time") -> return pickTime(question.optInt("time")) { give(it?.toString().orEmpty()) }
+        }
         background.execute {
             val document = try {
                 when {
@@ -249,9 +315,37 @@ class MainActivity : ComponentActivity() {
                 Log.i("Vesper", "no answer to $question", error)
                 Document(0, ByteArray(0))
             }
-            val bytes = ByteBuffer.allocate(8 + document.body.size)
-                .putInt(id).putInt(document.status).put(document.body).array()
-            runOnUiThread { if (page === view) reply.postMessage(bytes) }
+            runOnUiThread { give(document) }
+        }
+    }
+
+    // ----------------------------------------------------------- Reminders
+
+    /** Android shows its question twice at most, and after that just says no. */
+    private fun askForNotifications(then: () -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || NotificationManagerCompat.from(this).areNotificationsEnabled()) return then()
+        asking += then
+        if (asking.size == 1) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openNotificationSettings() {
+        val settings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        try {
+            startActivity(settings)
+        } catch (error: ActivityNotFoundException) {
+            Log.w("Vesper", "no settings for notifications", error)
+        }
+    }
+
+    private fun pickTime(minutes: Int, then: (Int?) -> Unit) {
+        var chosen: Int? = null
+        val theme = if (isDark(saved.getInt(PAPER, getColor(R.color.paper_dark)))) R.style.Vesper_Clock_Dark else R.style.Vesper_Clock_Light
+        TimePickerDialog(
+            this, theme, { _, hour, minute -> chosen = hour * 60 + minute },
+            minutes / 60, minutes % 60, DateFormat.is24HourFormat(this),
+        ).apply {
+            setOnDismissListener { then(chosen) }
+            show()
         }
     }
 

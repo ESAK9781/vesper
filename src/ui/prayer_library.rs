@@ -33,13 +33,13 @@ type Key = (&'static str, &'static str);
 struct Unfolded {
     row: Key,
     /// The language it is read in, at first that of the row.
-    language: &'static str,
+    pub(super) language: &'static str,
     fold: AnimatedValue,
 }
 
 /// Where the reader is within the library.
 pub struct PrayerPlace {
-    language: &'static str,
+    pub(super) language: &'static str,
     choosing_language: bool,
     category: Option<&'static str>,
     /// What was last looked for, and found.
@@ -201,10 +201,11 @@ impl BibleApp {
         cx.notify();
     }
 
-    /// Unfolds the text of a prayer at once, for screenshots and tests.
-    pub fn show_prayer(&mut self, id: &'static str, language: &'static str, cx: &mut Context<Self>) {
+    /// Unfolds the text of a prayer at once. Returns whether it is listed.
+    pub fn show_prayer(&mut self, id: &'static str, language: &'static str, cx: &mut Context<Self>) -> bool {
         self.look_for_prayers(cx);
-        if let Some(i) = self.prayers.found.iter().position(|p| p.id == id) {
+        let at = self.prayers.found.iter().position(|p| p.id == id);
+        if let Some(i) = at {
             let row = (id, self.prayers.found[i].language);
             let mut fold = AnimatedValue::for_panel(0.0);
             fold.snap(1.0);
@@ -213,6 +214,7 @@ impl BibleApp {
             self.prayers.rows.scroll_to(gpui::ListOffset { item_ix: i, offset_in_item: px(0.0) });
         }
         cx.notify();
+        at.is_some()
     }
 
     /// Asks whether to forget a prayer, for screenshots.
