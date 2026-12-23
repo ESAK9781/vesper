@@ -493,8 +493,9 @@ fn render_chapter_masthead(
         )
 }
 
-/// Embellished illuminated manuscript drop cap: synchronous two-layer vector
-/// acanthus filigree frame (gold + rubric) paired with native CoreText serif initial.
+/// Embellished illuminated initial: frameless, two-layer organic vector vine
+/// (gold tendrils & leaves + rubric berries/buds) cradling a native CoreText
+/// serif initial, laid straight onto the page like a woodcut herbal capital.
 fn render_ornamental_drop_cap(letter: String, font: &'static str, theme: Theme) -> impl IntoElement {
     div()
         .relative()
@@ -502,8 +503,6 @@ fn render_ornamental_drop_cap(letter: String, font: &'static str, theme: Theme) 
         .h(px(64.0))
         .flex_shrink_0()
         .mt(px(3.0))
-        .rounded(px(5.0))
-        .bg(theme.bg_surface)
         .flex()
         .items_center()
         .justify_center()
