@@ -22,7 +22,7 @@ use std::rc::Rc;
 const LANGUAGES: [(&str, &str); 4] =
     [("eng", "English"), ("lat", "Latin"), ("deu", "German"), ("grc", "Greek")];
 
-fn language_name(code: &str) -> &'static str {
+pub(super) fn language_name(code: &str) -> &'static str {
     LANGUAGES.iter().find(|(c, _)| *c == code).map_or("English", |(_, name)| name)
 }
 

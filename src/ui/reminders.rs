@@ -1,7 +1,7 @@
 //! The reminders page of the settings, handing the schedule over to the phone,
 //! and opening what a notification leads to.
 
-use crate::memorize::prayers::search_prayers;
+use crate::memorize::prayers::{BuiltinPrayer, search_prayers};
 use crate::models::AppTab;
 use crate::platform::reminders::{self as phone, Access, Delivery};
 use crate::reminders::{HandOver, Kind, MINUTES_IN_A_DAY, Reminders, Target, Verses, Weekdays, verses_ahead};
@@ -12,6 +12,7 @@ use crate::ui::kit::{Icon, Layout, icon, icon_button, quiet_button, section_labe
 use crate::ui::pager::Page;
 use crate::ui::settings::{link_row, note, settings_page};
 use crate::ui::text_input::{InputEvent, TextInput};
+use crate::ui::prayer_library::language_name;
 use crate::vespers::today;
 use crate::vespers::{prayer_by_key, prayer_key};
 use chrono::{Local, NaiveDate};
@@ -656,6 +657,14 @@ impl BibleApp {
         let theme = self.state.theme;
         let chosen = self.reminders.chosen.prayer(id).and_then(|p| p.prayer.clone());
         let query = self.prayer_input.read(cx).text().trim().to_string();
+        // Its language too, where it is not the one of the library.
+        let title = |prayer: &BuiltinPrayer| -> SharedString {
+            if prayer.language == self.prayers.language {
+                prayer.title.into()
+            } else {
+                format!("{} · {}", prayer.title, language_name(prayer.language)).into()
+            }
+        };
         let mut options: Vec<(Option<String>, SharedString)> = Vec::new();
         if query.is_empty() {
             options.push((None, "None".into()));
@@ -664,14 +673,14 @@ impl BibleApp {
                 if let Some(prayer) = prayer_by_key(key)
                     && options.iter().all(|(k, _)| k.as_ref() != Some(key))
                 {
-                    options.push((Some(key.clone()), prayer.title.into()));
+                    options.push((Some(key.clone()), title(prayer)));
                 }
             }
         }
         for prayer in search_prayers(&query, self.prayers.language, None) {
             let key = Some(prayer_key(prayer.id, prayer.language));
             if options.iter().all(|(k, _)| *k != key) {
-                options.push((key, prayer.title.into()));
+                options.push((key, title(prayer)));
             }
         }
         let more = options.len() > MOST;
@@ -694,8 +703,9 @@ impl BibleApp {
                     .text_color(if active { theme.rubric } else { theme.text_primary })
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .when(active, |d| d.child(icon(Icon::Check, 18.0, theme.rubric)))
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
                         app.reminders.place = Place::PrayerTime(id);
+                        app.focus_page(window, cx);
                         let key = key.clone();
                         app.change_reminders(
                             |r| {
