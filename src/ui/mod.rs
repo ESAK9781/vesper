@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod animation;
 pub mod app;
 pub mod chrome;

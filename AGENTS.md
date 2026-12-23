@@ -49,6 +49,8 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
 - Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.
 - Everything called through the web page has to be checked for first: a missing function, such as `navigator.vibrate` on an iPhone, stops the whole app.
+- `data/vespers/verses.json` and the list of paintings decide who sees what on which day. Replace an entry, never add or remove one or change the order, or every day moves and copies of different versions disagree.
+- `vespers::today()` changes at four in the morning. Use it for anything counted by day, and never the UTC date.
 - Copies of 0.1.0 still read `latest.json`. Its name and form have to stay.
 
 ## Releasing

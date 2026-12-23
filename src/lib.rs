@@ -5,6 +5,7 @@ pub mod data;
 pub mod desktop;
 pub mod memorize;
 pub mod models;
+pub mod pace;
 pub mod parallel;
 pub mod platform;
 pub mod prefs;
@@ -12,6 +13,7 @@ pub mod state;
 pub mod study;
 pub mod theme;
 pub mod ui;
+pub mod usage;
 pub mod vespers;
 #[cfg(not(target_family = "wasm"))]
 pub mod update;

@@ -214,7 +214,7 @@ impl BibleApp {
             phone: layout.phone,
             daily_due_count,
             daily_completed_count: 0,
-            streak_days: self.state.memorize_data.streak.current,
+            streak_days: self.state.streak().current,
             overall_mastery,
             deck_items,
             active_filter: self.state.memorize_filter,

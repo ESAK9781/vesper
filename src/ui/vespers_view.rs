@@ -2,7 +2,7 @@
 
 use crate::memorize::scheduler::ActiveSession;
 use crate::models::{AppTab, PassageRef, TranslationInfo, Verse};
-use crate::parallel::{align, counterpart_chapters};
+use crate::parallel::{align, counterpart_chapters, counterpart_chapters_of, portion};
 use crate::platform::time::Instant;
 use crate::state::{ActiveExercise, OfficePlace, Overlay, SettingsTab};
 use crate::theme::{DISPLAY_FONT, Theme};
@@ -18,13 +18,16 @@ use crate::ui::paintings::on_painting;
 use crate::ui::reader::{language_name, stop_glide};
 use crate::ui::settings::{link_row, settings_page};
 use crate::ui::study_panels::format_passage_ref;
-use crate::vespers::{DailyVerse, Office, Part, Plan, Preset, Step, office_date, prayer_by_key, verse_of_the_day};
-use chrono::{Local, NaiveDate, Timelike, Utc};
+use crate::vespers::{
+    DailyVerse, Office, Part, Plan, Preset, Step, TimeOfDay, last_verse, prayer_by_key, today, verse_of_the_day,
+};
+use chrono::{Local, NaiveDate, Utc};
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, DispatchPhase, Div, FontWeight,
     HitboxBehavior, Hsla, IntoElement, KeyDownEvent, ParentElement, ScrollEvent, ScrollSource,
     SharedString, Stateful, Styled, TextRun, TouchPhase, Window, canvas, div, font, prelude::*, px, relative,
 };
+use std::ops::Range;
 use std::time::Duration;
 
 /// The verse of the day in the reader's own translation.
@@ -66,34 +69,33 @@ impl Turn {
     }
 }
 
-pub(super) fn today() -> NaiveDate {
-    office_date(Local::now())
-}
-
-fn greeting() -> &'static str {
-    match Local::now().hour() {
-        4..=11 => "Good morning",
-        12..=16 => "Good afternoon",
-        _ => "Good evening",
-    }
+/// The day of the verse and the painting, which change at midnight wherever the
+/// reader is.
+pub(super) fn calendar_day() -> NaiveDate {
+    Local::now().date_naive()
 }
 
 impl BibleApp {
+    /// Names of the psalm and the greeting go by it.
+    pub(super) fn time_of_day(&self) -> TimeOfDay {
+        self.time_shown.unwrap_or_else(TimeOfDay::now)
+    }
+
     /// Arranges today's office and finds its verse. Cheap to call again.
     pub fn prepare_vespers(&mut self, cx: &mut Context<Self>) {
         let date = today();
-        let due = self.state.review_count(self.state.vespers.settings.memory_items as usize);
         let fresh = self.state.vespers.today.as_ref().is_none_or(|t| t.date != date);
         if fresh {
-            self.state.vespers.prepare(date, due);
+            let reviews = self.state.review_times();
+            self.state.vespers.prepare(date, &reviews);
             self.state.vespers.save();
         }
-        self.load_backdrop(date, cx);
+        self.load_backdrop(calendar_day(), cx);
         self.load_daily_verse(cx);
     }
 
     fn load_daily_verse(&mut self, cx: &mut Context<Self>) {
-        let date = today();
+        let date = calendar_day();
         let settings = &self.state.vespers.settings;
         let translation = settings
             .verse_translation
@@ -150,11 +152,49 @@ impl BibleApp {
             .iter()
             .flat_map(|p| {
                 let id = &repo.translation_of(&p.book_id).id;
-                counterpart_chapters(PLAN_NUMBERING, id, &p.book_id, p.chapter)
+                counterpart_chapters_of(PLAN_NUMBERING, id, p)
                     .into_iter()
-                    .map(|c| PassageRef::chapter(p.book_id.clone(), c))
+                    .map(|c| PassageRef { chapter: c, ..p.clone() })
             })
             .collect()
+    }
+
+    /// The verses on screen that belong to the reading, by position, if it is
+    /// only a part of the chapter.
+    pub(super) fn office_portion(&self) -> Option<Range<usize>> {
+        if self.state.active_tab != AppTab::Vespers {
+            return None;
+        }
+        let (_, step) = self.office_step()?;
+        let chapter = self.state.current_chapter()?;
+        let id = &self.state.shown_translation().id;
+        let holds = |p: &&PassageRef| {
+            p.verse.is_some()
+                && p.book_id == chapter.book_id
+                && counterpart_chapters_of(PLAN_NUMBERING, id, p).contains(&chapter.number)
+        };
+        let passage = step.passages.iter().find(holds)?;
+        let last = last_verse(&passage.book_id, passage.chapter)?;
+        portion(PLAN_NUMBERING, passage, last, id, chapter)
+    }
+
+    /// Marks a part of the office done, wherever it was read. Returns whether
+    /// that was the last one.
+    fn finish_step(&mut self, index: usize) -> bool {
+        self.count_time();
+        let Some(office) = &self.state.vespers.today else {
+            return false;
+        };
+        let date = office.date;
+        let chapters = office.steps.get(index).filter(|s| !s.done).map_or(0, |s| s.chapters_finished());
+        let finished = self.state.vespers.complete_step(index);
+        self.state.vespers.save();
+        self.state.usage.add_chapters(date, chapters);
+        if finished {
+            self.state.usage.finish_office(date);
+            self.state.usage.save(today());
+        }
+        finished
     }
 
     fn office_pages(&self, step: &Step) -> usize {
@@ -181,16 +221,16 @@ impl BibleApp {
 
     /// Goes to the next part of tonight's office.
     pub fn begin_office(&mut self, cx: &mut Context<Self>) {
-        let vespers = &mut self.state.vespers;
+        self.count_time();
+        let vespers = &self.state.vespers;
         let next = |today: &Office| Some((today.next_step()?, today.page));
         let Some((mut step, mut page)) = vespers.today.as_ref().and_then(next) else {
             return;
         };
         // The verse has just been read on tonight's page.
         if step == 0 && vespers.today.as_ref().is_some_and(|t| t.steps[0].part == Part::Verse) {
-            vespers.complete_step(0);
-            vespers.save();
-            match vespers.today.as_ref().and_then(next) {
+            self.finish_step(0);
+            match self.state.vespers.today.as_ref().and_then(next) {
                 Some(place) => (step, page) = place,
                 None => {
                     cx.notify();
@@ -246,8 +286,8 @@ impl BibleApp {
         }
         match step.part {
             Part::Psalm | Part::Reading => {
-                if let Some(passage) = self.office_passages(&step).get(place.page).cloned() {
-                    self.open_passage(passage, cx);
+                if let Some(passage) = self.office_passages(&step).get(place.page) {
+                    self.open_passage(PassageRef::chapter(passage.book_id.clone(), passage.chapter), cx);
                 }
             }
             Part::Memory => {
@@ -275,8 +315,7 @@ impl BibleApp {
             self.open_office_page(next, cx);
             return;
         }
-        let finished = self.state.vespers.complete_step(place.step);
-        self.state.vespers.save();
+        let finished = self.finish_step(place.step);
         let next = self.state.vespers.today.as_ref().and_then(|t| t.next_step());
         match next {
             Some(step) if !finished => self.open_office_page(OfficePlace { step, page: 0 }, cx),
@@ -534,8 +573,8 @@ impl BibleApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let date = today();
-        let streak = self.state.vespers.streak(date);
+        let date = calendar_day();
+        let streak = self.state.streak().line();
         let phone = layout.phone;
         // Both pills stand in one row on a small phone too.
         let (pill_text, pill_pad, pill_gap) = match layout.width {
@@ -589,7 +628,10 @@ impl BibleApp {
                 .font_family(DISPLAY_FONT)
                 .text_size(pill_text)
                 .child(icon(Icon::Check, 17.0, on_painting()))
-                .child("All done for today")
+                .child(match streak.as_ref().filter(|_| !low) {
+                    Some(streak) => format!("All done · {streak}"),
+                    None => "All done for today".into(),
+                })
         });
         // Beside the pill in a low window, else below it.
         let (beside, below) = if low { (all_done, None) } else { (None, all_done) };
@@ -619,17 +661,14 @@ impl BibleApp {
                             div()
                                 .font_family(DISPLAY_FONT)
                                 .text_size(px(if phone { 25.0 } else { 28.0 }))
-                                .child(greeting()),
+                                .child(self.time_of_day().greeting()),
                         )
                         .child(div().text_size(layout.ui_text()).child(date.format("%A, %-d %B").to_string()))
                     })
-                    .when(streak > 1 && !low, |d| {
-                        d.child(
-                            div()
-                                .text_size(layout.small_text())
-                                .child(format!("{streak} evenings in a row")),
-                        )
-                    }),
+                    // Once the office is finished it stands with that.
+                    .children(streak.filter(|_| !low && !kept).map(|streak| {
+                        div().text_size(layout.small_text()).child(streak)
+                    })),
             )
             .children(self.daily.as_ref().map(|daily| {
                 self.verse_on_painting(daily, height - taken, layout, window)
@@ -721,7 +760,7 @@ impl BibleApp {
                             div()
                                 .text_size(layout.small_text())
                                 .text_color(theme.text_muted)
-                                .child(step.part.label()),
+                                .child(step.part.label(self.time_of_day())),
                         ),
                 )
                 .child(
@@ -777,7 +816,10 @@ impl BibleApp {
                 .font_family(DISPLAY_FONT)
                 .text_size(px(17.0))
                 .text_color(theme.text_secondary)
-                .child("All done for today. The next readings will be here tomorrow.")
+                .child(match self.state.streak().line() {
+                    Some(streak) => format!("All done for today, {streak}. The next readings will be here tomorrow."),
+                    None => "All done for today. The next readings will be here tomorrow.".into(),
+                })
         });
 
         div()
@@ -812,7 +854,7 @@ impl BibleApp {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(heading("Tonight", 25.0, theme))
+                                    .child(heading(self.time_of_day().heading(), 25.0, theme))
                                     .children(begin),
                             )
                             .children(kept)
@@ -836,14 +878,16 @@ impl BibleApp {
                     let book = self.state.books().iter().find(|b| b.id == p.book_id);
                     format_passage_ref(p, book.map(|b| b.name.as_str()))
                 };
-                match passages.as_slice() {
-                    [] => String::new(),
-                    [one] => name(one),
-                    [first, .., last] if first.book_id == last.book_id => {
-                        format!("{}–{}", name(first), last.chapter)
-                    }
-                    [first, .., last] => format!("{} to {}", name(first), name(last)),
-                }
+                // Whole chapters that follow each other are named together.
+                let follows = |a: &PassageRef, b: &PassageRef| {
+                    let whole = a.verse.is_none() && b.verse.is_none();
+                    whole && a.book_id == b.book_id && a.chapter + 1 == b.chapter
+                };
+                let names = passages.chunk_by(follows).map(|run| match run {
+                    [first, .., last] => format!("{}–{}", name(first), last.chapter),
+                    _ => run.iter().map(name).collect(),
+                });
+                names.collect::<Vec<_>>().join(", ")
             }
             Part::Memory => {
                 let count = step.reviews();
@@ -935,9 +979,9 @@ impl BibleApp {
         let fill = self.office_fill.sample(window);
         let pages = self.office_pages(&step);
         let label = if pages > 1 {
-            format!("{} · {} of {pages}", step.part.label(), place.page + 1)
+            format!("{} · {} of {pages}", step.part.label(self.time_of_day()), place.page + 1)
         } else {
-            step.part.label().to_string()
+            step.part.label(self.time_of_day()).to_string()
         };
 
         let bar = slim_bar()
@@ -987,7 +1031,7 @@ impl BibleApp {
             // The first part still to do, looking onward and then back.
             (None, _) => self.state.vespers.today.as_ref().and_then(|today| {
                 let open = |(i, s): &(usize, &Step)| *i != place.step && !s.done;
-                today.steps.iter().enumerate().find(open).map(|(_, s)| s.part.label().to_string())
+                today.steps.iter().enumerate().find(open).map(|(_, s)| s.part.label(self.time_of_day()).to_string())
             }),
         };
         let last = label.is_none();
@@ -1108,8 +1152,8 @@ impl BibleApp {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.state.vespers);
-        let due = self.state.review_count(self.state.vespers.settings.memory_items as usize);
-        self.state.vespers.rearrange(today(), due);
+        let reviews = self.state.review_times();
+        self.state.vespers.rearrange(today(), &reviews);
         self.state.vespers.save();
         cx.notify();
     }
@@ -1192,7 +1236,7 @@ impl BibleApp {
                             .flex_1()
                             .text_size(layout.ui_text())
                             .text_color(if on { theme.text_primary } else { theme.text_muted })
-                            .child(part.label()),
+                            .child(part.label(self.time_of_day())),
                     )
                     .when(on, |d| {
                         d.child(arrow(Icon::ArrowUp, "Earlier", false, i > 0, cx))
@@ -1201,7 +1245,7 @@ impl BibleApp {
                     .child(
                         div()
                             .id(("part", i))
-                            .aria_label(part.label())
+                            .aria_label(part.label(self.time_of_day()))
                             .p(px(8.0))
                             .cursor_pointer()
                             .child(switch(on, theme))
@@ -1297,7 +1341,8 @@ impl BibleApp {
                 )
         };
         let amounts = group("Amounts")
-            .when(settings.has(Part::Reading), |d| {
+            // A timed office gives the reading whatever the rest leaves.
+            .when(settings.has(Part::Reading) && settings.preset == Preset::Custom, |d| {
                 d.child(row("Reading time").child(stepper(
                     "reading-minutes",
                     format!("{} min", settings.reading_minutes).into(),
@@ -1358,10 +1403,10 @@ impl BibleApp {
             });
 
         let (read, _) = self.state.vespers.plan_progress();
-        let restart = (read > 0).then(|| {
+        let restart = (read > 0 || self.state.vespers.plan_verse > 0).then(|| {
             quiet_button("restart-plan", "Start the plan again", layout, theme).on_click(
                 cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.change_vespers(|v| v.plan_position = 0, cx);
+                    app.change_vespers(|v| v.restart_plan(), cx);
                 }),
             )
         });
