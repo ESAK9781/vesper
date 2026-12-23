@@ -2,23 +2,24 @@
 
 use crate::memorize::prayers::{builtin_prayers, find_prayer};
 use crate::memorize::scheduler::ActiveSession;
-use crate::models::{AppTab, LanguageCode, PassageRef, Verse};
+use crate::models::{AppTab, LanguageCode, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{align, counterpart_chapters};
 use crate::state::{ActiveExercise, OfficePlace, Overlay};
 use crate::theme::{DISPLAY_FONT, Theme};
 use crate::ui::BibleApp;
 use crate::ui::flow::{Column, Type, VerseInk, blocks};
 use crate::ui::kit::{
-    Icon, Layout, Sheet, heading, icon, icon_button, primary_button, quiet_button, section_label,
+    Icon, Layout, Sheet, heading, icon, icon_button, quiet_button, section_label,
     segmented, stepper, switch,
 };
 use crate::ui::ornaments::render_foliate_divider;
 use crate::ui::paintings::on_painting;
+use crate::ui::reader::language_name;
 use crate::ui::study_panels::format_passage_ref;
 use crate::vespers::{DailyVerse, Part, Plan, Preset, Step, office_date, verse_of_the_day};
 use chrono::{Local, NaiveDate, Timelike, Utc};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
     Window, div, prelude::*, px, relative,
 };
 
@@ -30,6 +31,8 @@ pub struct DailyText {
     pub text: String,
     pub reference: PassageRef,
     pub label: String,
+    /// Name of the translation the text is from.
+    pub source: String,
 }
 
 /// In the King James numbering used by the plans, except in name.
@@ -62,7 +65,11 @@ impl BibleApp {
 
     fn load_daily_verse(&mut self, cx: &mut Context<Self>) {
         let date = today();
-        let translation = self.state.current_translation().clone();
+        let settings = &self.state.vespers.settings;
+        let translation = settings
+            .verse_translation
+            .clone()
+            .unwrap_or_else(|| self.state.current_translation().clone());
         if self
             .daily
             .as_ref()
@@ -78,9 +85,10 @@ impl BibleApp {
             text: verse.text.clone(),
             reference: verse.passage(),
             label: format_passage_ref(&verse.passage(), None),
+            source: "King James Version".into(),
         });
         let source = self.state.bible_repo.source();
-        let id = translation.id;
+        let (id, name) = (translation.id, translation.name);
         cx.spawn(async move |this, cx| {
             let chapters = counterpart_chapters(PLAN_NUMBERING, &id, &verse.book, verse.chapter);
             for chapter in &chapters {
@@ -98,6 +106,7 @@ impl BibleApp {
                     && daily.date == date
                 {
                     (daily.text, daily.reference, daily.label) = (text, reference, label);
+                    daily.source = name;
                     cx.notify();
                 }
             });
@@ -145,7 +154,27 @@ impl BibleApp {
         if let Some(step) = next {
             self.state.resume_passage = Some(self.state.current.clone());
             self.open_office_page(OfficePlace { step, page: 0 }, cx);
+            // It has just been read on tonight's page.
+            if step == 0 && self.office_step().is_some_and(|(_, s)| s.part == Part::Verse) {
+                self.advance_office(cx);
+            }
         }
+    }
+
+    /// Opens the chapter of the verse of the day in the reader's translation.
+    fn open_daily_chapter(&mut self, cx: &mut Context<Self>) {
+        let Some(daily) = &self.daily else { return };
+        let reading = &self.state.current_translation().id;
+        let mut passage = daily.reference.clone();
+        // Psalms are numbered differently from one tradition to another.
+        if daily.translation != *reading && passage.book_id == "PSA" {
+            let chapter = counterpart_chapters(&daily.translation, reading, "PSA", passage.chapter)
+                .first()
+                .copied()
+                .unwrap_or(passage.chapter);
+            passage = PassageRef::chapter("PSA", chapter);
+        }
+        self.go_to(passage, cx);
     }
 
     fn open_office_page(&mut self, place: OfficePlace, cx: &mut Context<Self>) {
@@ -242,13 +271,20 @@ impl BibleApp {
 
     fn verse_on_painting(&self, daily: &DailyText, layout: Layout) -> Div {
         let typo = self.state.typography;
-        // Long verses are set smaller, so that the card keeps its shape.
-        let scale = if daily.text.chars().count() > 180 { 1.2 } else { 1.45 };
-        let size = (typo.font_size_px * scale).min(if layout.phone { 27.0 } else { 34.0 });
+        let long = daily.text.chars().count() > 180;
+        // Long verses are set smaller, so that they still fit the screen.
+        let size = typo.font_size_px
+            * match (layout.phone, long) {
+                (true, false) => 1.55,
+                (true, true) => 1.22,
+                (false, false) => 2.0,
+                (false, true) => 1.55,
+            };
+        let size = size.min(if layout.phone { 32.0 } else { 46.0 });
         div()
             .relative()
             .w_full()
-            .max_w(px(620.0))
+            .max_w(px(size * 23.0))
             .flex()
             .flex_col()
             .items_center()
@@ -263,7 +299,16 @@ impl BibleApp {
                     .line_height(px((size * 1.42).round()))
                     .child(daily.text.clone()),
             )
-            .child(div().font_family(DISPLAY_FONT).text_size(px(18.0)).child(daily.label.clone()))
+            .child(div().font_family(DISPLAY_FONT).text_size(px(19.0)).child(daily.label.clone()))
+            .when(self.state.vespers.settings.verse_translation.is_some(), |d| {
+                d.child(
+                    div()
+                        .mt(px(-10.0))
+                        .text_size(layout.small_text())
+                        .text_color(on_painting().opacity(0.85))
+                        .child(daily.source.clone()),
+                )
+            })
     }
 
     fn painting_credit(&self) -> impl IntoElement + use<> {
@@ -296,83 +341,96 @@ impl BibleApp {
             return div().flex_1().into_any_element();
         };
 
-        let intro = div()
+        let minutes = office.minutes();
+        let onward = (!office.steps.is_empty() && !office.finished).then(|| {
+            if office.started() {
+                "Continue".to_string()
+            } else {
+                format!("Begin · {minutes} min")
+            }
+        });
+        let pill = |id: &'static str, label: String| {
+            div()
+                .id(id)
+                .h(px(if layout.phone { 44.0 } else { 38.0 }))
+                .px(px(18.0))
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .rounded_full()
+                .border_1()
+                .border_color(on_painting().opacity(0.5))
+                .bg(gpui::black().opacity(0.26))
+                .font_family(DISPLAY_FONT)
+                .text_size(px(17.0))
+                .text_color(on_painting())
+                .cursor_pointer()
+                .hover(|s| s.bg(on_painting().opacity(0.18)))
+                .active(|s| s.bg(on_painting().opacity(0.28)))
+                .child(label)
+        };
+        // The painting fills the screen but for the top of tonight's list.
+        let around = if layout.phone {
+            f32::from(layout.insets.top + layout.insets.bottom) + 52.0 + self.tab_bar_height()
+        } else {
+            50.0
+        };
+        let hero = div()
+            .relative()
+            .w_full()
+            .min_h(px((layout.height - around - 62.0).max(420.0)))
+            .px(px(if layout.phone { 22.0 } else { 48.0 }))
+            .pt(px(if layout.phone { 24.0 } else { 34.0 }))
+            .pb(px(16.0))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(6.0))
+            .justify_between()
+            .gap(px(24.0))
+            .children(self.backdrop.as_ref().map(|b| b.render(px(0.0))))
             .child(
                 div()
-                    .text_size(layout.ui_text())
-                    .text_color(theme.text_secondary)
-                    .child(date.format("%A, %-d %B").to_string()),
-            )
-            .child(heading(greeting(), if layout.phone { 32.0 } else { 36.0 }, theme))
-            .child(render_foliate_divider((width - 40.0).min(260.0)))
-            .when(streak > 1, |d| {
-                d.child(
-                    div()
-                        .text_size(layout.small_text())
-                        .text_color(theme.text_muted)
-                        .child(format!("{streak} evenings in a row")),
-                )
-            });
-
-        let card = (layout.width - if layout.phone { 28.0 } else { 80.0 }).min(740.0);
-        let verse = self.daily.clone().map(|daily| {
-            let reference = daily.reference.clone();
-            div()
-                .relative()
-                .w(px(card))
-                .mx(px((width - card) / 2.0))
-                .min_h(px(if layout.phone { 380.0 } else { 400.0 }))
-                .px(px(if layout.phone { 22.0 } else { 64.0 }))
-                .pt(px(22.0))
-                .pb(px(16.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_between()
-                .gap(px(22.0))
-                .children(self.backdrop.as_ref().map(|b| b.render(px(16.0))))
-                .child(
-                    div()
-                        .relative()
-                        .text_size(layout.small_text())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(on_painting())
-                        .child("Verse of the day"),
-                )
-                .child(
-                    self.verse_on_painting(&daily, layout).child(
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.0))
+                    .text_color(on_painting())
+                    .child(
                         div()
-                            .id("daily-open")
-                            .mt(px(6.0))
-                            .h(px(if layout.phone { 44.0 } else { 36.0 }))
-                            .px(px(18.0))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(on_painting().opacity(0.55))
-                            .bg(gpui::black().opacity(0.28))
                             .font_family(DISPLAY_FONT)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(16.0))
-                            .text_color(on_painting())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(on_painting().opacity(0.2)))
-                            .active(|s| s.bg(on_painting().opacity(0.3)))
-                            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                app.go_to(reference.clone(), cx);
-                            }))
-                            .child("Read the chapter"),
-                    ),
+                            .text_size(px(if layout.phone { 25.0 } else { 28.0 }))
+                            .child(greeting()),
+                    )
+                    .child(div().text_size(layout.ui_text()).child(date.format("%A, %-d %B").to_string()))
+                    .when(streak > 1, |d| {
+                        d.child(
+                            div()
+                                .text_size(layout.small_text())
+                                .child(format!("{streak} evenings in a row")),
+                        )
+                    }),
+            )
+            .children(self.daily.as_ref().map(|daily| {
+                self.verse_on_painting(daily, layout).child(
+                    div()
+                        .mt(px(12.0))
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(10.0))
+                        .child(pill("daily-open", "Read the chapter".into()).on_click(
+                            cx.listener(|app, _: &ClickEvent, _, cx| app.open_daily_chapter(cx)),
+                        ))
+                        .children(onward.map(|label| {
+                            pill("vespers-begin", label)
+                                .child(icon(Icon::ChevronRight, 15.0, on_painting()))
+                                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.begin_office(cx)))
+                        })),
                 )
-                .child(self.painting_credit())
-        });
+            }))
+            .child(self.painting_credit());
 
-        let minutes = office.minutes();
         let steps = office.steps.iter().enumerate().map(|(i, step)| {
             div()
                 .flex()
@@ -441,36 +499,25 @@ impl BibleApp {
                 )
         });
 
-        let action = if office.steps.is_empty() {
-            quiet_button("vespers-choose", "Choose what to include", layout, theme)
-                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                    app.open_overlay(Overlay::VespersSettings, window, cx);
-                }))
-                .into_any_element()
+        let note = if office.steps.is_empty() {
+            Some(
+                quiet_button("vespers-choose", "Choose what to include", layout, theme)
+                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                        app.open_overlay(Overlay::VespersSettings, window, cx);
+                    }))
+                    .into_any_element(),
+            )
         } else if office.finished {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.0))
-                .child(heading("Kept for today", 22.0, theme))
-                .child(
-                    div()
-                        .text_size(layout.ui_text())
-                        .text_color(theme.text_secondary)
-                        .child("The next readings will be here tomorrow."),
-                )
-                .into_any_element()
+            Some(
+                div()
+                    .font_family(DISPLAY_FONT)
+                    .text_size(px(17.0))
+                    .text_color(theme.text_secondary)
+                    .child("Kept for today. The next readings will be here tomorrow.")
+                    .into_any_element(),
+            )
         } else {
-            let label = if office.started() {
-                "Continue".to_string()
-            } else {
-                format!("Begin · {minutes} minutes")
-            };
-            primary_button("vespers-begin", label, layout, theme)
-                .w_full()
-                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.begin_office(cx)))
-                .into_any_element()
+            None
         };
 
         div()
@@ -480,24 +527,23 @@ impl BibleApp {
             .w_full()
             .overflow_y_scroll()
             .bg(theme.bg_app)
+            .child(hero)
             .child(
                 div()
                     .w(px(width))
                     .mx_auto()
-                    .pt(px(if layout.phone { 26.0 } else { 46.0 }))
+                    .pt(px(16.0))
                     .pb(px(56.0))
                     .flex()
                     .flex_col()
                     .gap(px(30.0))
-                    .child(intro)
-                    .children(verse)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(14.0))
-                            .child(section_label("Tonight", layout, theme))
-                            .child(div().flex().justify_center().child(action))
+                            .child(heading("Tonight", 23.0, theme))
+                            .children(note)
                             .child(div().flex().flex_col().children(steps)),
                     )
                     .children(plan),
@@ -557,15 +603,7 @@ impl BibleApp {
         let Some((place, step)) = self.office_step() else {
             return div().flex_1().into_any_element();
         };
-        let pages = self.office_pages(&step);
         let total = self.state.vespers.today.as_ref().map_or(0, |t| t.steps.len());
-        let last = place.page + 1 >= pages
-            && self
-                .state
-                .vespers
-                .today
-                .as_ref()
-                .is_some_and(|t| t.steps.iter().enumerate().all(|(i, s)| s.done || i == place.step));
 
         let top = div()
             .w_full()
@@ -591,19 +629,31 @@ impl BibleApp {
                             .rounded_full()
                             .bg(if filled { theme.rubric } else { theme.border })
                     })))
+                    // Moves on from anywhere, without reading to the end.
                     .child(
                         div()
+                            .id("office-skip")
+                            .aria_label("Move on")
+                            .h(layout.target())
                             .px(px(8.0))
+                            .rounded(px(8.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
                             .text_size(layout.small_text())
                             .text_color(theme.text_secondary)
-                            .child(step.part.label()),
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(theme.rubric))
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.advance_office(cx)))
+                            .child(step.part.label())
+                            .child(icon(Icon::ChevronRight, 13.0, theme.text_muted)),
                     ),
             );
 
         let content = match step.part {
             Part::Psalm | Part::Reading => self.render_reader(layout, layout.width, cx),
             Part::Memory => self.render_practice(layout, cx),
-            Part::Verse | Part::Prayer => self.render_office_text(&step, place, layout, window),
+            Part::Verse | Part::Prayer => self.render_office_text(&step, place, layout, window, cx),
         };
         let content = div()
             .relative()
@@ -616,38 +666,6 @@ impl BibleApp {
                 d.children(self.render_verse_card(layout, cx))
             });
 
-        let label = if last {
-            "Amen".to_string()
-        } else if place.page + 1 < pages {
-            self.office_passages(&step)
-                .get(place.page + 1)
-                .map_or("Continue".into(), |p| format!("Continue to chapter {}", p.chapter))
-        } else {
-            "Continue".to_string()
-        };
-        let foot = div()
-            .w_full()
-            .flex_shrink_0()
-            .px(px(16.0))
-            .pt(px(10.0))
-            .pb(px(12.0) + layout.insets.bottom)
-            .flex()
-            .justify_center()
-            .bg(theme.bg_app)
-            .border_t_1()
-            .border_color(theme.border)
-            .child(if step.part == Part::Memory {
-                quiet_button("office-skip", "Skip for tonight", layout, theme)
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.advance_office(cx)))
-                    .into_any_element()
-            } else {
-                primary_button("office-next", label, layout, theme)
-                    .when(layout.phone, |d| d.w_full())
-                    .when(!layout.phone, |d| d.min_w(px(280.0)))
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.advance_office(cx)))
-                    .into_any_element()
-            });
-
         div()
             .flex_1()
             .min_h_0()
@@ -655,14 +673,64 @@ impl BibleApp {
             .flex()
             .flex_col()
             .bg(theme.bg_app)
+            .pb(layout.insets.bottom)
             .child(top)
             .child(content)
-            .child(foot)
+            .into_any_element()
+    }
+
+    /// What comes next, as the last line of what is being read.
+    pub(super) fn office_onward(&self, color: Hsla, cx: &mut Context<Self>) -> AnyElement {
+        let Some((place, step)) = self.office_step() else {
+            return div().into_any_element();
+        };
+        let next_page = (place.page + 1 < self.office_pages(&step)).then_some(place.page + 1);
+        let label = match (next_page, step.part) {
+            (Some(page), Part::Prayer) => {
+                step.prayers.get(page).and_then(|id| self.prayer(id)).map(|p| p.title.to_string())
+            }
+            (Some(page), _) => self.office_passages(&step).get(page).map(|p| {
+                let book = self.state.books().iter().find(|b| b.id == p.book_id);
+                format_passage_ref(p, book.map(|b| b.name.as_str()))
+            }),
+            // The first part still to do, looking onward and then back.
+            (None, _) => self.state.vespers.today.as_ref().and_then(|today| {
+                let open = |(i, s): &(usize, &Step)| *i != place.step && !s.done;
+                today.steps.iter().enumerate().find(open).map(|(_, s)| s.part.label().to_string())
+            }),
+        };
+        let last = label.is_none();
+        div()
+            .id("office-onward")
+            .mt(px(6.0))
+            .h(px(44.0))
+            .px(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .rounded_full()
+            .font_family(DISPLAY_FONT)
+            .text_size(px(18.0))
+            .text_color(color)
+            .cursor_pointer()
+            .hover(move |s| s.bg(color.opacity(0.09)))
+            .active(move |s| s.bg(color.opacity(0.16)))
+            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.advance_office(cx)))
+            .child(label.unwrap_or_else(|| "Amen".into()))
+            .when(!last, |d| d.child(icon(Icon::ChevronRight, 15.0, color)))
             .into_any_element()
     }
 
     /// The verse or a prayer, alone on the page.
-    fn render_office_text(&self, step: &Step, place: OfficePlace, layout: Layout, window: &Window) -> AnyElement {
+    fn render_office_text(
+        &self,
+        step: &Step,
+        place: OfficePlace,
+        layout: Layout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.state.theme;
         let width = (layout.width - if layout.phone { 44.0 } else { 80.0 }).min(580.0);
         if step.part == Part::Verse {
@@ -685,7 +753,9 @@ impl BibleApp {
                         .justify_between()
                         .gap(px(24.0))
                         .child(div())
-                        .children(self.daily.as_ref().map(|d| self.verse_on_painting(d, layout)))
+                        .children(self.daily.as_ref().map(|d| {
+                            self.verse_on_painting(d, layout).child(self.office_onward(on_painting(), cx))
+                        }))
                         .child(self.painting_credit()),
                 )
                 .into_any_element();
@@ -732,7 +802,8 @@ impl BibleApp {
                             .text_size(layout.small_text())
                             .text_color(theme.text_muted)
                             .child(source),
-                    ),
+                    )
+                    .child(div().flex().justify_center().child(self.office_onward(theme.rubric, cx))),
             )
             .into_any_element()
     }
@@ -757,6 +828,25 @@ impl BibleApp {
         self.state.vespers.rearrange(today(), due);
         self.state.vespers.save();
         cx.notify();
+    }
+
+    /// Has the translation list choose for the verse of the day.
+    pub fn pick_daily(&mut self, cx: &mut Context<Self>) {
+        self.picking_daily = true;
+        cx.notify();
+    }
+
+    /// Sets the translation used for the verse of the day; `None` follows the
+    /// one being read.
+    pub fn choose_daily_translation(
+        &mut self,
+        info: Option<TranslationInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_vespers(|v| v.settings.verse_translation = info, cx);
+        self.load_daily_verse(cx);
+        self.open_overlay(Overlay::VespersSettings, window, cx);
     }
 
     pub fn render_vespers_settings(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
@@ -837,6 +927,46 @@ impl BibleApp {
                     )
             }),
         ));
+
+        let chosen = settings.verse_translation.clone();
+        let daily = group("Verse of the day").child(
+            div()
+                .id("daily-translation")
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(9.0))
+                .bg(theme.bg_app)
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                    app.open_overlay(Overlay::Translations, window, cx);
+                    app.pick_daily(cx);
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(layout.ui_text())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .child(chosen.as_ref().map_or_else(
+                                    || SharedString::from("The translation I’m reading"),
+                                    |t| t.name.clone().into(),
+                                )),
+                        )
+                        .child(note(match &chosen {
+                            Some(t) => language_name(t).into(),
+                            None => "Or choose a favourite to use every day".into(),
+                        })),
+                )
+                .child(icon(Icon::ChevronRight, 16.0, theme.text_muted)),
+        );
 
         let choice = |id: SharedString, title: SharedString, detail: SharedString, on: bool| {
             div()
@@ -1025,6 +1155,7 @@ impl BibleApp {
             .flex_col()
             .gap(px(26.0))
             .child(length)
+            .child(daily)
             .child(parts)
             .children(reading)
             .child(amounts)

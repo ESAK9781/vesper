@@ -358,6 +358,7 @@ impl BibleApp {
             .items_center()
             .gap(px(20.0))
             .child(render_foliate_divider((layout.width - 110.0).min(250.0)))
+            .when(in_office, |d| d.child(self.office_onward(theme.rubric, cx)))
             .when(!in_office, |d| {
                 d.child(
                     div()

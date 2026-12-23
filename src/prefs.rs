@@ -17,6 +17,7 @@ pub struct Prefs {
     /// Translations shown next to the main one, and whether they are showing.
     pub parallels: Vec<TranslationInfo>,
     pub parallel_on: bool,
+    pub hide_tab_labels: bool,
     pub parallel_mode: Option<ParallelMode>,
     pub passage: Option<PassageRef>,
 }

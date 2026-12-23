@@ -6,7 +6,7 @@
 //! picked up again instead of piling up.
 
 use crate::memorize::prayers::find_prayer;
-use crate::models::{LanguageCode, PassageRef};
+use crate::models::{LanguageCode, PassageRef, TranslationInfo};
 use crate::platform::{self, fs};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -181,6 +181,8 @@ pub struct Settings {
     pub prayers: Vec<String>,
     pub prayers_per_day: u32,
     pub prayer_language: LanguageCode,
+    /// For the verse of the day; follows the reader when not set.
+    pub verse_translation: Option<TranslationInfo>,
 }
 
 impl Default for Settings {
@@ -196,6 +198,7 @@ impl Default for Settings {
                 .to_vec(),
             prayers_per_day: 1,
             prayer_language: LanguageCode::english(),
+            verse_translation: None,
         };
         settings.apply_preset(Preset::Standard);
         settings

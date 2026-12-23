@@ -1,7 +1,7 @@
 //! Draws the main screens in a hidden window and saves them as pictures.
 //! Set VESPER_DATA_DIR so that your own notes and progress stay out of it:
 //!
-//!     VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- out [only]
+//!     VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- out [desktop|phone] [width height]
 
 use bible_app::models::{AppTab, PassageRef};
 use bible_app::parallel::ParallelMode;
@@ -48,6 +48,11 @@ const STEPS: &[Step] = &[
         app.open_overlay(Overlay::Translations, w, cx);
     }),
     ("appearance", |app, w, cx| app.open_overlay(Overlay::Appearance, w, cx)),
+    ("no-labels", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.state.hide_tab_labels = true;
+        cx.notify();
+    }),
     ("search", |app, w, cx| {
         app.open_overlay(Overlay::Search, w, cx);
         app.search_input.update(cx, |input, cx| {
@@ -65,6 +70,16 @@ const STEPS: &[Step] = &[
         app.snap_animations();
         app.select_tab(AppTab::Vespers, w, cx);
     }),
+    ("vespers-latin", |app, w, cx| {
+        app.state.hide_tab_labels = false;
+        let latin = app.state.catalog_translations.iter().find(|t| t.id == "lat_clv").cloned();
+        app.choose_daily_translation(latin, w, cx);
+        app.close_overlay(w, cx);
+    }),
+    ("daily-choice", |app, w, cx| {
+        app.open_overlay(Overlay::Translations, w, cx);
+        app.pick_daily(cx);
+    }),
     ("vespers-settings", |app, w, cx| app.open_overlay(Overlay::VespersSettings, w, cx)),
     ("office-1", |app, w, cx| {
         app.close_overlay(w, cx);
@@ -73,6 +88,8 @@ const STEPS: &[Step] = &[
     ("office-2", |app, _, cx| app.advance_office(cx)),
     ("office-3", |app, _, cx| app.advance_office(cx)),
     ("office-4", |app, _, cx| app.advance_office(cx)),
+    ("office-5", |app, _, cx| app.advance_office(cx)),
+    ("office-6", |app, _, cx| app.advance_office(cx)),
     ("memorize", |app, w, cx| app.select_tab(AppTab::Memorize, w, cx)),
     ("prayers", |app, _, cx| {
         app.state.prayer_picker_open = true;
@@ -93,6 +110,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let out_dir = PathBuf::from(args.next().unwrap_or_else(|| "target/visual_verify".into()));
     let only = args.next();
+    let size_given: Vec<f32> = args.filter_map(|a| a.parse().ok()).collect();
     std::fs::create_dir_all(&out_dir).expect("create output dir");
 
     gpui_platform::application()
@@ -103,6 +121,10 @@ fn main() {
                     if only.as_deref().is_some_and(|o| o != name) {
                         continue;
                     }
+                    let (width, height) = match size_given[..] {
+                        [width, height] => (width, height),
+                        _ => (width, height),
+                    };
                     let opening = cx.update(|cx| {
                         let options = WindowOptions {
                             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

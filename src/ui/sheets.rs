@@ -8,7 +8,7 @@ use crate::study::parse_reference;
 use crate::theme::{ReaderFont, ReadingStyle, ThemeMode};
 use crate::ui::BibleApp;
 use crate::ui::kit::{
-    Icon, Layout, Sheet, contained, heading, icon, icon_button, section_label,
+    Icon, Layout, Sheet, contained, heading, icon, icon_button, quiet_button, section_label,
     segmented, switch,
 };
 use crate::ui::reader::{language_name, max_sides, parallel_mode};
@@ -318,10 +318,21 @@ impl BibleApp {
         } else if let Some(problem) = &state.library_status {
             problem.clone()
         } else {
-            format!("{} translations. Choose one to read, or + to put it alongside.", found.len())
+            let use_ = if self.picking_daily {
+                "Choose one for the verse of the day."
+            } else {
+                "Choose one to read, or + to put it alongside."
+            };
+            format!("{} translations. {use_}", found.len())
         };
-        let reading = state.current_translation().id.clone();
-        let beside: Vec<String> = if parallel {
+        let picking = self.picking_daily;
+        let favourite = state.vespers.settings.verse_translation.as_ref();
+        let reading = if picking {
+            favourite.map(|t| t.id.clone()).unwrap_or_default()
+        } else {
+            state.current_translation().id.clone()
+        };
+        let beside: Vec<String> = if parallel && !picking {
             state.parallels.iter().map(|p| p.id.clone()).collect()
         } else {
             Vec::new()
@@ -336,7 +347,7 @@ impl BibleApp {
                         let info = &found[i];
                         let active = info.id == reading;
                         let alongside = beside.contains(&info.id);
-                        translation_row(info, i, active, alongside, layout, theme, cx)
+                        translation_row(info, i, active, alongside, picking, layout, theme, cx)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -350,7 +361,16 @@ impl BibleApp {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(panel)
+            .children((!self.picking_daily).then_some(panel))
+            .children(self.picking_daily.then(|| {
+                div().px(px(if layout.phone { 16.0 } else { 22.0 })).flex().child(
+                    quiet_button("daily-follow", "Use the translation I’m reading", layout, theme).on_click(
+                        cx.listener(|app, _: &ClickEvent, window, cx| {
+                            app.choose_daily_translation(None, window, cx);
+                        }),
+                    ),
+                )
+            }))
             .child(
                 div()
                     .px(px(if layout.phone { 16.0 } else { 22.0 }))
@@ -368,7 +388,7 @@ impl BibleApp {
             .child(rows);
         Sheet {
             id: "translations",
-            title: "Translations".into(),
+            title: if self.picking_daily { "Verse of the day" } else { "Translations" }.into(),
             width: 560.0,
             tall: true,
             leading: None,
@@ -491,6 +511,18 @@ impl BibleApp {
                 app.change_typography(|t| t.red_letter = !t.red_letter, cx);
             }));
 
+        let labels = phone.then(|| {
+            row("Names under the tabs")
+                .id("tab-labels")
+                .cursor_pointer()
+                .child(switch(!self.state.hide_tab_labels, theme))
+                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                    app.state.hide_tab_labels = !app.state.hide_tab_labels;
+                    app.save_prefs();
+                    cx.notify();
+                }))
+        });
+
         let body = div()
             .id("appearance-body")
             .flex_1()
@@ -503,7 +535,8 @@ impl BibleApp {
             .gap(px(16.0))
             .child(styles)
             .child(fonts)
-            .child(div().flex().flex_col().gap(px(4.0)).child(size).child(paper).child(red));
+            .child(div().flex().flex_col().gap(px(4.0)).child(size).child(paper).child(red)
+            .children(labels));
 
         // The page stays bright behind these settings, to show their effect.
         let card = div()
@@ -793,11 +826,12 @@ fn translation_row(
     index: usize,
     active: bool,
     alongside: bool,
+    picking_daily: bool,
     layout: Layout,
     theme: crate::theme::Theme,
     cx: &mut Context<BibleApp>,
 ) -> Stateful<Div> {
-    let (id, side_id) = (info.id.clone(), info.id.clone());
+    let (chosen, side_id) = (info.clone(), info.id.clone());
     let entity = cx.entity();
     div()
         .id(("translation", index))
@@ -837,6 +871,8 @@ fn translation_row(
         .map(|d| {
             if active {
                 d.child(div().px(px(10.0)).child(icon(Icon::Check, 18.0, theme.rubric)))
+            } else if picking_daily {
+                d
             } else {
                 d.child(
                     icon_button(
@@ -853,8 +889,12 @@ fn translation_row(
                 )
             }
         })
-        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-            app.switch_translation(id.clone(), cx);
+        .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
+            if picking_daily {
+                app.choose_daily_translation(Some(chosen.clone()), window, cx);
+            } else {
+                app.switch_translation(chosen.id.clone(), cx);
+            }
         }))
 }
 

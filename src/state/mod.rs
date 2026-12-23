@@ -125,6 +125,8 @@ pub struct AppState {
     /// Translations picked to read alongside, and what they say here.
     pub parallels: Vec<TranslationInfo>,
     pub parallel_on: bool,
+    /// Shows only icons in the phone's tab bar.
+    pub hide_tab_labels: bool,
     /// `None` until chosen, which lets each screen size use its best default.
     pub parallel_mode: Option<ParallelMode>,
     pub sides: Vec<Side>,
@@ -238,6 +240,7 @@ impl AppState {
             chapter_error: None,
             parallels: prefs.parallels,
             parallel_on: prefs.parallel_on,
+            hide_tab_labels: prefs.hide_tab_labels,
             parallel_mode: prefs.parallel_mode,
             sides: Vec::new(),
             overlay: None,
@@ -357,6 +360,7 @@ impl AppState {
             translation: Some(self.current_translation().clone()),
             parallels: self.parallels.clone(),
             parallel_on: self.parallel_on,
+            hide_tab_labels: self.hide_tab_labels,
             parallel_mode: self.parallel_mode,
             // Readings of the office are a detour, not the reader's place.
             passage: Some(self.resume_passage.clone().unwrap_or_else(|| self.current.clone())),

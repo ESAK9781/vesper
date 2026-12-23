@@ -44,6 +44,8 @@ pub struct BibleApp {
     pub note_input: Entity<TextInput>,
     pub(super) search: SearchState,
     pub(super) daily: Option<DailyText>,
+    /// The translation list is choosing for the verse of the day.
+    pub(super) picking_daily: bool,
     pub(super) backdrop: Option<Backdrop>,
 }
 
@@ -86,9 +88,12 @@ impl BibleApp {
             note_input,
             search: SearchState::default(),
             daily: None,
+            picking_daily: false,
             backdrop: None,
         };
         app.theme_inputs(cx);
+        // So that the painting is there when Vespers opens.
+        app.prepare_vespers(cx);
         match crate::prefs::Prefs::load().translation {
             Some(info) if info.id != app.state.current_translation().id => {
                 app.open_translation(info.id, false, cx);
@@ -169,6 +174,7 @@ impl BibleApp {
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.state.overlay = Some(overlay);
+        self.picking_daily = false;
         let phone = Layout::of(window).phone;
         match overlay {
             Overlay::Passages => self.picked_book = None,

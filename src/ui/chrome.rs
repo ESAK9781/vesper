@@ -325,16 +325,23 @@ impl BibleApp {
         None
     }
 
+    /// Without the space below it for the home indicator.
+    pub(super) fn tab_bar_height(&self) -> f32 {
+        if self.state.hide_tab_labels { 46.0 } else { 54.0 }
+    }
+
     /// Navigation along the bottom of a phone.
     pub fn render_tab_bar(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
         let overlay = self.state.overlay;
+        let (labelled, height) = (!self.state.hide_tab_labels, self.tab_bar_height());
         let tab = |label: &'static str, glyph: Icon, active: bool| {
             let color = if active { theme.rubric } else { theme.text_muted };
             div()
                 .id(label)
                 .flex_1()
-                .h(px(54.0))
+                .aria_label(label)
+                .h(px(height))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -344,8 +351,8 @@ impl BibleApp {
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
-                .child(icon(glyph, 23.0, color))
-                .child(label)
+                .child(icon(glyph, if labelled { 23.0 } else { 25.0 }, color))
+                .when(labelled, |d| d.child(label))
         };
         let page = |tab_kind: AppTab| overlay.is_none() && self.state.active_tab == tab_kind;
         div()
