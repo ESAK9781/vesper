@@ -136,3 +136,12 @@ pub fn reduced_motion() -> bool {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_can_be_asked_about_motion() {
+        // Whatever the answer, it is the same twice.
+        assert_eq!(super::reduced_motion(), super::reduced_motion());
+    }
+}
