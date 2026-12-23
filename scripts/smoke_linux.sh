@@ -33,8 +33,15 @@ photograph() { # <name> <pid>
 
 "$image" &
 app=$!
-sleep 5
-window="$(xdotool search --onlyvisible --name '^Vesper$' | head -1)"
+# A busy machine may need a while to show the window.
+window=""
+for _ in $(seq 30); do
+  window="$(xdotool search --onlyvisible --name '^Vesper$' 2>/dev/null | head -1 || true)"
+  [ -z "$window" ] || break
+  sleep 1
+done
+[ -n "$window" ] || { echo "x11: no window appeared"; exit 1; }
+sleep 2
 xdotool getwindowgeometry "$window"
 xprop -id "$window" WM_CLASS _NET_WM_NAME _NET_WM_PID
 photograph x11 "$app"
