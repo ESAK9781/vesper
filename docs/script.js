@@ -93,7 +93,7 @@
   const reader = $('reader');
   const body = $('reader-body');
   const redToggle = $('redletter-toggle');
-  const state = { passage: 'psalm-en', style: 'treveris', theme: 'parchment', red: true };
+  const state = { passage: 'psalm-en', style: 'illuminated', theme: 'parchment', red: true };
 
   /** The app's initial, with the opening word kept whole for screen readers. */
   function withInitial(text) {
@@ -145,7 +145,7 @@
         } else {
           const text = verses.join(' ');
           p.append(i === 0 ? withInitial(text) : text);
-          if (state.style === 'treveris') {
+          if (state.style === 'illuminated') {
             para.append(el('span', 'margin-ref', `${i + 1}–${i + verses.length}`));
           }
         }
