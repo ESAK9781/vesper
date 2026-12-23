@@ -1,11 +1,10 @@
 //! What can be done with the selected verses, pinned to the bottom of the page.
 
 use crate::models::PassageRef;
-use crate::parallel::ParallelMode;
 use crate::theme::HighlightColor;
 use crate::ui::BibleApp;
 use crate::ui::kit::{Icon, Layout, heading, icon, icon_button, primary_button, quiet_button};
-use crate::ui::reader::parallel_mode;
+use crate::ui::flow::VerseId;
 use crate::ui::study_panels::format_passage_ref;
 use gpui::{
     AnyElement, Animation, AnimationExt, ClickEvent, ClipboardItem, Context, FontWeight,
@@ -15,11 +14,63 @@ use std::time::Duration;
 
 impl BibleApp {
     pub fn tap_verse(&mut self, verse: u16, extend: bool, cx: &mut Context<Self>) {
-        self.state.select_verse(Some(verse), extend);
+        self.tap_verse_in(None, (self.state.current.chapter, verse), extend, cx);
+    }
+
+    /// Selects a verse of the main text, or of a translation alongside.
+    pub fn tap_verse_in(
+        &mut self,
+        side: Option<usize>,
+        (chapter, verse): VerseId,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_note(cx);
+        match side {
+            Some(side) => self.state.select_side_verse(side, chapter, verse, extend),
+            None => self.state.select_verse(Some(verse), extend),
+        }
         if self.state.commentary_open && self.state.current.verse.is_some() {
             self.refresh_commentary_if_needed(cx);
         }
         cx.notify();
+    }
+
+    /// Lets go of the selected verses, for a tap elsewhere.
+    pub fn close_verse_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.current.verse.is_none() {
+            return;
+        }
+        if self.state.note_editor_open && self.state.overlay.is_none() {
+            self.focus_page(window, cx);
+        }
+        self.keep_note(cx);
+        self.state.select_verse(None, false);
+        cx.notify();
+    }
+
+    /// Saves what has been written in an open note before it is closed by
+    /// something other than its own buttons.
+    pub(super) fn keep_note(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.state.note_editor_open) {
+            return;
+        }
+        let body = self.note_input.read(cx).text().trim().to_string();
+        let saved = self.state.study.note_for_passage(&self.state.current);
+        if !body.is_empty() && saved.is_none_or(|n| n.body != body) {
+            self.write_note(body);
+            self.toast("Note saved", cx);
+        }
+    }
+
+    fn write_note(&mut self, body: String) {
+        let current = self.state.current.clone();
+        let book = self
+            .state
+            .current_chapter()
+            .map_or_else(|| current.book_id.clone(), |c| c.book_name.clone());
+        self.state.study.upsert_note(current, book, body);
+        let _ = self.state.study.save();
     }
 
     fn selected_label(&self) -> String {
@@ -74,8 +125,10 @@ impl BibleApp {
         let Some((_, text)) = self.state.selected_verse_text() else {
             return;
         };
-        let label = self.selected_label();
-        let code = &self.state.current_translation().code;
+        let Some(picked) = self.state.picked() else {
+            return;
+        };
+        let (label, code) = (picked.title(), &picked.translation.code);
         cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{label} ({code})")));
         self.toast(format!("Copied {label}"), cx);
     }
@@ -97,35 +150,48 @@ impl BibleApp {
 
     pub fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.note_input.read(cx).text().trim().to_string();
-        let current = self.state.current.clone();
-        let existing = self.state.study.note_for_passage(&current).map(|n| n.id.clone());
+        let existing = self.state.study.note_for_passage(&self.state.current).map(|n| n.id.clone());
         if !body.is_empty() {
-            let book = self
-                .state
-                .current_chapter()
-                .map_or_else(|| current.book_id.clone(), |c| c.book_name.clone());
-            self.state.study.upsert_note(current, book, body);
+            self.write_note(body);
         } else if let Some(id) = existing {
             self.state.study.delete_note(&id);
+            let _ = self.state.study.save();
         }
-        let _ = self.state.study.save();
         self.state.note_editor_open = false;
         self.focus_page(window, cx);
         cx.notify();
     }
 
     pub fn render_verse_card(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, end) = self.state.current.selected_range()?;
-        let chapter = self.state.current_chapter()?;
+        let picked = self.state.picked()?;
+        let (_, end) = picked.passage.selected_range()?;
+        let side = self.state.picked_side();
+        let chapter = picked.chapter.number;
+        let several = self.state.is_parallel() && !self.state.sides.is_empty();
         let theme = self.state.theme;
         let phone = layout.phone;
-        let has_next = chapter.verses.iter().any(|v| v.number == end + 1);
+        let has_next = picked.chapter.verses.iter().any(|v| v.number == end + 1);
 
         let header = div()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(heading(self.selected_label(), 19.0, theme).min_w_0().truncate())
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(heading(picked.title(), 19.0, theme).truncate())
+                    .when(several, |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_size(layout.small_text())
+                                .text_color(theme.text_muted)
+                                .child(picked.translation.name.clone()),
+                        )
+                    }),
+            )
             .when(has_next && !self.state.note_editor_open, |d| {
                 d.child(
                     div()
@@ -146,7 +212,7 @@ impl BibleApp {
                         .child(icon(Icon::Plus, 13.0, theme.text_secondary))
                         .child("next verse")
                         .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            app.tap_verse(end + 1, true, cx);
+                            app.tap_verse_in(side, (chapter, end + 1), true, cx);
                         })),
                 )
             })
@@ -154,9 +220,8 @@ impl BibleApp {
             .child(
                 icon_button("card-close", Icon::Close, "Close", false, layout, theme).on_click(
                     cx.listener(|app, _: &ClickEvent, window, cx| {
-                        app.state.select_verse(None, false);
+                        app.close_verse_menu(window, cx);
                         app.focus_page(window, cx);
-                        cx.notify();
                     }),
                 ),
             );
@@ -168,7 +233,6 @@ impl BibleApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .children(self.render_counterparts(layout))
                 .child(self.render_colours(layout, cx))
                 .child(self.render_actions(layout, cx))
                 .into_any_element()
@@ -213,57 +277,6 @@ impl BibleApp {
         )
     }
 
-    /// The same verses in the other translations, when shown on tap.
-    fn render_counterparts(&self, layout: Layout) -> Option<AnyElement> {
-        let state = &self.state;
-        if !state.is_parallel() || parallel_mode(state, layout) != ParallelMode::OnTap {
-            return None;
-        }
-        let (start, end) = state.current.selected_range()?;
-        let chapter = state.current_chapter()?;
-        let theme = state.theme;
-        let typo = state.typography;
-        let rows = state.sides.iter().map(|side| {
-            let text: Vec<&str> = chapter
-                .verses
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| (start..=end).contains(&v.number))
-                .flat_map(|(i, _)| side.verses(i))
-                .map(|(_, v)| v.text.as_str())
-                .collect();
-            let text = if text.is_empty() { "No matching verse.".to_string() } else { text.join(" ") };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(layout.small_text())
-                        .text_color(theme.rubric)
-                        .child(side.info.name.clone()),
-                )
-                .child(
-                    div()
-                        .font_family(typo.font.family_name())
-                        .text_size(px(typo.font_size_px * 0.95))
-                        .line_height(px(typo.font_size_px * 1.5))
-                        .child(text),
-                )
-        });
-        Some(
-            div()
-                .id("counterparts")
-                .max_h(px(layout.height * 0.32))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .children(rows)
-                .into_any_element(),
-        )
-    }
-
     fn render_colours(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
         let current = &self.state.current;
@@ -303,6 +316,7 @@ impl BibleApp {
         let theme = self.state.theme;
         let study = &self.state.study;
         let marked = study.is_bookmarked(&self.state.current);
+        let memorized = self.state.is_selection_memorized();
         let noted = study.note_for_passage(&self.state.current).is_some();
         let action = |label: &'static str, glyph: Icon, on: bool| {
             div()
@@ -349,7 +363,7 @@ impl BibleApp {
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.copy_selection(cx))),
             )
             .child(
-                action("Memorize", Icon::Brain, false).on_click(cx.listener(
+                action("Memorize", Icon::Brain, memorized).on_click(cx.listener(
                     |app, _: &ClickEvent, _, cx| {
                         let (Ok(message) | Err(message)) = app.state.save_selected_verse_to_memorize();
                         app.toast(message, cx);

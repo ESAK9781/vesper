@@ -3,9 +3,10 @@
 //! built-in public-domain prayer library, and JSON persistence.
 //!
 //! Every [`MemoryItem`] is identified by a [`MemoryItemKey`] made of its kind,
-//! a canonical id and a language. The same prayer (or verse) in two languages
-//! is therefore two completely independent items, each with its own progress,
-//! stage and review schedule.
+//! a canonical id, a language and, for verses, a translation. The same prayer
+//! in two languages, or the same verse in two translations, is therefore two
+//! completely independent items, each with its own progress, stage and review
+//! schedule.
 
 pub mod prayers;
 pub mod scheduler;
@@ -58,6 +59,9 @@ pub struct MemoryItemKey {
     /// storage key (e.g. `JHN:3:16`).
     pub canonical_id: String,
     pub language: LanguageCode,
+    /// Code of the translation a verse is from, such as `KJV`. Empty for prayers.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edition: String,
 }
 
 impl MemoryItemKey {
@@ -66,7 +70,13 @@ impl MemoryItemKey {
             kind,
             canonical_id: canonical_id.into(),
             language: normalize_language(&language),
+            edition: String::new(),
         }
+    }
+
+    pub fn in_edition(mut self, code: &str) -> Self {
+        self.edition = code.trim().to_string();
+        self
     }
 
     pub fn prayer(canonical_id: impl Into<String>, language: LanguageCode) -> Self {
@@ -77,14 +87,27 @@ impl MemoryItemKey {
         Self::new(MemoryKind::Verse, reference.storage_key(), language)
     }
 
-    /// Stable string id, e.g. `prayer/lords-prayer/lat`.
+    /// Stable string id, e.g. `prayer/lords-prayer/lat` or `verse/JHN:3:16/eng/KJV`.
     pub fn storage_id(&self) -> String {
-        format!(
+        let id = format!(
             "{}/{}/{}",
             self.kind.label().to_lowercase(),
             self.canonical_id,
             self.language.0
-        )
+        );
+        if self.edition.is_empty() { id } else { format!("{id}/{}", self.edition) }
+    }
+
+    /// Whether this is a passage that includes the verse.
+    pub fn covers_verse(&self, book_id: &str, chapter: u16, verse: u16) -> bool {
+        let mut parts = self.canonical_id.split(':');
+        self.kind == MemoryKind::Verse
+            && parts.next().is_some_and(|book| book.eq_ignore_ascii_case(book_id))
+            && parts.next().is_some_and(|c| c.parse() == Ok(chapter))
+            && parts.next().is_some_and(|verses| {
+                let (start, end) = verses.split_once('-').unwrap_or((verses, verses));
+                start.parse().is_ok_and(|s: u16| s <= verse) && end.parse().is_ok_and(|e: u16| verse <= e)
+            })
     }
 
     /// Grouping used for interleaving: the Bible book for verses, the
@@ -240,7 +263,7 @@ impl MemoryItem {
 /// Errors produced when mutating a deck.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeckError {
-    /// An item with the same key (kind + canonical id + language) already exists.
+    /// An item with the same key already exists.
     AlreadyExists(MemoryItemKey),
     /// No built-in prayer matches the given id and language.
     UnknownPrayer { id: String, language: LanguageCode },
@@ -309,6 +332,16 @@ impl Deck {
         let key = item.key.clone();
         self.items.push(item);
         Ok(key)
+    }
+
+    /// Verses saved before keys named the translation have it only as their
+    /// subtitle.
+    pub(crate) fn name_editions(&mut self) {
+        for item in &mut self.items {
+            if item.key.kind == MemoryKind::Verse && item.key.edition.is_empty() {
+                item.key.edition = item.subtitle.trim().to_string();
+            }
+        }
     }
 
     pub fn remove(&mut self, key: &MemoryItemKey) -> Option<MemoryItem> {
@@ -427,6 +460,32 @@ mod tests {
             Err(DeckError::AlreadyExists(lat.clone()))
         );
         assert_eq!(lat.storage_id(), "prayer/lords-prayer/lat");
+    }
+
+    #[test]
+    fn two_translations_of_a_verse_are_distinct_items() {
+        let mut deck = Deck::new();
+        let john = PassageRef::verse("JHN", 3, 16);
+        let mut add = |code: &str| {
+            add_verse_to_deck(&mut deck, &john, "John 3:16", code, &LanguageCode::english(), code, now())
+        };
+        let kjv = add("KJV").unwrap();
+        let bsb = add("BSB").unwrap();
+        assert_ne!(kjv, bsb);
+        assert_eq!(add("KJV"), Err(DeckError::AlreadyExists(kjv.clone())));
+        assert_eq!(deck.get(&bsb).unwrap().text, "BSB");
+        assert_eq!(kjv.storage_id(), "verse/JHN:3:16/eng/KJV");
+    }
+
+    #[test]
+    fn a_key_knows_the_verses_it_covers() {
+        let range = PassageRef::verse_range("ROM", 8, 28, 30);
+        let key = MemoryItemKey::verse(&range, LanguageCode::english());
+        let covers = |book, chapter, verse| key.covers_verse(book, chapter, verse);
+        assert!(covers("ROM", 8, 28) && covers("rom", 8, 30));
+        assert!(!covers("ROM", 8, 27) && !covers("ROM", 8, 31) && !covers("ROM", 9, 28));
+        assert!(!covers("GEN", 8, 28));
+        assert!(!MemoryItemKey::prayer("psalm-23", LanguageCode::english()).covers_verse("PSA", 23, 1));
     }
 
     #[test]

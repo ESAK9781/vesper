@@ -6,7 +6,7 @@
 //! Luther's catechism / Book of Concord German, the Latin liturgy and the
 //! Clementine Vulgate) which are in the public domain; see `data/LICENSES.md`.
 
-use super::{Deck, DeckError, MemoryItem, MemoryItemKey, MemoryKind, normalize_language};
+use super::{Deck, DeckError, MemoryItem, MemoryItemKey, normalize_language};
 use crate::models::{LanguageCode, PassageRef};
 use chrono::{DateTime, Utc};
 
@@ -259,7 +259,8 @@ pub fn add_verse_to_deck(
     now: DateTime<Utc>,
 ) -> Result<MemoryItemKey, DeckError> {
     let text = text.into();
-    let key = MemoryItemKey::new(MemoryKind::Verse, reference.storage_key(), language.clone());
+    let translation_code = translation_code.into();
+    let key = MemoryItemKey::verse(reference, language.clone()).in_edition(&translation_code);
     deck.add(MemoryItem::new(
         key,
         display_title,
@@ -390,7 +391,7 @@ mod tests {
         let de = add_verse_to_deck(&mut deck, &r, "Johannes 3:16", "L12", &LanguageCode::german(), "Also hat Gott die Welt geliebt", now()).unwrap();
         assert_eq!(en.canonical_id, "JHN:3:16");
         assert_ne!(en, de);
-        assert!(add_verse_to_deck(&mut deck, &r, "John 3:16", "KJV", &LanguageCode::english(), "For God so loved", now()).is_err());
+        assert!(add_verse_to_deck(&mut deck, &r, "John 3:16", "BSB", &LanguageCode::english(), "For God so loved", now()).is_err());
         assert_eq!(deck.get(&de).unwrap().subtitle, "L12");
     }
 }

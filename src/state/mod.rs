@@ -3,9 +3,9 @@ use crate::commentary::{ChapterCommentary, CommentaryManager};
 use crate::data::BibleRepository;
 use crate::memorize::{
     ActiveSession, ClozeExercise, FirstLetterExercise, FirstLetterOutcome, FreeplayFilter,
-    LearningStage, MemorizeData, MemorizeStore, MemoryItemKey, PhraseOrderExercise,
+    DeckError, LearningStage, MemorizeData, MemorizeStore, MemoryItemKey, PhraseOrderExercise,
     ReferenceQuizExercise, ReviewOutcome, ReviewRating, add_prayer_to_deck, add_verse_to_deck,
-    builtin_prayers,
+    builtin_prayers, normalize_language,
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{ParallelMode, VersePos};
@@ -58,6 +58,53 @@ impl Side {
             .flatten()
             .map(|(c, v)| (chapters[*c].number, &chapters[*c].verses[*v]))
             .collect()
+    }
+
+    pub fn chapter(&self, number: u16) -> Option<&Chapter> {
+        let SideText::Ready { chapters, .. } = &self.text else {
+            return None;
+        };
+        chapters.iter().find(|c| c.number == number).map(|c| &**c)
+    }
+
+    /// First and last main verse, as indices, beside which verses of a passage stand.
+    fn rows_of(&self, passage: &PassageRef) -> Option<(usize, usize)> {
+        let (start, end) = passage.selected_range()?;
+        let SideText::Ready { rows, .. } = &self.text else {
+            return None;
+        };
+        let holds = |row: usize| {
+            self.verses(row)
+                .iter()
+                .any(|(c, v)| *c == passage.chapter && (start..=end).contains(&v.number))
+        };
+        Some(((0..rows.len()).find(|i| holds(*i))?, (0..rows.len()).rfind(|i| holds(*i))?))
+    }
+}
+
+/// Verses selected in a translation alongside, in its own numbering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidePick {
+    pub translation: String,
+    pub passage: PassageRef,
+}
+
+/// Selected verses as the translation they were tapped in has them.
+#[derive(Debug, Clone, Copy)]
+pub struct Picked<'a> {
+    pub translation: &'a TranslationInfo,
+    pub chapter: &'a Chapter,
+    pub passage: &'a PassageRef,
+}
+
+impl Picked<'_> {
+    pub fn title(&self) -> String {
+        let (book, chapter) = (&self.chapter.book_name, self.chapter.number);
+        match self.passage.selected_range() {
+            Some((start, end)) if start < end => format!("{book} {chapter}:{start}\u{2013}{end}"),
+            Some((start, _)) => format!("{book} {chapter}:{start}"),
+            None => format!("{book} {chapter}"),
+        }
     }
 }
 
@@ -165,6 +212,9 @@ pub struct AppState {
     /// `None` until chosen, which lets each screen size use its best default.
     pub parallel_mode: Option<ParallelMode>,
     pub sides: Vec<Side>,
+    /// Set when the selection was made in one of them. `current` then has the
+    /// verses beside it.
+    pub side_pick: Option<SidePick>,
 
     pub overlay: Option<Overlay>,
 
@@ -252,6 +302,7 @@ impl AppState {
             hide_tab_labels: prefs.hide_tab_labels,
             parallel_mode: prefs.parallel_mode,
             sides: Vec::new(),
+            side_pick: None,
             overlay: None,
             vespers: Vespers::load(),
             office_place: None,
@@ -329,6 +380,7 @@ impl AppState {
         let changed = self.current.book_id != target.book_id || self.current.chapter != chapter;
 
         self.current = target.clone();
+        self.side_pick = None;
         self.expanded_book_id = Some(book_id);
         self.note_editor_open = false;
         self.study.record_history(target, book_name);
@@ -342,11 +394,12 @@ impl AppState {
 
     /// The chapter `step` places away, crossing into neighbouring books.
     pub fn neighbour(&self, step: i32) -> Option<PassageRef> {
+        self.neighbour_of(&self.current.book_id, self.current.chapter, step)
+    }
+
+    pub fn neighbour_of(&self, book_id: &str, chapter: u16, step: i32) -> Option<PassageRef> {
         let books = self.bible_repo.books();
-        let at = books
-            .iter()
-            .position(|b| b.id.eq_ignore_ascii_case(&self.current.book_id))?;
-        let chapter = self.current.chapter;
+        let at = books.iter().position(|b| b.id.eq_ignore_ascii_case(book_id))?;
         if step > 0 {
             if chapter < books[at].chapter_count {
                 return Some(PassageRef::chapter(books[at].id.clone(), chapter + 1));
@@ -389,36 +442,89 @@ impl AppState {
 
     pub fn select_verse(&mut self, verse: Option<u16>, extend_range: bool) {
         self.note_editor_open = false;
-        match (verse, extend_range, self.current.verse) {
-            (Some(v), true, Some(existing)) if v != existing => {
-                let (s, e) = if existing <= v {
-                    (existing, v)
-                } else {
-                    (v, existing)
-                };
-                self.current.verse = Some(s);
-                self.current.verse_end = Some(e);
-            }
-            (Some(v), _, Some(existing)) if v == existing && self.current.verse_end.is_none() => {
-                self.current.verse = None;
-                self.current.verse_end = None;
-            }
-            (Some(v), _, _) => {
-                self.current.verse = Some(v);
-                self.current.verse_end = None;
-            }
-            (None, _, _) => {
-                self.current.verse = None;
-                self.current.verse_end = None;
-            }
+        if self.side_pick.take().is_some() {
+            // Verses are tapped anew in another translation.
+            (self.current.verse, self.current.verse_end) = (None, None);
         }
+        pick(&mut self.current, verse, extend_range);
+    }
+
+    /// Selects a verse in a translation alongside, by its own numbering.
+    pub fn select_side_verse(&mut self, side: usize, chapter: u16, verse: u16, extend_range: bool) {
+        self.note_editor_open = false;
+        let Some(side) = self.sides.get(side) else {
+            return;
+        };
+        let mut passage = self
+            .side_pick
+            .take()
+            .filter(|p| p.translation == side.info.id && p.passage.chapter == chapter)
+            .map_or_else(|| PassageRef::chapter(self.current.book_id.clone(), chapter), |p| p.passage);
+        pick(&mut passage, Some(verse), extend_range);
+
+        let numbers = side.rows_of(&passage).and_then(|(first, last)| {
+            let verses = &self.current_chapter()?.verses;
+            Some((verses.get(first)?.number, verses.get(last)?.number))
+        });
+        let translation = side.info.id.clone();
+        self.current.verse = numbers.map(|(start, _)| start);
+        self.current.verse_end = numbers.filter(|(s, e)| s < e).map(|(_, end)| end);
+        self.side_pick = numbers.map(|_| SidePick { translation, passage });
+    }
+
+    /// The translation alongside in which the selection was made, by position.
+    pub fn picked_side(&self) -> Option<usize> {
+        let pick = self.side_pick.as_ref()?;
+        self.sides
+            .iter()
+            .position(|s| s.info.id == pick.translation && s.chapter(pick.passage.chapter).is_some())
+    }
+
+    /// The selection as the translation it was made in has it.
+    pub fn picked(&self) -> Option<Picked<'_>> {
+        if let (Some(at), Some(pick)) = (self.picked_side(), &self.side_pick) {
+            return Some(Picked {
+                translation: &self.sides[at].info,
+                chapter: self.sides[at].chapter(pick.passage.chapter)?,
+                passage: &pick.passage,
+            });
+        }
+        self.current.verse?;
+        Some(Picked {
+            translation: self.current_translation(),
+            chapter: self.current_chapter()?,
+            passage: &self.current,
+        })
+    }
+
+    fn picked_key(&self) -> Option<MemoryItemKey> {
+        let picked = self.picked()?;
+        let language = LanguageCode(picked.translation.language.clone());
+        Some(MemoryItemKey::verse(picked.passage, language).in_edition(&picked.translation.code))
+    }
+
+    /// Whether exactly the selected verses are in the deck.
+    pub fn is_selection_memorized(&self) -> bool {
+        self.picked_key().is_some_and(|key| self.memorize_data.deck.contains(&key))
+    }
+
+    /// Passages of a chapter that are being memorized in a translation.
+    pub fn memorized_in(&self, translation: &TranslationInfo, book_id: &str) -> Vec<&MemoryItemKey> {
+        let language = normalize_language(&LanguageCode(translation.language.clone()));
+        let of_book = |key: &&MemoryItemKey| {
+            key.edition == translation.code.trim()
+                && key.language == language
+                && key.canonical_id.get(..book_id.len()).is_some_and(|b| b.eq_ignore_ascii_case(book_id))
+        };
+        self.memorize_data.deck.items.iter().map(|item| &item.key).filter(of_book).collect()
     }
 
     /// Collects the text of the currently selected verse or verse range.
     pub fn selected_verse_text(&self) -> Option<(String, String)> {
-        let (start, end) = self.current.selected_range()?;
-        let chapter = self.current_chapter()?;
-        let verses: Vec<&str> = chapter
+        let picked = self.picked()?;
+        let (start, end) = picked.passage.selected_range()?;
+        let verses: Vec<&str> = picked
+            .chapter
             .verses
             .iter()
             .filter(|v| v.number >= start && v.number <= end)
@@ -427,44 +533,34 @@ impl AppState {
         if verses.is_empty() {
             return None;
         }
-        let title = if start == end {
-            format!("{} {}:{start}", chapter.book_name, chapter.number)
-        } else {
-            format!("{} {}:{start}\u{2013}{end}", chapter.book_name, chapter.number)
-        };
-        Some((title, verses.join(" ")))
+        Some((picked.title(), verses.join(" ")))
     }
 
-    /// Saves the currently selected verse(s) in the active translation & language to the Memorize deck.
+    /// Adds the selected verses to the deck, in the translation they were selected in.
     pub fn save_selected_verse_to_memorize(&mut self) -> Result<String, String> {
         let (title, text) = self
             .selected_verse_text()
             .ok_or_else(|| "Select a verse first".to_string())?;
-        let translation = self.current_translation();
-        let lang = LanguageCode(translation.language.clone());
-        let badge = lang.badge();
-        let code = translation.code.clone();
+        let picked = self.picked().ok_or_else(|| "Select a verse first".to_string())?;
+        let lang = LanguageCode(picked.translation.language.clone());
+        let code = picked.translation.code.clone();
+        let passage = picked.passage.clone();
 
         match add_verse_to_deck(
             &mut self.memorize_data.deck,
-            &self.current,
+            &passage,
             title.clone(),
-            code,
+            code.clone(),
             &lang,
             text,
             Utc::now(),
         ) {
             Ok(_) => {
                 let _ = self.memorize_store.save(&self.memorize_data);
-                let msg = format!("Saved {title} ({badge}) to Memorize deck");
-                self.toast_message = Some(msg.clone());
-                Ok(msg)
+                Ok(format!("Added {title} ({code}) to Memorize"))
             }
-            Err(err) => {
-                let msg = format!("{title} ({badge}): {err}");
-                self.toast_message = Some(msg.clone());
-                Err(msg)
-            }
+            Err(DeckError::AlreadyExists(_)) => Err(format!("{title} ({code}) is already in Memorize")),
+            Err(err) => Err(format!("{title} ({code}): {err}")),
         }
     }
 
@@ -779,6 +875,18 @@ impl Default for AppState {
     }
 }
 
+/// Selects a verse, extends the selection to it, or lets go of it again.
+fn pick(passage: &mut PassageRef, verse: Option<u16>, extend: bool) {
+    let (verse, end) = match (verse, passage.verse) {
+        (Some(v), Some(existing)) if extend && v != existing => {
+            (Some(existing.min(v)), Some(existing.max(v)))
+        }
+        (Some(v), Some(existing)) if v == existing && passage.verse_end.is_none() => (None, None),
+        (verse, _) => (verse, None),
+    };
+    (passage.verse, passage.verse_end) = (verse, end);
+}
+
 pub fn learning_to_practice_stage(stage: LearningStage) -> PracticeStage {
     match stage {
         LearningStage::Read => PracticeStage::Read,
@@ -817,6 +925,70 @@ mod tests {
         assert_eq!(state.neighbour(-1), Some(PassageRef::chapter("GEN", 50)));
         state.current = PassageRef::chapter("REV", 22);
         assert_eq!(state.neighbour(1), None);
+    }
+
+    /// Psalm 23 in English with the Vulgate, which has it as 22, alongside.
+    fn shepherd_psalm() -> AppState {
+        let mut state = AppState::new();
+        state.memorize_data = MemorizeData::default();
+        state.current = PassageRef::chapter("PSA", 23);
+        let english = bundled::bundled_chapter("eng_kjv", "PSA", 23).unwrap();
+        let latin = bundled::bundled_chapter("lat_clv", "PSA", 22).unwrap();
+        state.sides = vec![Side {
+            info: bundled::bundled_translation("lat_clv").unwrap().info.clone(),
+            text: SideText::Ready {
+                rows: crate::parallel::align("eng_kjv", &english, "lat_clv", std::slice::from_ref(&latin)),
+                chapters: vec![Arc::new(latin)],
+            },
+        }];
+        state.current_chapter_data = Some(Arc::new(english));
+        state
+    }
+
+    fn save(state: &mut AppState) -> MemoryItemKey {
+        state.memorize_store = MemorizeStore::at(
+            std::env::temp_dir().join(format!("vesper-state-test-{}.json", std::process::id())),
+        );
+        state.save_selected_verse_to_memorize().unwrap();
+        state.memorize_data.deck.items.last().unwrap().key.clone()
+    }
+
+    #[test]
+    fn a_verse_is_memorized_in_the_translation_it_was_tapped_in() {
+        let mut state = shepherd_psalm();
+        state.select_side_verse(0, 22, 4, false);
+        assert_eq!(state.current.verse, Some(4), "the English verse beside it");
+        assert_eq!(state.picked().unwrap().translation.id, "lat_clv");
+        let (_, text) = state.selected_verse_text().unwrap();
+        assert!(text.contains("mortis"), "{text}");
+        assert!(!state.is_selection_memorized());
+        let latin = save(&mut state);
+        assert_eq!((latin.canonical_id.as_str(), latin.language.0.as_str()), ("PSA:22:4", "lat"));
+        assert!(state.is_selection_memorized());
+
+        state.select_verse(Some(4), false);
+        assert_eq!(state.current.verse, Some(4), "a tap on the other column moves the selection");
+        assert_eq!(state.picked_side(), None);
+        assert!(!state.is_selection_memorized());
+        assert_eq!(save(&mut state).canonical_id, "PSA:23:4");
+
+        let marked = |state: &AppState, id: &str| {
+            state.memorized_in(&bundled::bundled_translation(id).unwrap().info, "PSA").len()
+        };
+        assert_eq!((marked(&state, "lat_clv"), marked(&state, "eng_kjv"), marked(&state, "BSB")), (1, 1, 0));
+    }
+
+    #[test]
+    fn selecting_alongside_extends_and_lets_go() {
+        let mut state = shepherd_psalm();
+        state.select_side_verse(0, 22, 4, false);
+        state.select_side_verse(0, 22, 2, true);
+        assert_eq!(state.current.selected_range(), Some((2, 4)));
+        assert!(state.picked().unwrap().title().ends_with("22:2–4"));
+        state.select_side_verse(0, 22, 3, false);
+        state.select_side_verse(0, 22, 3, false);
+        assert_eq!((state.current.verse, &state.side_pick), (None, &None));
+        assert!(state.picked().is_none());
     }
 
     #[test]

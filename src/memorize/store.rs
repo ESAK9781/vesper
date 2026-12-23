@@ -77,7 +77,10 @@ impl MemorizeStore {
         if raw.trim().is_empty() {
             return Ok(MemorizeData::default());
         }
-        serde_json::from_str(&raw).with_context(|| format!("parsing {}", self.path.display()))
+        let mut data: MemorizeData = serde_json::from_str(&raw)
+            .with_context(|| format!("parsing {}", self.path.display()))?;
+        data.deck.name_editions();
+        Ok(data)
     }
 
     /// Atomically write data (temp file + rename), creating parent dirs.
@@ -182,6 +185,29 @@ mod tests {
         store.save(&data2).unwrap();
         assert_eq!(store.load().unwrap().deck.len(), 3);
 
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn verses_saved_without_a_translation_in_their_key_are_recognised() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 22, 8, 0, 0).unwrap();
+        let mut deck = crate::memorize::Deck::new();
+        let add = |deck: &mut _, code| {
+            let john = PassageRef::verse("JHN", 3, 16);
+            add_verse_to_deck(deck, &john, "John 3:16", code, &LanguageCode::english(), "For God…", now)
+        };
+        let key = add(&mut deck, "KJV").unwrap();
+        deck.get_mut(&key).unwrap().review.apply(ReviewRating::Good, now);
+        let mut json = serde_json::to_value(&deck).unwrap();
+        json["items"][0]["key"].as_object_mut().unwrap().remove("edition").unwrap();
+
+        let path = temp_path("old-keys");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::json!({ "deck": json }).to_string()).unwrap();
+        let mut loaded = MemorizeStore::at(&path).load().unwrap().deck;
+        assert_eq!(loaded, deck);
+        assert!(add(&mut loaded, "KJV").is_err());
+        assert!(add(&mut loaded, "BSB").is_ok());
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

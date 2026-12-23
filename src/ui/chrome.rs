@@ -154,6 +154,8 @@ impl BibleApp {
         let reading = self.state.active_tab == AppTab::Read;
         if layout.phone {
             return div()
+                .id("header")
+                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.close_verse_menu(window, cx)))
                 .w_full()
                 .flex_shrink_0()
                 .pt(layout.insets.top)
@@ -197,6 +199,8 @@ impl BibleApp {
         let compact = layout.width < 1000.0;
         let side = || div().flex_1().min_w_0().flex().items_center().gap(px(4.0));
         div()
+            .id("header")
+            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.close_verse_menu(window, cx)))
             .h(px(50.0))
             .w_full()
             .flex_shrink_0()

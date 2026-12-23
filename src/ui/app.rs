@@ -242,6 +242,7 @@ impl BibleApp {
     }
 
     pub(super) fn open_passage(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
+        self.keep_note(cx);
         if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
             self.load_passage(cx);
         } else if let Some(index) = self.state.current.verse.and_then(|n| {
@@ -300,6 +301,10 @@ impl BibleApp {
         let parallels = self.active_parallels();
 
         let main = source.load_chapter_local(&main_id, &book, number).map(Arc::new);
+        let shown = self.state.current_chapter();
+        if main.is_none() || shown.is_some_and(|c| c.book_id != book || c.number != number) {
+            self.page.set_aside(&self.state);
+        }
         self.state.chapter_error = None;
         self.state.chapter_loading = main.is_none();
         self.state.sides = parallels
@@ -612,7 +617,7 @@ impl BibleApp {
             if self.state.overlay.is_some() {
                 self.close_overlay(window, cx);
             } else if self.state.note_editor_open {
-                self.state.note_editor_open = false;
+                self.keep_note(cx);
                 self.focus_page(window, cx);
             } else if self.state.prayer_picker_open {
                 self.state.prayer_picker_open = false;

@@ -30,10 +30,16 @@ Anything touched with a finger is at least 44 px.
 
 ## Reading
 
-`flow.rs` sets the text: paragraphs from the translation itself, poetry with
-hanging indents, a drop cap three lines deep, words of Jesus in red. Verse
+`flow.rs` sets the text: paragraphs from the translation itself, poetry centred
+line by line, a drop cap three lines deep, words of Jesus in red. Verse
 numerals are joined to the first word by a no-break space, so none is left at the
 end of a line. `reader.rs` lays the chapter out in a virtualised list.
+
+A page that is left stays on screen until the next one has been fetched, then
+gives way to it. Every reading style also applies to translations side by side:
+verse by verse where numbers stand in the margin, otherwise paragraph by
+paragraph. A selection remembers which translation it was made in
+(`AppState::picked`), and a leaf follows verses that are being memorized in it.
 
 Two translations are matched by `parallel.rs`, which knows that psalms are
 numbered differently in the Latin and Greek tradition and that some translations
