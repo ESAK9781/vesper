@@ -52,6 +52,7 @@ pub fn start() {
             }
             crate::script_fonts::install(cx);
             crate::window::open(cx);
+            answer_back_button(cx);
             announce_ready();
 
             cx.spawn(async move |cx| {
@@ -77,9 +78,36 @@ fn announce_ready() {
     }
 }
 
-/// Tells the next visit's loading screen which paper colour to start with.
+/// Lets the Android app ask Vesper to close or leave something. The answer is
+/// whether there was anything.
+fn answer_back_button(cx: &gpui::App) {
+    let cx = cx.to_async();
+    let back = Closure::<dyn Fn() -> bool>::new(move || {
+        cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .find_map(|window| window.downcast::<crate::ui::BibleApp>())
+                .and_then(|window| window.update(cx, |app, window, cx| app.go_back(window, cx)).ok())
+                .unwrap_or(false)
+        })
+    });
+    if let Some(window) = web_sys::window() {
+        let _ = js_sys::Reflect::set(&window, &"vesperBack".into(), back.as_ref());
+    }
+    back.forget();
+}
+
+/// Tells the next visit's loading screen which paper colour to start with, and
+/// the Android app what to draw around the page.
 pub fn remember_paper(dark: bool) {
+    let name = if dark { "dark" } else { "light" };
+    if let Some(window) = web_sys::window()
+        && let Ok(paper) = js_sys::Reflect::get(&window, &"vesperPaper".into())
+        && let Some(paper) = paper.dyn_ref::<js_sys::Function>()
+    {
+        let _ = paper.call1(&JsValue::NULL, &name.into());
+    }
     if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        let _ = storage.set_item("vesper-paper", if dark { "dark" } else { "light" });
+        let _ = storage.set_item("vesper-paper", name);
     }
 }

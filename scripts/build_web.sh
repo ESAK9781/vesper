@@ -37,15 +37,15 @@ cp web/manifest.webmanifest web/icon-*.png "$out/"
 cp assets/logo.svg "$out/"
 cp -R docs/. "$out/about/"
 
-# Name the offline cache after the content, so every deploy replaces it.
-version="$(cat "$out/vesper_bg.wasm" "$out/vesper.js" web/index.html | shasum -a 256 | cut -c1-12)"
-sed "s/__VERSION__/$version/" web/sw.js > "$out/sw.js"
-python3 - "$out" <<'PY'
+# Every deploy gets its own name, for the files and for the offline cache.
+version="$(cat "$out/vesper_bg.wasm" "$out/vesper.js" web/index.html web/sw.js | shasum -a 256 | cut -c1-12)"
+python3 - "$out" "$version" <<'PY'
 import pathlib, sys
-out = pathlib.Path(sys.argv[1])
+out, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 logo = pathlib.Path("assets/logo.svg").read_text()
-page = pathlib.Path("web/index.html").read_text().replace("<!--LOGO-->", logo)
-(out / "index.html").write_text(page)
+for name in ("index.html", "sw.js"):
+    page = pathlib.Path("web", name).read_text()
+    (out / name).write_text(page.replace("<!--LOGO-->", logo).replace("__VERSION__", version))
 PY
 touch "$out/.nojekyll"
 ls -lh "$out"

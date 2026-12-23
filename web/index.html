@@ -13,8 +13,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="modulepreload" href="vesper.js">
-  <link rel="preload" href="vesper_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="modulepreload" href="vesper.js?v=__VERSION__">
+  <link rel="preload" href="vesper_bg.wasm?v=__VERSION__" as="fetch" type="application/wasm" crossorigin>
   <link rel="preload" href="fonts/EBGaramond-400.ttf" as="fetch" crossorigin>
   <link rel="preload" href="fonts/IBMPlexSans-500.ttf" as="fetch" crossorigin>
   <style>
@@ -50,15 +50,39 @@
   </script>
   <script type="module">
     const say = (html) => { document.getElementById('loading-text').innerHTML = html; };
+    const inApp = 'vesperFetch' in window; // the Android app, which keeps everything itself
     try {
-      const { default: init } = await import('./vesper.js');
-      await init({ module_or_path: 'vesper_bg.wasm' });
+      const { default: init } = await import('./vesper.js?v=__VERSION__');
+      await init({ module_or_path: 'vesper_bg.wasm?v=__VERSION__' });
     } catch (err) {
       console.error(err);
-      say('Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the app</a>.');
+      // Just after a deploy this page may be older than the files it loads.
+      if (!inApp && navigator.onLine && !sessionStorage.getItem('vesper-reloaded')) {
+        sessionStorage.setItem('vesper-reloaded', '1');
+        await fetch('./', { cache: 'reload' }).catch(() => {});
+        location.reload();
+      }
+      say(inApp
+        ? 'Vesper could not start.<br>Update Android System WebView in the Play Store, then open Vesper again.'
+        : 'Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the app</a>.');
     }
-    if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
-      navigator.serviceWorker.register('sw.js');
+    if (!inApp && 'serviceWorker' in navigator && location.hostname !== 'localhost') {
+      navigator.serviceWorker.register('sw.js').then(keepTexts, console.warn);
+    }
+
+    // Texts read before the service worker was in charge, on a first visit,
+    // must stay on the device too. (workerStart is 0 if it did not see them.)
+    async function keepTexts() {
+      await navigator.serviceWorker.ready;
+      new PerformanceObserver(async (list) => {
+        const cache = await caches.open('vesper-texts-1');
+        for (const { name, workerStart } of list.getEntries()) {
+          if (workerStart || !name.startsWith('https://bible.helloao.org/') || await cache.match(name)) continue;
+          await cache.add(name).catch(console.warn);
+        }
+      }).observe({ type: 'resource', buffered: true });
+      // Asks the browser not to clear them away. Firefox would show a prompt.
+      if (!navigator.userAgent.includes('Firefox')) navigator.storage?.persist?.().catch(() => {});
     }
   </script>
   <noscript>Vesper needs JavaScript. <a href="about/">Read about it here</a>.</noscript>

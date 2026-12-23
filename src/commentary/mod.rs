@@ -16,7 +16,10 @@ pub mod config;
 pub mod guzik;
 pub mod helloao;
 
-use crate::platform::{self, fs, http::Agent};
+use crate::platform::{
+    self, fs,
+    http::{Agent, FetchError, reads_any_site},
+};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -645,45 +648,66 @@ impl CommentaryManager {
     }
 
     /// Whether a source can be used on this platform. Enduring Word serves web
-    /// pages that browsers may not read from another site, so it is native only.
+    /// pages that browsers may not read from another site.
     pub fn is_available(source: &CommentarySourceConfig) -> bool {
-        !platform::IS_WEB || source.provider != CommentaryProviderKind::EnduringWord
+        source.provider != CommentaryProviderKind::EnduringWord || reads_any_site()
     }
 
-    /// URL and cache key of the raw document behind a chapter, for platforms
-    /// that must download it asynchronously before calling [`Self::fetch`].
-    pub fn raw_document(
+    /// What to tell readers of the web version about sources it leaves out.
+    pub fn missing_note() -> Option<&'static str> {
+        (!reads_any_site()).then_some(
+            "Enduring Word is in the Vesper apps for computers and Android. Its site cannot be read from a browser.",
+        )
+    }
+
+    /// Downloads a chapter into the cache if it is not there yet, so that
+    /// [`Self::fetch`] finds it. Only does anything in the browser, where
+    /// blocking code cannot reach the network itself.
+    #[cfg_attr(not(target_family = "wasm"), allow(unused_variables, clippy::unused_async))]
+    pub async fn ensure_cached(&self, source_id: &str, book_id: &str, chapter: u16) {
+        #[cfg(target_family = "wasm")]
+        if self.cached(source_id, book_id, chapter).is_none()
+            && let Some(source) = self.sources.get(source_id)
+            && let Some((url, key)) = self.raw_document(source, book_id, chapter)
+            && let Ok(body) = platform::http::fetch_text(&url).await
+        {
+            // The cache holds Enduring Word already taken out of its web page.
+            let document = match source.provider {
+                CommentaryProviderKind::EnduringWord => {
+                    let commentary = guzik::chapter_from_html(&body, book_id, chapter);
+                    match serde_json::to_string(&commentary) {
+                        Ok(json) if !commentary.is_empty() => json,
+                        _ => return,
+                    }
+                }
+                _ => body,
+            };
+            let _ = self.cache.put(&key, &document);
+        }
+    }
+
+    /// Address and cache key of the document behind a chapter.
+    #[cfg(target_family = "wasm")]
+    fn raw_document(
         &self,
-        source_id: &str,
+        source: &CommentarySourceConfig,
         book_id: &str,
         chapter: u16,
     ) -> Option<(String, String)> {
-        let source = self.sources.get(source_id)?;
+        let (agent, cache) = (self.agent.clone(), self.cache.clone());
         match source.provider {
-            CommentaryProviderKind::EnduringWord => None,
-            CommentaryProviderKind::HelloAo => {
-                let provider = helloao::HelloAoProvider::new(
-                    self.agent.clone(),
-                    self.cache.clone(),
-                    &source.id,
-                    &source.name,
-                );
-                Some((
-                    helloao::chapter_url(&source.id, book_id, chapter),
-                    provider.cache_key(book_id, chapter),
-                ))
-            }
+            CommentaryProviderKind::EnduringWord => Some((
+                guzik::chapter_url(book_id, chapter)?,
+                guzik::EnduringWordProvider::cache_key(book_id, chapter),
+            )),
+            CommentaryProviderKind::HelloAo => Some((
+                helloao::chapter_url(&source.id, book_id, chapter),
+                helloao::HelloAoProvider::new(agent, cache, &source.id, &source.name)
+                    .cache_key(book_id, chapter),
+            )),
             CommentaryProviderKind::CustomJsonUrl => {
-                let provider = CustomJsonProvider::new(
-                    self.agent.clone(),
-                    self.cache.clone(),
-                    source.clone(),
-                )
-                .ok()?;
-                Some((
-                    provider.url_for(book_id, chapter),
-                    provider.cache_key(book_id, chapter),
-                ))
+                let provider = CustomJsonProvider::new(agent, cache, source.clone()).ok()?;
+                Some((provider.url_for(book_id, chapter), provider.cache_key(book_id, chapter)))
             }
         }
     }
@@ -727,7 +751,8 @@ impl CommentaryManager {
     }
 
     /// Like [`fetch`](Self::fetch) but substitutes the bundled offline preview
-    /// note (when one exists for the chapter) if fetching fails.
+    /// note (when one exists for the chapter) if the source is out of reach,
+    /// and explains failures in words for the reader.
     pub fn fetch_or_offline(
         &self,
         source_id: &str,
@@ -736,7 +761,26 @@ impl CommentaryManager {
     ) -> Result<ChapterCommentary> {
         match self.fetch(source_id, book_id, chapter) {
             Ok(c) => Ok(c),
-            Err(err) => offline_preview(book_id, chapter).ok_or(err),
+            Err(err) => {
+                log::warn!("commentary {source_id} {book_id} {chapter}: {err:#}");
+                let source = self.sources.get(source_id);
+                let name = source.map_or("This commentary", |s| s.name.as_str());
+                match err.downcast_ref::<FetchError>() {
+                    Some(FetchError::NotFound) => Err(anyhow!("{name} has no notes on this chapter.")),
+                    Some(FetchError::Unreachable) => {
+                        offline_preview(book_id, chapter).ok_or_else(|| {
+                            let custom = source
+                                .is_some_and(|s| s.provider == CommentaryProviderKind::CustomJsonUrl);
+                            if custom && !reads_any_site() {
+                                anyhow!("{name} couldn’t be reached. Its site may not allow web pages to read it.")
+                            } else {
+                                anyhow!("{name} couldn’t be reached. Check your connection.")
+                            }
+                        })
+                    }
+                    None => offline_preview(book_id, chapter).ok_or(err),
+                }
+            }
         }
     }
 

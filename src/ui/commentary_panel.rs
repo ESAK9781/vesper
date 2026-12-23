@@ -592,6 +592,9 @@ fn render_settings_drawer(
                         })
                 })),
         )
+        .children(crate::commentary::CommentaryManager::missing_note().map(|note| {
+            div().text_xs().text_color(theme.text_muted).child(note)
+        }))
         .child(
             // Custom URL template display
             div()
@@ -715,7 +718,7 @@ fn render_offline_or_empty_state(
     let title = if no_opt_in {
         "Choose Your Commentaries"
     } else if view.is_offline {
-        "Commentary Offline"
+        "Nothing to Show"
     } else if view.focused_reference.is_none() {
         "Select a Verse"
     } else {

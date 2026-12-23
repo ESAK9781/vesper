@@ -6,7 +6,9 @@
 //! parsed result is cached only on the user's own device, under
 //! `dirs::data_dir()/bible-app/cache/commentary/guzik/`, for personal study.
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
+
+use crate::platform::http::FetchError;
 
 use super::{
     ChapterCommentary, CommentaryCache, CommentaryProvider, CommentarySection, collapse_whitespace,
@@ -708,7 +710,8 @@ impl EnduringWordProvider {
 impl CommentaryProvider for EnduringWordProvider {
     fn fetch_chapter(&self, book_id: &str, chapter: u16) -> Result<ChapterCommentary> {
         let url = chapter_url(book_id, chapter)
-            .ok_or_else(|| anyhow!("unknown book '{book_id}' for Enduring Word"))?;
+            .ok_or(FetchError::NotFound)
+            .with_context(|| format!("unknown book '{book_id}' for Enduring Word"))?;
         if let Some(c) = self.cached(book_id, chapter) {
             return Ok(c);
         }
