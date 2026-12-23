@@ -11,20 +11,21 @@
   --obsidian-elevated: #211D18;
   --obsidian-border: rgba(196, 150, 80, 0.22);
 
-  --parchment-bg: #F9F5EC;
-  --parchment-warm: #F2EBDD;
-  --parchment-card: #FCF9F2;
-  --parchment-border: #DFD5C3;
+  /* Aged Candlelit Vellum (Darkened Light Mode) */
+  --parchment-bg: #E8DEC8;
+  --parchment-warm: #DCCCAC;
+  --parchment-card: #EFE6D3;
+  --parchment-border: #C1AC87;
 
-  --rubric: #8F2424;
+  --rubric: #841F1F;
   --rubric-light: #C9524C;
   --gold: #C49650;
-  --gold-deep: #9A7034;
+  --gold-deep: #8A6128;
   --gold-soft: rgba(196, 150, 80, 0.14);
 
-  --ink-primary: #1F1B16;
-  --ink-secondary: #4E473E;
-  --ink-muted: #7C7366;
+  --ink-primary: #1D1813;
+  --ink-secondary: #3E362C;
+  --ink-muted: #6A5E4E;
 
   --light-primary: #F5EFE4;
   --light-secondary: #C7BEB0;
@@ -632,12 +633,15 @@ body::after {
 .section-parchment {
   background-color: var(--parchment-bg);
   background-image:
-    radial-gradient(ellipse 65% 42% at 50% 0%, rgba(255, 250, 236, 0.95) 0%, transparent 70%),
-    radial-gradient(circle at 50% 50%, #FBF8F0 0%, var(--parchment-warm) 100%);
+    radial-gradient(ellipse 72% 45% at 50% 0%, rgba(246, 238, 220, 0.72) 0%, transparent 68%),
+    radial-gradient(ellipse 90% 90% at 50% 50%, rgba(232, 222, 200, 0.4) 40%, rgba(196, 175, 138, 0.48) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%238A6128' stroke-opacity='0.065' stroke-width='1'%3E%3Cpath d='M70 12 C84 28 84 48 70 64 C56 48 56 28 70 12 Z'/%3E%3Cpath d='M70 76 C84 92 84 112 70 128 C56 112 56 92 70 76 Z'/%3E%3Cpath d='M12 70 C28 56 48 56 64 70 C48 84 28 84 12 70 Z'/%3E%3Cpath d='M76 70 C92 56 112 56 128 70 C112 84 92 84 76 70 Z'/%3E%3Ccircle cx='70' cy='70' r='5'/%3E%3C/g%3E%3C/svg%3E");
   color: var(--ink-primary);
   box-shadow:
-    inset 0 1px 0 rgba(196, 150, 80, 0.45),
-    inset 0 -1px 0 rgba(196, 150, 80, 0.45);
+    inset 0 2px 0 rgba(154, 112, 52, 0.55),
+    inset 0 -2px 0 rgba(154, 112, 52, 0.55),
+    inset 0 28px 54px rgba(78, 56, 28, 0.14),
+    inset 0 -28px 54px rgba(78, 56, 28, 0.14);
 }
 
 .section-obsidian {
@@ -691,33 +695,46 @@ body::after {
   color: var(--light-secondary);
 }
 
-/* Ornamental Illuminated Hairline & Jerusalem Cross Divider */
+/* Organic Botanical Illuminated Vine Divider */
 .ornament-divider {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
+  gap: 0.9rem;
   margin: clamp(2.5rem, 5vw, 4rem) auto;
-  max-width: 480px;
+  max-width: 560px;
 }
 
-.divider-line {
+.divider-vine {
   flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(217, 172, 98, 0.6), transparent);
+  height: 18px;
+  color: var(--gold);
+  opacity: 0.78;
 }
 
-.divider-diamond,
-.divider-fleur {
-  color: var(--gold);
-  font-size: 0.72rem;
-  text-shadow: 0 0 12px rgba(217, 172, 98, 0.55);
+.divider-vine-right {
+  transform: scaleX(-1);
 }
 
 .divider-cross {
-  width: 22px;
-  height: 22px;
-  filter: drop-shadow(0 0 12px rgba(217, 172, 98, 0.45));
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 14px rgba(217, 172, 98, 0.52));
+}
+
+/* Header Botanical Flourish */
+.header-flourish {
+  width: 220px;
+  height: 20px;
+  margin: 1.35rem auto 0;
+  display: block;
+  color: var(--gold);
+  opacity: 0.8;
+}
+
+.section-parchment .header-flourish {
+  color: var(--gold-deep);
 }
 
 /* ==========================================================================
@@ -972,32 +989,33 @@ body::after {
   transform: scale(1.1);
 }
 
-/* Live Reader Canvas Themes (matching Vesper src/theme.rs) */
+/* Live Reader Canvas Themes (Aged Vellum Parchment, Sepia, Deep Ink) */
 .reader-canvas {
-  --rc-bg: #FAF8F5;
-  --rc-text: #1F1D1A;
-  --rc-secondary: #4E4A43;
-  --rc-muted: #827C72;
-  --rc-border: #E2DBD0;
-  --rc-accent: #8C5A2B;
-  --rc-rubric: #8F2424;
-  --rc-dropcap-bg: rgba(143, 36, 36, 0.05);
+  --rc-bg: #EFE6D4;
+  --rc-text: #1E1914;
+  --rc-secondary: #433B31;
+  --rc-muted: #706454;
+  --rc-border: #CBB999;
+  --rc-accent: #825021;
+  --rc-rubric: #841F1F;
+  --rc-dropcap-bg: rgba(132, 31, 31, 0.08);
 
   background-color: var(--rc-bg);
+  background-image: radial-gradient(ellipse 85% 85% at 50% 45%, rgba(248, 241, 226, 0.55) 0%, transparent 72%);
   color: var(--rc-text);
   padding: clamp(2rem, 5vw, 3.75rem) clamp(1.5rem, 6vw, 5rem);
   transition: background-color 240ms var(--ease-out), color 240ms var(--ease-out);
 }
 
 .reader-workbench[data-theme="sepia"] .reader-canvas {
-  --rc-bg: #F4ECD8;
-  --rc-text: #2B241A;
-  --rc-secondary: #5C4F3D;
-  --rc-muted: #8B7B65;
-  --rc-border: #D8C9AA;
-  --rc-accent: #8A4F1E;
-  --rc-rubric: #9A2B26;
-  --rc-dropcap-bg: rgba(138, 79, 30, 0.08);
+  --rc-bg: #E2D3B5;
+  --rc-text: #272017;
+  --rc-secondary: #524534;
+  --rc-muted: #7D6D57;
+  --rc-border: #BFA882;
+  --rc-accent: #7F4719;
+  --rc-rubric: #8E2420;
+  --rc-dropcap-bg: rgba(127, 71, 25, 0.1);
 }
 
 .reader-workbench[data-theme="ink"] .reader-canvas {
@@ -1009,6 +1027,7 @@ body::after {
   --rc-accent: #D69E63;
   --rc-rubric: #D96B64;
   --rc-dropcap-bg: rgba(214, 158, 99, 0.09);
+  background-image: none;
 }
 
 .reader-folio-header {
@@ -1174,16 +1193,45 @@ body::after {
 
 .pillar-card {
   position: relative;
-  background: var(--parchment-card);
-  border: 1px solid rgba(154, 112, 52, 0.36);
+  background: linear-gradient(180deg, #F3EBDA 0%, var(--parchment-card) 100%);
+  border: 1px solid rgba(138, 97, 40, 0.45);
   border-radius: var(--radius-md);
-  padding: clamp(1.75rem, 3vw, 2.5rem);
+  padding: clamp(1.85rem, 3.2vw, 2.65rem);
   box-shadow:
-    0 12px 32px rgba(24, 21, 18, 0.06),
-    inset 0 0 0 4px var(--parchment-card),
-    inset 0 0 0 5px rgba(196, 150, 80, 0.22);
+    0 14px 34px rgba(42, 30, 16, 0.1),
+    inset 0 0 0 5px var(--parchment-card),
+    inset 0 0 0 6px rgba(154, 112, 52, 0.28);
   display: flex;
   flex-direction: column;
+}
+
+/* Organic Curved Acanthus Corner Filigree on Illuminated Cards */
+.pillar-card::before,
+.pillar-card::after,
+.commentary-showcase::before,
+.commentary-showcase::after {
+  content: '';
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  opacity: 0.62;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none'%3E%3Cpath d='M4 44 C4 22 10 10 44 4' stroke='%238A6128' stroke-width='1.4'/%3E%3Cpath d='M10 38 C10 22 18 14 36 10' stroke='%238A6128' stroke-width='1' stroke-opacity='0.75'/%3E%3Cpath d='M14 26 C18 19 24 16 28 16 C22 20 19 24 18 30 Z' fill='%23841F1F' fill-opacity='0.45'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%238A6128'/%3E%3C/svg%3E");
+}
+
+.pillar-card::before,
+.commentary-showcase::before {
+  top: 10px;
+  left: 10px;
+}
+
+.pillar-card::after,
+.commentary-showcase::after {
+  bottom: 10px;
+  right: 10px;
+  transform: rotate(180deg);
 }
 
 .pillar-num {
@@ -1278,14 +1326,15 @@ body::after {
 
 /* Commentary Showcase */
 .commentary-showcase {
-  background: var(--parchment-card);
-  border: 1px solid rgba(154, 112, 52, 0.38);
+  position: relative;
+  background: linear-gradient(180deg, #F3EBDA 0%, var(--parchment-card) 100%);
+  border: 1px solid rgba(138, 97, 40, 0.45);
   border-radius: var(--radius-md);
-  padding: clamp(2rem, 4vw, 3rem);
+  padding: clamp(2.1rem, 4vw, 3.1rem);
   box-shadow:
-    0 14px 38px rgba(24, 21, 18, 0.06),
-    inset 0 0 0 4px var(--parchment-card),
-    inset 0 0 0 5px rgba(196, 150, 80, 0.22);
+    0 16px 40px rgba(42, 30, 16, 0.1),
+    inset 0 0 0 5px var(--parchment-card),
+    inset 0 0 0 6px rgba(154, 112, 52, 0.28);
 }
 
 .commentary-intro {
