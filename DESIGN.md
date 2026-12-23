@@ -67,6 +67,18 @@ or looked up counts as not known. Reading comes before a new passage and is not 
 success by itself. `scheduler.rs` puts passages learned earlier between the due
 ones; those keep their date.
 
+## Search
+
+Results are read, not just listed: a reference shows its text and words show their
+verses, both in the reader's favourite translation. Filters stay behind a small
+"Advanced", which names the filter while one is on. Opening a result goes to the same
+place in the translation being read, also where the numbering differs.
+
+With "Fill in missing books" on, a translation borrows the books it lacks from the
+best known one in its language that has them (`catalog::lenders`). A borrowed book
+shows its true translation wherever a name or code stands. With it off, those books
+appear nowhere.
+
 ## Loading
 
 Anything on the device shows at once. Otherwise the chapter is fetched, then the
