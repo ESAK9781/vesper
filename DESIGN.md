@@ -23,7 +23,7 @@ the layout as an argument; nothing else asks how wide the window is.
 | Navigation | tabs in the header | tab bar at the bottom, names optional |
 | Panels | dialogs, popovers, sidebar | sheets from the bottom |
 | Second language | columns | verse by verse |
-| Letters practice | keyboard | letter keys pinned to the bottom |
+| Letters and By heart | keyboard | letter keys pinned to the bottom |
 | Next chapter | arrow keys, header | swipe, round buttons |
 
 Anything touched with a finger is at least 44 px.
@@ -72,6 +72,30 @@ once, and the share that was right decides when the passage returns. What is sho
 or looked up counts as not known. Reading comes before a new passage and is not a
 success by itself. `scheduler.rs` puts passages learned earlier between the due
 ones; those keep their date.
+
+**Stages.** Read, Blanks (a few words missing), Phrases, Gaps (most words missing),
+Letters (first letters, with blanks and punctuation shown), By heart (first letters
+with nothing shown: no blanks, no number of words, no comma before it is passed).
+
+**The reference** stands above the text and is asked for in every stage like the
+words under it; typed, it is the initial of the book and then every digit. While it
+is asked for, the opening words show which passage is meant. The name of a prayer
+is only shown.
+
+**Long texts** (over 60 words) are learned in portions of about 35, cut by
+`portions.rs` at sentences rather than commas, never where there is no pause. A
+portion goes through the stages up to Letters, two steps a day, and is then joined
+to the one before it, every other time to the three before it. Once all are known
+the text is one item with one schedule, in the last two stages. A text already
+practised as a whole when portions came stays whole. Whoever replaces the text of
+an item calls `MemoryItem::divide`.
+
+**A mistake** must be noticed by someone looking at the keys. The passage shakes,
+the line right above the keys and the key pressed turn red, the right word stands in
+that line, and a phone buzzes. For half a second nothing is taken for an answer. A
+word typed wrong has to be typed right to go on, and is counted once, so typing on
+blindly does no harm. With reduced motion there is only the red. A desktop shows a
+slight version of the same.
 
 ## Search
 
