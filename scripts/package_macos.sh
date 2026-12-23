@@ -40,7 +40,7 @@ mkdir -p "$patched"
 cp -R "$(dirname "$(manifest gpui_platform_apple)")" "$patched/gpui_platform_apple"
 ln -s "$(dirname "$(manifest gpui)")" "$patched/gpui"
 mac_only='cfg(any(target_os = "macos", target_os = "ios"))'
-sed -i "s/^#\[$mac_only\]$//" "$patched/gpui_platform_apple/build.rs"
+sed -i "s/^ *#\[$mac_only\]$//" "$patched/gpui_platform_apple/build.rs"
 sed -i "s/^\[target\.'$mac_only'\.build-dependencies/[build-dependencies/" "$patched/gpui_platform_apple/Cargo.toml"
 if ! grep -q '^\[build-dependencies' "$patched/gpui_platform_apple/Cargo.toml" || grep -q 'cfg(any(target_os' "$patched/gpui_platform_apple/build.rs"; then
   echo "gpui_platform_apple has changed; look at its build.rs and adapt this script" >&2
