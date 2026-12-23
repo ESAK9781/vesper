@@ -5,7 +5,7 @@ use crate::models::{AppTab, PassageRef};
 use crate::state::OfficePlace;
 use crate::ui::BibleApp;
 use crate::ui::pager::{GLIDE, Page};
-use crate::vespers::{Part, Vespers};
+use crate::vespers::{Part, Vespers, verse_of_the_day};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
     VisualTestContext, point, px, size,
@@ -47,7 +47,10 @@ impl<'a> Reader<'a> {
     /// Lets the pages come to rest.
     fn rest(&mut self) {
         self.draw();
-        std::thread::sleep(GLIDE + Duration::from_millis(30));
+        // The app's own animations read the real clock, GPUI's the test's.
+        let time = GLIDE + Duration::from_millis(30);
+        std::thread::sleep(time);
+        self.cx.executor().advance_clock(time);
         self.draw();
     }
 
@@ -306,4 +309,56 @@ fn commentary_accompanies_the_readings_of_the_office(cx: &mut TestAppContext) {
     assert!(!reader.see(|app| app.state.commentary_open));
     reader.act(|app, window, cx| app.select_tab(AppTab::Read, window, cx));
     assert!(reader.see(|app| app.state.commentary_open));
+}
+
+#[gpui::test]
+fn pages_come_in_smoothly_and_then_rest(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    let frames = |reader: &mut Reader| {
+        reader.cx.run_until_parked();
+        reader.cx.update(|window, cx| window.simulate_next_frame(cx))
+    };
+    reader.vespers();
+    reader.rest();
+    assert_eq!(frames(&mut reader), 0, "the arrow needs no drawing");
+    for step in 0..3 {
+        reader.act(|app, _, cx| if step == 0 { app.begin_office(cx) } else { app.advance_office(cx) });
+        assert!(frames(&mut reader) > 0, "step {step} moves");
+        reader.rest();
+        assert_eq!(frames(&mut reader), 0, "step {step} comes to rest");
+        assert!(!reader.see(|app| app.office_fill.is_animating()));
+    }
+}
+
+#[gpui::test]
+fn the_longest_verse_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
+    let day = super::vespers_view::today();
+    let longest = (0..1000)
+        .map(|i| &verse_of_the_day(day + chrono::Days::new(i)).text)
+        .max_by_key(|text| text.len())
+        .unwrap();
+    // Letters are half as wide again in a test window as in the real fonts,
+    // which also leaves out the narrow phones: there only the real pills fit in a row.
+    let longest: String = longest.chars().take(longest.chars().count() * 2 / 3).collect();
+    for window in [PHONE, (720.0, 480.0), (844.0, 390.0), DESKTOP] {
+        let mut reader = Reader::new(cx, window);
+        reader.vespers();
+        reader.act(|app, _, _| app.daily.as_mut().unwrap().text = longest.clone());
+        for kept in [false, true] {
+            if kept {
+                reader.act(|app, _, cx| {
+                    app.state.vespers.today.as_mut().unwrap().finished = true;
+                    cx.notify();
+                });
+            }
+            let bar = if window.0 < 720.0 { reader.see(|app| app.tab_bar_height()) } else { 0.0 };
+            let arrow = reader.cx.debug_bounds("to-schedule").unwrap();
+            assert!(arrow.bottom() <= px(window.1 - bar), "{window:?} {kept} {arrow:?}");
+            let pills: &[&'static str] = if kept { &["daily-open"] } else { &["daily-open", "verse-begin"] };
+            for pill in pills {
+                let pill = reader.cx.debug_bounds(pill).unwrap();
+                assert!(pill.bottom() <= arrow.top(), "{window:?} {kept} {pill:?} {arrow:?}");
+            }
+        }
+    }
 }

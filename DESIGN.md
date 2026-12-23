@@ -48,11 +48,16 @@ the text first needs it.
 
 ## Vespers
 
-`vespers.rs` arranges the day (verse, psalm, reading, memory, prayer) from the
+`vespers.rs` arranges the day (verse, prayer, psalm, reading, memory, prayer) from the
 settings; `vespers_view.rs` shows it. The verse of the day fills the page over a
 painting (`paintings.rs`). The paintings are graded, and shaded in the app, so
 that cream text keeps a contrast of at least 5:1 anywhere on them. Moving on is a
 line at the end of the text, not a bar across the screen.
+
+The schedule lies a page below the verse. `pager.rs` decides what a scroll does
+there: one gesture makes one move, and the momentum after it none. Whatever
+Vespers opens is a detour (`BibleApp::start_detour`): the Read tab keeps its own
+passage and scroll position, on disk as well.
 
 ## Loading
 

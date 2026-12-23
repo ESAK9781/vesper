@@ -330,25 +330,26 @@ impl BibleApp {
                 (false, true) => 1.55,
             };
         let mut size = size.min(if layout.phone { 32.0 } else { 46.0 });
-        let (ty, lines) = loop {
+        let (ty, width, lines) = loop {
             let ty = Type {
                 font: typo.font.family_name(),
                 size,
                 line_height: (size * 1.42).round(),
                 color: on_painting(),
             };
-            let width = (layout.width - if layout.phone { 48.0 } else { 96.0 }).min(size * 23.0);
+            // Longer lines, where there is little height for many of them.
+            let width = (layout.width - if layout.phone { 48.0 } else { 96.0 })
+                .min(size * if room < 200.0 { 36.0 } else { 23.0 });
             let lines = rtl_wrapped(&daily.text, width, ty, window);
             let height = count_lines(&lines, width, ty, window) as f32 * ty.line_height;
-            if height <= room || size < 14.0 {
-                break (ty, lines);
+            if height <= room || size < 13.0 {
+                break (ty, width, lines);
             }
             size *= 0.94;
         };
         div()
             .relative()
             .w_full()
-            .max_w(px(size * 23.0))
             .flex()
             .flex_col()
             .items_center()
@@ -358,6 +359,7 @@ impl BibleApp {
             .child(
                 div()
                     .w_full()
+                    .max_w(px(width))
                     .font_family(ty.font)
                     .text_size(px(ty.size))
                     .line_height(px(ty.line_height))
@@ -532,11 +534,18 @@ impl BibleApp {
         let date = today();
         let streak = self.state.vespers.streak(date);
         let phone = layout.phone;
+        // Both pills stand in one row on a small phone too.
+        let (pill_text, pill_pad, pill_gap) = match layout.width {
+            ..350.0 => (px(14.0), px(9.0), px(6.0)),
+            ..390.0 => (px(15.0), px(13.0), px(10.0)),
+            _ => (px(17.0), px(18.0), px(10.0)),
+        };
         let pill = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .debug_selector(|| id.into())
                 .h(px(if phone { 44.0 } else { 38.0 }))
-                .px(px(18.0))
+                .px(pill_pad)
                 .flex()
                 .items_center()
                 .gap(px(5.0))
@@ -545,7 +554,7 @@ impl BibleApp {
                 .border_color(on_painting().opacity(0.5))
                 .bg(gpui::black().opacity(0.26))
                 .font_family(DISPLAY_FONT)
-                .text_size(px(17.0))
+                .text_size(pill_text)
                 .text_color(on_painting())
                 .cursor_pointer()
                 .hover(|s| s.bg(on_painting().opacity(0.18)))
@@ -559,8 +568,28 @@ impl BibleApp {
         };
         let height = layout.height - bars;
         // In a low window the text needs the room more.
-        let low = height < 440.0;
-        let taken = if low { 260.0 } else { 330.0 };
+        let low = height < 480.0;
+        // A very low one does without the greeting.
+        let greets = height >= 400.0;
+        let kept = self.is_kept();
+        let taken = match (low, greets) {
+            (true, false) => 190.0,
+            (true, true) => 260.0,
+            _ if kept => 370.0,
+            _ => 330.0,
+        };
+        let all_done = kept.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .font_family(DISPLAY_FONT)
+                .text_size(pill_text)
+                .child(icon(Icon::Check, 17.0, on_painting()))
+                .child("All done for today")
+        });
+        // Beside the pill in a low window, else below it.
+        let (beside, below) = if low { (all_done, None) } else { (None, all_done) };
 
         div()
             .relative()
@@ -582,13 +611,15 @@ impl BibleApp {
                     .items_center()
                     .gap(px(2.0))
                     .text_color(on_painting())
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px(if phone { 25.0 } else { 28.0 }))
-                            .child(greeting()),
-                    )
-                    .child(div().text_size(layout.ui_text()).child(date.format("%A, %-d %B").to_string()))
+                    .when(greets, |d| {
+                        d.child(
+                            div()
+                                .font_family(DISPLAY_FONT)
+                                .text_size(px(if phone { 25.0 } else { 28.0 }))
+                                .child(greeting()),
+                        )
+                        .child(div().text_size(layout.ui_text()).child(date.format("%A, %-d %B").to_string()))
+                    })
                     .when(streak > 1 && !low, |d| {
                         d.child(
                             div()
@@ -605,7 +636,7 @@ impl BibleApp {
                             .flex()
                             .flex_wrap()
                             .justify_center()
-                            .gap(px(10.0))
+                            .gap(pill_gap)
                             .child(pill("daily-open", "Read the chapter".into()).on_click(
                                 cx.listener(|app, _: &ClickEvent, _, cx| app.open_daily_chapter(cx)),
                             ))
@@ -613,20 +644,11 @@ impl BibleApp {
                                 pill("verse-begin", label)
                                     .child(icon(Icon::ChevronRight, 15.0, on_painting()))
                                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.begin_office(cx)))
-                            })),
+                            }))
+                            .items_center()
+                            .children(beside),
                     )
-                    .when(self.is_kept(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(7.0))
-                                .font_family(DISPLAY_FONT)
-                                .text_size(px(17.0))
-                                .child(icon(Icon::Check, 17.0, on_painting()))
-                                .child("All done for today"),
-                        )
-                    })
+                    .children(below)
             }))
             .child(
                 div()
@@ -639,6 +661,7 @@ impl BibleApp {
                     .child(
                         div()
                             .id("to-schedule")
+                            .debug_selector(|| "to-schedule".into())
                             .aria_label("Show the schedule")
                             .size(px(44.0))
                             .flex()
