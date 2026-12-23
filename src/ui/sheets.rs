@@ -15,7 +15,7 @@ use crate::ui::kit::{
 use crate::ui::reader::{language_name, max_sides, parallel_mode};
 use crate::ui::study_panels::format_passage_ref;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement,
     SharedString, Stateful, Styled, Window, div, prelude::*, px, uniform_list,
 };
 use std::time::Duration;
@@ -537,7 +537,13 @@ impl BibleApp {
             .child(styles)
             .child(fonts)
             .child(div().flex().flex_col().gap(px(4.0)).child(size).child(paper).child(red)
-            .children(labels));
+            .children(labels))
+            .child(
+                div()
+                    .text_size(layout.small_text())
+                    .text_color(theme.text_muted)
+                    .child(version_note(cx)),
+            );
 
         // The page stays bright behind these settings, to show their effect.
         let card = div()
@@ -915,4 +921,23 @@ fn open_result(
         app.close_overlay(window, cx);
         app.go_to(passage.clone(), cx);
     })
+}
+
+/// The version, and what became of the last update if that needs saying.
+fn version_note(cx: &App) -> String {
+    let version = concat!("Vesper ", env!("CARGO_PKG_VERSION"));
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use crate::update::{MOVE_HINT, UpdateState, state};
+        match state(cx) {
+            UpdateState::NeedsMove => return format!("{version}. {MOVE_HINT}"),
+            UpdateState::Failed(why) => return format!("{version}. {why}"),
+            UpdateState::Ready { version: next } => {
+                return format!("{version}. {next} opens the next time you start Vesper.");
+            }
+            _ => {}
+        }
+    }
+    let _ = cx;
+    version.into()
 }

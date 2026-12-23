@@ -69,7 +69,7 @@ impl BibleApp {
             }
         })
         .detach();
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_family = "wasm"))]
         cx.observe_global::<crate::update::Updater>(|_, cx| cx.notify()).detach();
 
         let mut app = Self {

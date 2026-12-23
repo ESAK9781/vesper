@@ -313,7 +313,7 @@ impl BibleApp {
     /// Offers a downloaded update. Vesper installs it by itself; restarting
     /// only makes it take effect now.
     fn render_update_notice(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_family = "wasm"))]
         if matches!(crate::update::state(cx), crate::update::UpdateState::Ready { .. }) {
             return Some(
                 crate::ui::kit::quiet_button("restart-to-update", "Restart to update", layout, self.state.theme)
