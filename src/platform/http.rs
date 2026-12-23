@@ -34,12 +34,19 @@ impl Agent {
     #[cfg(not(target_family = "wasm"))]
     pub fn get_text(&self, url: &str) -> Result<String> {
         use anyhow::{Context, anyhow};
+        use std::io::Read;
+        /// Well above the largest whole translation.
+        const LIMIT: u64 = 64 * 1024 * 1024;
+        let mut body = String::new();
         self.inner
             .get(url)
             .call()
             .map_err(|e| anyhow!("GET {url} failed: {e}"))?
-            .into_string()
-            .with_context(|| format!("reading body of {url}"))
+            .into_reader()
+            .take(LIMIT)
+            .read_to_string(&mut body)
+            .with_context(|| format!("reading body of {url}"))?;
+        Ok(body)
     }
 
     #[cfg(target_family = "wasm")]

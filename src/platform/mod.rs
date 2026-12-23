@@ -15,11 +15,18 @@ pub use web_time as time;
 /// Whether this build runs in a browser.
 pub const IS_WEB: bool = cfg!(target_family = "wasm");
 
-/// Per-user data directory (virtual on the web).
+/// Per-user data directory (virtual on the web). `VESPER_DATA_DIR` points it
+/// elsewhere, so that tests and screenshots never touch the reader's own data.
 pub fn data_dir() -> Option<PathBuf> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(test)]
     {
-        dirs::data_dir()
+        Some(std::env::temp_dir().join(format!("vesper-test-{}", process_id())))
+    }
+    #[cfg(not(any(test, target_family = "wasm")))]
+    {
+        std::env::var_os("VESPER_DATA_DIR")
+            .map(PathBuf::from)
+            .or_else(dirs::data_dir)
     }
     #[cfg(target_family = "wasm")]
     {

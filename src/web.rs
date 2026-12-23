@@ -75,3 +75,10 @@ fn announce_ready() {
         let _ = root.set_attribute("data-ready", "");
     }
 }
+
+/// Tells the next visit's loading screen which paper colour to start with.
+pub fn remember_paper(dark: bool) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item("vesper-paper", if dark { "dark" } else { "light" });
+    }
+}

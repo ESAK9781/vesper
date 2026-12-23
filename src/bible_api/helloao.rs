@@ -11,6 +11,7 @@ use crate::platform::{fs, http::Agent};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::models::{Book, Chapter, Testament, TranslationInfo, Verse};
 
@@ -339,6 +340,87 @@ pub fn parse_chapter(json: &str) -> Result<Chapter> {
     parse_chapter_detailed(json).map(|p| p.chapter)
 }
 
+/// A whole translation in one document (`{translation}/complete.json`), kept
+/// as raw JSON and parsed chapter by chapter when needed.
+pub struct CompleteText {
+    translation_id: String,
+    /// In canonical order: book id, book name, and the chapters by number.
+    books: Vec<(String, String, Vec<(u16, Box<RawValue>)>)>,
+}
+
+impl CompleteText {
+    pub fn parse(translation_id: &str, json: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Doc {
+            books: Vec<DocBook>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct DocBook {
+            id: String,
+            common_name: Option<String>,
+            name: Option<String>,
+            chapters: Vec<DocChapter>,
+        }
+        #[derive(Deserialize)]
+        struct DocChapter {
+            chapter: Box<RawValue>,
+        }
+        #[derive(Deserialize)]
+        struct Number {
+            number: u16,
+        }
+
+        let doc: Doc = serde_json::from_str(json).context("invalid complete translation")?;
+        let books = doc
+            .books
+            .into_iter()
+            .map(|b| {
+                let name = b
+                    .common_name
+                    .filter(|n| !n.trim().is_empty())
+                    .or(b.name)
+                    .map(|n| tidy_book_name(&n))
+                    .unwrap_or_else(|| b.id.clone());
+                let chapters = b
+                    .chapters
+                    .into_iter()
+                    .filter_map(|c| {
+                        let number = serde_json::from_str::<Number>(c.chapter.get()).ok()?.number;
+                        Some((number, c.chapter))
+                    })
+                    .collect();
+                (normalize_book_id(&b.id), name, chapters)
+            })
+            .collect();
+        Ok(Self {
+            translation_id: translation_id.to_string(),
+            books,
+        })
+    }
+
+    pub fn chapter(&self, book_id: &str, number: u16) -> Option<Chapter> {
+        let (id, name, chapters) = self.books.iter().find(|b| b.0 == book_id)?;
+        let raw = &chapters.iter().find(|c| c.0 == number)?.1;
+        self.parse_raw(id, name, raw)
+    }
+
+    pub fn chapters(&self) -> impl Iterator<Item = Chapter> + '_ {
+        self.books.iter().flat_map(move |(id, name, chapters)| {
+            chapters
+                .iter()
+                .filter_map(move |(_, raw)| self.parse_raw(id, name, raw))
+        })
+    }
+
+    fn parse_raw(&self, book_id: &str, book_name: &str, raw: &RawValue) -> Option<Chapter> {
+        let value: Value = serde_json::from_str(raw.get()).ok()?;
+        parse_chapter_value(&self.translation_id, book_id, book_name, &value)
+            .ok()
+            .map(|p| p.chapter)
+    }
+}
+
 /// Parses a chapter document, keeping headings and footnotes.
 pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
     let root: Value = serde_json::from_str(json).context("invalid chapter json")?;
@@ -361,6 +443,19 @@ pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
         })
         .map(tidy_book_name)
         .unwrap_or_else(|| book_id.clone());
+    let translation_id = root
+        .pointer("/translation/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    parse_chapter_value(translation_id, &book_id, &book_name, chapter_obj)
+}
+
+fn parse_chapter_value(
+    translation_id: &str,
+    book_id: &str,
+    book_name: &str,
+    chapter_obj: &Value,
+) -> Result<ParsedChapter> {
     let number = chapter_obj
         .get("number")
         .and_then(Value::as_u64)
@@ -369,6 +464,8 @@ pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
     let mut verses: Vec<Verse> = Vec::new();
     let mut headings: Vec<Heading> = Vec::new();
     let mut pending_headings: Vec<String> = Vec::new();
+    let mut subtitle: Option<String> = None;
+    let mut starts_paragraph = true;
 
     let content = chapter_obj
         .get("content")
@@ -395,29 +492,43 @@ pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
                 let mut inline_headings = Vec::new();
-                let text = clean_verse_content(parts, &mut inline_headings);
+                let mut verse = parse_verse(translation_id, n, parts, &mut inline_headings);
                 headings.extend(inline_headings.into_iter().map(|t| Heading {
                     before_verse: Some(n),
                     text: t,
                 }));
-                if text.is_empty() {
+                if verse.text.is_empty() {
                     continue;
                 }
+                verse.paragraph = std::mem::take(&mut starts_paragraph);
                 // Some sources split a verse across segments; merge them.
                 if let Some(last) = verses.last_mut().filter(|v| v.number == n) {
                     last.text.push(' ');
-                    last.text.push_str(&text);
+                    let base = last.text.len();
+                    last.text.push_str(&verse.text);
+                    last.lines
+                        .extend(verse.lines.into_iter().map(|(at, level)| (at + base, level)));
+                    last.red
+                        .extend(verse.red.into_iter().map(|(s, e)| (s + base, e + base)));
                 } else {
-                    verses.push(Verse { number: n, text });
+                    verses.push(verse);
+                }
+            }
+            Some("line_break") => starts_paragraph = true,
+            Some("hebrew_subtitle") if verses.is_empty() => {
+                let text = collect_plain_text(item.get("content"));
+                if !text.is_empty() {
+                    subtitle = Some(text.trim_start_matches('¶').trim().to_string());
                 }
             }
             Some("heading") | Some("hebrew_subtitle") => {
                 let text = collect_plain_text(item.get("content"));
                 if !text.is_empty() {
                     pending_headings.push(text);
+                    starts_paragraph = true;
                 }
             }
-            _ => {} // line_break and unknown node types carry no verse text
+            _ => {} // unknown node types carry no verse text
         }
     }
     headings.extend(pending_headings.into_iter().map(|t| Heading {
@@ -449,9 +560,10 @@ pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
 
     Ok(ParsedChapter {
         chapter: Chapter {
-            book_id,
-            book_name,
+            book_id: book_id.to_string(),
+            book_name: book_name.to_string(),
             number,
+            subtitle,
             verses,
         },
         headings,
@@ -459,52 +571,133 @@ pub fn parse_chapter_detailed(json: &str) -> Result<ParsedChapter> {
     })
 }
 
-/// Flattens HelloAO verse content into clean reading text.
+/// Flattens HelloAO verse content into clean reading text, remembering where
+/// lines of poetry and the words of Jesus fall in it.
 ///
-/// Handles plain strings, `{ "text": .. }` objects (with `poem`,
-/// `wordsOfJesus`, `descriptive` flags), `{ "noteId": .. }` footnote markers
-/// (dropped), `{ "heading": .. }` inline headings (collected separately) and
-/// `{ "lineBreak": true }` markers (become a space). Leading `¶` paragraph
-/// markers are removed.
-pub fn clean_verse_content(parts: &[Value], headings: &mut Vec<String>) -> String {
-    let mut out = String::new();
+/// Handles plain strings, `{ "text": .. }` objects (with `poem` and
+/// `wordsOfJesus` flags), `{ "noteId": .. }` footnote markers (dropped) and
+/// `{ "heading": .. }` inline headings (collected separately).
+fn parse_verse(
+    translation_id: &str,
+    number: u16,
+    parts: &[Value],
+    headings: &mut Vec<String>,
+) -> Verse {
+    let mut verse = Verse {
+        number,
+        ..Verse::default()
+    };
     for part in parts {
-        let piece: Option<&str> = match part {
-            Value::String(s) => Some(s.as_str()),
-            Value::Object(obj) => {
-                if let Some(t) = obj.get("text").and_then(Value::as_str) {
-                    Some(t)
-                } else {
+        let (raw, poem, red) = match part {
+            Value::String(s) => (s.as_str(), None, false),
+            Value::Object(obj) => match obj.get("text").and_then(Value::as_str) {
+                Some(text) => (
+                    text,
+                    obj.get("poem").and_then(Value::as_u64),
+                    obj.get("wordsOfJesus").and_then(Value::as_bool) == Some(true),
+                ),
+                None => {
                     if let Some(h) = obj.get("heading").and_then(Value::as_str) {
                         let h = collapse_whitespace(h);
                         if !h.is_empty() {
                             headings.push(h);
                         }
                     }
-                    None
+                    continue;
                 }
-            }
-            _ => None,
+            },
+            _ => continue,
         };
-        if let Some(p) = piece {
-            // Drop pilcrow paragraph markers (e.g. KJV "¶ And God said").
-            let p = p.trim().trim_start_matches('¶').trim();
-            if p.is_empty() {
-                continue;
+        let piece = tidy_text(translation_id, raw);
+        if piece.is_empty() {
+            continue;
+        }
+        // Closing punctuation in a segment of its own belongs to the last word.
+        let closes = piece.starts_with([',', '.', ';', ':', '!', '?', ')', '’', '”']);
+        if !verse.text.is_empty() && !closes {
+            verse.text.push(' ');
+        }
+        let start = verse.text.len();
+        verse.text.push_str(&piece);
+        if let Some(level) = poem.filter(|_| !closes) {
+            verse.lines.push((start, level.clamp(1, 4) as u8));
+        }
+        if red {
+            match verse.red.last_mut() {
+                // Bridge the space between two runs of speech.
+                Some(last) if start <= last.1 + 1 => last.1 = verse.text.len(),
+                _ => verse.red.push((start, verse.text.len())),
             }
-            // Join segments with a space, except before closing punctuation
-            // that starts a new segment (e.g. `["word", ","]` -> `word,`).
-            let starts_with_closer = p
-                .chars()
-                .next()
-                .is_some_and(|c| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | ')' | '’' | '”'));
-            if !out.is_empty() && !starts_with_closer {
-                out.push(' ');
-            }
-            out.push_str(p);
         }
     }
-    collapse_whitespace(&out)
+    verse
+}
+
+/// Plain text of verse content; see [`parse_verse`].
+pub fn clean_verse_content(parts: &[Value], headings: &mut Vec<String>) -> String {
+    parse_verse("", 0, parts, headings).text
+}
+
+/// Removes marks that are editorial apparatus rather than reading text.
+fn tidy_text(translation_id: &str, raw: &str) -> String {
+    // Pilcrows mark paragraphs, which are set as real paragraphs instead.
+    let mut text = raw.replace('¶', " ");
+    if translation_id == "lat_clv" {
+        // The Clementine text brackets every passage of verse.
+        text.retain(|c| !matches!(c, '[' | ']'));
+    }
+    if translation_id == "deu_l12" {
+        text = strip_verse_markers(&text);
+    }
+    if text.contains(". . .") {
+        text = text.replace(". . .", "…");
+    }
+
+    // French sets a space before these marks; elsewhere it is a stray one.
+    let closed_up = translation_id == "lat_clv" || translation_id == "BSB";
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        let detached = match word.chars().next() {
+            Some(',') => true,
+            Some('.') => !word.starts_with(".."),
+            Some(';' | ':' | '!' | '?') if closed_up => true,
+            Some(';' | ':' | '!' | '?' | '»') if !out.is_empty() => {
+                // Never let a line start with the mark.
+                out.push('\u{a0}');
+                true
+            }
+            _ => false,
+        };
+        if !out.is_empty() && !detached {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// Drops inline references such as `[32:1]`, where an edition records a
+/// different traditional numbering.
+fn strip_verse_markers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let (before, tail) = rest.split_at(open);
+        out.push_str(before);
+        let marker_end = tail.find(']').filter(|end| {
+            let inner = &tail[1..*end];
+            inner.contains(':') && inner.chars().all(|c| c.is_ascii_digit() || c == ':')
+        });
+        rest = match marker_end {
+            Some(end) => &tail[end + 1..],
+            None => {
+                out.push('[');
+                &tail[1..]
+            }
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 fn collect_plain_text(value: Option<&Value>) -> String {
@@ -628,6 +821,11 @@ pub fn translations_path() -> String {
     "available_translations.json".to_string()
 }
 
+/// Relative path of a whole translation in one document.
+pub fn complete_path(translation_id: &str) -> Result<String> {
+    Ok(format!("{}/complete.json", safe_segment(translation_id)?))
+}
+
 /// Relative path of a translation's book list.
 pub fn books_path(translation_id: &str) -> Result<String> {
     Ok(format!("{}/books.json", safe_segment(translation_id)?))
@@ -725,6 +923,49 @@ mod tests {
         assert_eq!(canonical_book_order("???"), CANON.len() + DEUTEROCANON.len());
         assert_eq!(default_abbrev("jhn"), "John");
         assert_eq!(default_abbrev("XYZ"), "XYZ");
+    }
+
+    #[test]
+    fn keeps_paragraphs_poetry_and_red_letters() {
+        let json = r#"{"translation":{"id":"BSB"},"book":{"id":"JHN","name":"John"},"chapter":{"number":3,"content":[
+            {"type":"hebrew_subtitle","content":["A Psalm of David."]},
+            {"type":"line_break"},
+            {"type":"verse","number":1,"content":["Jesus replied,",{"text":"“Truly.","wordsOfJesus":true},{"noteId":1},{"text":"”","wordsOfJesus":true}]},
+            {"type":"verse","number":2,"content":["He asked."]},
+            {"type":"line_break"},
+            {"type":"verse","number":3,"content":[{"text":"Blessed is the man","poem":1},{"text":"who walks","poem":2},{"text":"."}]}
+        ]}}"#;
+        let ch = parse_chapter(json).unwrap();
+        assert_eq!(ch.subtitle.as_deref(), Some("A Psalm of David."));
+        let [a, b, c] = &ch.verses[..] else { panic!() };
+        assert_eq!(a.text, "Jesus replied, “Truly.”");
+        assert_eq!(&a.text[a.red[0].0..a.red[0].1], "“Truly.”");
+        assert_eq!(a.red.len(), 1);
+        assert_eq!([a.paragraph, b.paragraph, c.paragraph], [true, false, true]);
+        assert_eq!(c.text, "Blessed is the man who walks.");
+        assert_eq!(c.lines, [(0, 1), (19, 2)]);
+    }
+
+    #[test]
+    fn complete_text_opens_any_chapter() {
+        let json = r#"{"translation":{"id":"x"},"books":[{"id":"JHN","commonName":"John","chapters":[
+            {"chapter":{"number":1,"content":[{"type":"verse","number":1,"content":["In the beginning"]}]}},
+            {"chapter":{"number":2,"content":[{"type":"verse","number":1,"content":["And the third day"]}]}}
+        ]}]}"#;
+        let text = CompleteText::parse("x", json).unwrap();
+        let ch = text.chapter("JHN", 2).unwrap();
+        assert_eq!((ch.book_name.as_str(), ch.verses[0].text.as_str()), ("John", "And the third day"));
+        assert!(text.chapter("JHN", 3).is_none());
+        assert_eq!(text.chapters().count(), 2);
+    }
+
+    #[test]
+    fn removes_editorial_marks() {
+        assert_eq!(tidy_text("eng_kjv", "¶ And God  said"), "And God said");
+        assert_eq!(tidy_text("lat_clv", "[Dominus regit me !]"), "Dominus regit me!");
+        assert_eq!(tidy_text("deu_l12", "[32:1] Des Morgens [aber]"), "Des Morgens [aber]");
+        assert_eq!(tidy_text("BSB", "goodbye . Now . . . 40,500."), "goodbye. Now … 40,500.");
+        assert_eq!(tidy_text("eng_kjv", "[but] he that"), "[but] he that");
     }
 
     #[test]
@@ -832,9 +1073,9 @@ mod tests {
         assert_eq!(clean_verse_content(&parts, &mut h), "word, next.");
         let parts: Vec<Value> = serde_json::from_str(r#"["¶ And God said, Let there be light"]"#).unwrap();
         assert_eq!(clean_verse_content(&parts, &mut h), "And God said, Let there be light");
-        // Spacing inside a single segment (e.g. French typography) is preserved.
+        // French spacing is kept, but cannot break across lines.
         let parts: Vec<Value> = serde_json::from_str(r#"["Notre Père ; ainsi soit-il !"]"#).unwrap();
-        assert_eq!(clean_verse_content(&parts, &mut h), "Notre Père ; ainsi soit-il !");
+        assert_eq!(clean_verse_content(&parts, &mut h), "Notre Père\u{a0}; ainsi soit-il\u{a0}!");
     }
 
     #[test]

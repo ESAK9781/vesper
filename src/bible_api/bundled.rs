@@ -4,7 +4,7 @@
 //! Psalm 23, Matthew 6 (incl. the Lord's Prayer), John 1, John 3 and
 //! Romans 8 in English (BSB, KJV), German (Luther 1912) and Latin
 //! (Clementine Vulgate), plus each translation's full book list. It is
-//! generated from the HelloAO API by `scripts/sync_pd_corpus.py --starter`.
+//! generated from the HelloAO API by `cargo run --example build_starter`.
 //!
 //! Note: the Vulgate follows Septuagint psalm numbering, so the Shepherd
 //! psalm ("Dominus regit me") is `PSA 22` in `lat_clv`; both 22 and 23 are

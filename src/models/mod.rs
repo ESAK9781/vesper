@@ -81,11 +81,21 @@ pub struct Book {
     pub chapter_count: u16,
 }
 
-/// A single verse within a chapter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A single verse within a chapter. `text` is the plain reading text; the
+/// other fields describe how it is set on the page, as byte offsets into it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verse {
     pub number: u16,
     pub text: String,
+    /// Whether this verse opens a new paragraph.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paragraph: bool,
+    /// Where each line of poetry starts, and how deeply it is indented (1 = none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<(usize, u8)>,
+    /// Words spoken by Jesus.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub red: Vec<(usize, usize)>,
 }
 
 /// A full chapter loaded for display.
@@ -94,6 +104,9 @@ pub struct Chapter {
     pub book_id: String,
     pub book_name: String,
     pub number: u16,
+    /// Ancient title of a psalm, such as "A Psalm of David".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
     pub verses: Vec<Verse>,
 }
 

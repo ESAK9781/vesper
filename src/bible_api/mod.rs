@@ -30,7 +30,7 @@ use crate::models::{Book, Chapter, TranslationInfo};
 
 pub use bundled::DEFAULT_TRANSLATION_ID;
 pub use cache::{DiskCache, SourceConfig};
-pub use helloao::{HELLOAO_API_BASE_URL, HelloAoClient, ParsedChapter};
+pub use helloao::{CompleteText, HELLOAO_API_BASE_URL, HelloAoClient, ParsedChapter};
 
 /// Where a loaded document came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,6 +69,15 @@ pub struct BibleSource {
     mirror: Option<HelloAoClient>,
     api: HelloAoClient,
     memo: Mutex<HashMap<ChapterKey, Chapter>>,
+    /// Whole translations, downloaded in the background so that every chapter
+    /// opens at once, offline too, and search covers the entire Bible.
+    complete: Mutex<HashMap<String, Arc<CompleteText>>>,
+    indexes: Mutex<HashMap<String, Arc<Vec<IndexedVerse>>>>,
+}
+
+struct IndexedVerse {
+    hit: SearchHit,
+    folded: String,
 }
 
 impl std::fmt::Debug for BibleSource {
@@ -94,6 +103,8 @@ impl BibleSource {
             mirror,
             api,
             memo: Mutex::new(HashMap::new()),
+            complete: Mutex::new(HashMap::new()),
+            indexes: Mutex::new(HashMap::new()),
         }
     }
 
@@ -171,6 +182,15 @@ impl BibleSource {
             .load_chapter_local(translation_id, book_id, chapter)
             .is_none()
             && let Ok(rel) = helloao::chapter_path(translation_id, book_id, chapter)
+        {
+            self.ensure_cached(&rel).await;
+        }
+    }
+
+    /// Makes a whole translation available to [`Self::load_complete`] in the browser.
+    pub async fn ensure_complete(&self, translation_id: &str) {
+        if !self.has_complete(translation_id)
+            && let Ok(rel) = helloao::complete_path(translation_id)
         {
             self.ensure_cached(&rel).await;
         }
@@ -295,6 +315,106 @@ impl BibleSource {
         self.prepare_translation(translation_id).map(|(_, b)| b)
     }
 
+    /// Whether every chapter of a translation can be opened without waiting.
+    pub fn has_complete(&self, translation_id: &str) -> bool {
+        self.complete
+            .lock()
+            .is_ok_and(|c| c.contains_key(translation_id))
+    }
+
+    /// Loads a whole translation, from the disk cache if it was downloaded
+    /// before. Blocking.
+    pub fn load_complete(&self, translation_id: &str) -> Result<()> {
+        if self.has_complete(translation_id) {
+            return Ok(());
+        }
+        let rel = helloao::complete_path(translation_id)?;
+        let parse = |body: &str| CompleteText::parse(translation_id, body);
+        let cached = self
+            .cache
+            .as_ref()
+            .and_then(|c| c.read(&rel))
+            .and_then(|b| parse(&b).ok());
+        let text = match cached {
+            Some(text) => text,
+            None => self.fetch_remote(&rel, parse)?.0,
+        };
+        if crate::platform::IS_WEB
+            && let Some(cache) = &self.cache
+        {
+            // The parsed copy stays in memory, so the raw one need not.
+            let _ = cache.remove(&rel);
+        }
+        if let Ok(mut complete) = self.complete.lock() {
+            complete.insert(translation_id.to_string(), Arc::new(text));
+        }
+        Ok(())
+    }
+
+    fn complete_text(&self, translation_id: &str) -> Option<Arc<CompleteText>> {
+        self.complete.lock().ok()?.get(translation_id).cloned()
+    }
+
+    /// Finds verses containing every word of `query`, in canonical order.
+    /// Covers the whole translation once [`Self::load_complete`] has run, and
+    /// otherwise the chapters at hand. Blocking.
+    pub fn search_translation(
+        &self,
+        translation_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Vec<SearchHit> {
+        let Some(complete) = self.complete_text(translation_id) else {
+            return self.search_text(query, Some(translation_id), None, limit);
+        };
+        let known = self
+            .indexes
+            .lock()
+            .ok()
+            .and_then(|i| i.get(translation_id).cloned());
+        let index = known.unwrap_or_else(|| {
+            let built: Arc<Vec<IndexedVerse>> = Arc::new(
+                complete
+                    .chapters()
+                    .flat_map(|chapter| {
+                        let (book_id, book_name) = (chapter.book_id, chapter.book_name);
+                        chapter.verses.into_iter().map(move |verse| IndexedVerse {
+                            folded: fold(&verse.text),
+                            hit: SearchHit {
+                                translation_id: translation_id.to_string(),
+                                book_id: book_id.clone(),
+                                book_name: book_name.clone(),
+                                chapter: chapter.number,
+                                verse: verse.number,
+                                text: verse.text,
+                            },
+                        })
+                    })
+                    .collect(),
+            );
+            if let Ok(mut indexes) = self.indexes.lock() {
+                indexes.insert(translation_id.to_string(), built.clone());
+            }
+            built
+        });
+
+        let phrase = fold(query.trim());
+        let words: Vec<&str> = phrase.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        // The exact phrase first, then verses with all the words anywhere.
+        let exact = index.iter().filter(|v| v.folded.contains(&phrase));
+        let loose = index.iter().filter(|v| {
+            !v.folded.contains(&phrase) && words.iter().all(|w| v.folded.contains(w))
+        });
+        exact
+            .chain(loose)
+            .take(limit)
+            .map(|v| v.hit.clone())
+            .collect()
+    }
+
     /// Loads a chapter from local sources only (memory, disk cache, or bundled).
     /// Never touches the network, so it is safe to call synchronously on the UI thread.
     pub fn load_chapter_local(
@@ -314,7 +434,8 @@ impl BibleSource {
             .as_ref()
             .and_then(|c| c.read(&rel))
             .and_then(|b| helloao::parse_chapter(&b).ok())
-            .or_else(|| bundled::bundled_chapter(translation_id, &book, chapter))?;
+            .or_else(|| bundled::bundled_chapter(translation_id, &book, chapter))
+            .or_else(|| self.complete_text(translation_id)?.chapter(&book, chapter))?;
         if loaded.book_id.is_empty() {
             loaded.book_id = book;
         }
@@ -352,6 +473,10 @@ impl BibleSource {
             .map(|c| (c, Origin::DiskCache))
             .or_else(|| {
                 bundled::bundled_chapter(translation_id, &book, chapter).map(|c| (c, Origin::Bundled))
+            })
+            .or_else(|| {
+                let text = self.complete_text(translation_id)?;
+                Some((text.chapter(&book, chapter)?, Origin::DiskCache))
             });
 
         let (mut loaded, origin) = match local {
