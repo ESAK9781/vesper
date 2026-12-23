@@ -83,7 +83,7 @@ button {
   cursor: pointer;
 }
 
-/* Subtle Parchment / Canvas Grain Overlay */
+/* Subtle Parchment / Canvas Grain + Illuminated Margin Rails */
 .grain-overlay {
   position: fixed;
   inset: 0;
@@ -91,6 +91,34 @@ button {
   z-index: 999;
   opacity: 0.032;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Delicate Gilded Manuscript Margin Rules on Wide Viewports */
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  z-index: 60;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(196, 150, 80, 0.16) 15%,
+    rgba(244, 223, 176, 0.24) 50%,
+    rgba(196, 150, 80, 0.16) 85%,
+    transparent 100%
+  );
+}
+
+body::before {
+  left: clamp(14px, 2.2vw, 36px);
+}
+
+body::after {
+  right: clamp(14px, 2.2vw, 36px);
 }
 
 /* Container */
@@ -138,14 +166,15 @@ button {
 }
 
 .brand-mark {
-  width: 28px;
-  height: 28px;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
-  transition: transform 240ms var(--ease-out);
+  width: 30px;
+  height: 30px;
+  filter: drop-shadow(0 0 10px rgba(196, 150, 80, 0.35)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5));
+  transition: transform 260ms var(--ease-out), filter 260ms var(--ease-out);
 }
 
 .brand:hover .brand-mark {
-  transform: rotate(-6deg) scale(1.04);
+  transform: scale(1.07);
+  filter: drop-shadow(0 0 16px rgba(244, 223, 176, 0.55)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
 }
 
 .brand-name {
@@ -348,8 +377,8 @@ button {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(18, 16, 14, 0.92) 0%, rgba(18, 16, 14, 0.72) 44%, rgba(18, 16, 14, 0.28) 100%),
-    linear-gradient(180deg, rgba(18, 16, 14, 0.55) 0%, rgba(18, 16, 14, 0.08) 28%, rgba(18, 16, 14, 0.2) 72%, rgba(18, 16, 14, 0.94) 100%);
+    linear-gradient(90deg, rgba(18, 16, 14, 0.94) 0%, rgba(18, 16, 14, 0.72) 45%, rgba(18, 16, 14, 0.42) 100%),
+    linear-gradient(180deg, rgba(18, 16, 14, 0.55) 0%, rgba(18, 16, 14, 0.08) 28%, rgba(18, 16, 14, 0.35) 72%, #12100E 100%);
 }
 
 .hero-glow {
@@ -374,56 +403,53 @@ button {
   max-width: 680px;
 }
 
-/* Framed Sacred Icon of St. Michael on the Front Landing Page */
+/* Seamless Sacred Icon of St. Michael Melting into the Obsidian Hero */
 .hero-icon-plate {
+  position: relative;
   margin: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-self: end;
   width: 100%;
-  max-width: 340px;
+  max-width: 390px;
 }
 
-.icon-frame-outer {
+.icon-aura {
+  position: absolute;
+  inset: 6% 4% 16%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(196, 150, 80, 0.24) 0%, rgba(143, 36, 36, 0.1) 42%, transparent 72%);
+  filter: blur(26px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.icon-blend-wrap {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  padding: 10px;
-  border-radius: 8px;
-  background: linear-gradient(155deg, rgba(196, 150, 80, 0.34) 0%, rgba(18, 16, 14, 0.88) 45%, rgba(143, 36, 36, 0.35) 100%);
-  border: 1px solid rgba(196, 150, 80, 0.55);
-  box-shadow:
-    0 28px 64px rgba(0, 0, 0, 0.62),
-    0 0 42px rgba(196, 150, 80, 0.16),
-    inset 0 1px 0 rgba(255, 244, 220, 0.2);
-  backdrop-filter: blur(8px);
-  transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
+  -webkit-mask-image: radial-gradient(ellipse 68% 70% at 50% 48%, #000 44%, rgba(0, 0, 0, 0.72) 64%, transparent 93%);
+  mask-image: radial-gradient(ellipse 68% 70% at 50% 48%, #000 44%, rgba(0, 0, 0, 0.72) 64%, transparent 93%);
+  transition: transform 420ms var(--ease-out);
 }
 
-.hero-icon-plate:hover .icon-frame-outer {
-  transform: translateY(-4px);
-  box-shadow:
-    0 34px 74px rgba(0, 0, 0, 0.7),
-    0 0 54px rgba(196, 150, 80, 0.24),
-    inset 0 1px 0 rgba(255, 244, 220, 0.28);
-}
-
-.icon-frame-inner {
-  padding: 5px;
-  border: 1px solid rgba(196, 150, 80, 0.35);
-  border-radius: 4px;
-  background: #12100E;
-  overflow: hidden;
+.hero-icon-plate:hover .icon-blend-wrap {
+  transform: scale(1.025);
 }
 
 .hero-icon-img {
   width: 100%;
   aspect-ratio: 1 / 1;
   object-fit: cover;
-  border-radius: 2px;
+  mix-blend-mode: lighten;
+  filter: contrast(1.06) brightness(1.02);
 }
 
 .hero-icon-caption {
-  margin-top: 0.9rem;
+  position: relative;
+  z-index: 1;
+  margin-top: -0.35rem;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -434,7 +460,7 @@ button {
   font-family: var(--font-inscript);
   font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--gold);
 }
@@ -443,7 +469,7 @@ button {
   font-family: var(--font-prose);
   font-style: italic;
   font-size: 0.92rem;
-  color: rgba(245, 239, 228, 0.72);
+  color: rgba(245, 239, 228, 0.68);
 }
 
 .eyebrow {
@@ -486,7 +512,11 @@ button {
 .hero-title em {
   font-style: italic;
   font-weight: 400;
-  color: #E7CCA0;
+  background: linear-gradient(120deg, #F6E2B3 0%, #D9AC62 48%, #FFF0CB 72%, #C49650 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 18px rgba(196, 150, 80, 0.28));
 }
 
 .hero-subtitle {
@@ -602,14 +632,27 @@ button {
 
 .section-parchment {
   background-color: var(--parchment-bg);
-  background-image: radial-gradient(circle at 50% 0%, #FFFFFF 0%, var(--parchment-bg) 52%, var(--parchment-warm) 100%);
+  background-image:
+    radial-gradient(ellipse 65% 42% at 50% 0%, rgba(255, 250, 236, 0.95) 0%, transparent 70%),
+    radial-gradient(circle at 50% 50%, #FBF8F0 0%, var(--parchment-warm) 100%);
   color: var(--ink-primary);
+  box-shadow:
+    inset 0 1px 0 rgba(196, 150, 80, 0.45),
+    inset 0 -1px 0 rgba(196, 150, 80, 0.45);
 }
 
 .section-obsidian {
   background-color: var(--obsidian-deep);
-  background-image: radial-gradient(ellipse at 50% 0%, rgba(196, 150, 80, 0.08) 0%, transparent 56%);
+  background-image:
+    radial-gradient(ellipse 60% 38% at 50% 0%, rgba(217, 172, 98, 0.13) 0%, transparent 62%),
+    radial-gradient(ellipse 45% 32% at 50% 100%, rgba(143, 36, 36, 0.08) 0%, transparent 64%);
   color: var(--light-primary);
+}
+
+.section-seamless {
+  background-color: var(--obsidian-deep);
+  background-image:
+    radial-gradient(ellipse 52% 28% at 50% 12%, rgba(217, 172, 98, 0.09) 0%, transparent 68%);
 }
 
 .section-header {
@@ -649,73 +692,90 @@ button {
   color: var(--light-secondary);
 }
 
-/* Ornamental Hairline & Diamond Divider */
+/* Ornamental Illuminated Hairline & Jerusalem Cross Divider */
 .ornament-divider {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1.25rem;
+  gap: 1rem;
   margin: clamp(2.5rem, 5vw, 4rem) auto;
-  max-width: 420px;
+  max-width: 480px;
 }
 
 .divider-line {
   flex: 1;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(154, 112, 52, 0.45), transparent);
+  background: linear-gradient(90deg, transparent, rgba(217, 172, 98, 0.6), transparent);
 }
 
-.divider-diamond {
-  color: var(--gold-deep);
-  font-size: 0.7rem;
-}
-
-.ornament-divider-dark .divider-diamond {
+.divider-diamond,
+.divider-fleur {
   color: var(--gold);
+  font-size: 0.72rem;
+  text-shadow: 0 0 12px rgba(217, 172, 98, 0.55);
+}
+
+.divider-cross {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 0 12px rgba(217, 172, 98, 0.45));
 }
 
 /* ==========================================================================
-   HERITAGE GALLERY SPREADS
+   HERITAGE GALLERY SPREADS (SEAMLESS FEATHERED OIL ARTWORK)
    ========================================================================== */
 .heritage-spread {
   display: grid;
-  grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.92fr);
   gap: clamp(2rem, 5vw, 4.5rem);
   align-items: center;
 }
 
 .heritage-spread-reverse {
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.22fr);
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.3fr);
 }
 
-.heritage-spread-reverse .museum-frame {
+.heritage-spread-reverse .seamless-plate {
   order: 2;
 }
 
-.museum-frame {
+.seamless-plate {
   margin: 0;
-  padding: 0.75rem;
-  background: var(--parchment-card);
-  border: 1px solid var(--parchment-border);
-  border-radius: var(--radius-sm);
-  box-shadow:
-    0 24px 54px rgba(24, 21, 18, 0.13),
-    0 4px 14px rgba(24, 21, 18, 0.06);
-  transition: transform 360ms var(--ease-out), box-shadow 360ms var(--ease-out);
+  position: relative;
 }
 
-.museum-frame:hover {
-  transform: translateY(-4px);
-  box-shadow:
-    0 32px 66px rgba(24, 21, 18, 0.17),
-    0 6px 18px rgba(24, 21, 18, 0.08);
+.plate-media {
+  position: relative;
+  overflow: hidden;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0%, #000 13%, #000 87%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent 0%, #000 13%, #000 87%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  mask-composite: intersect;
 }
 
-.museum-frame img {
+.plate-media::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 76% 74% at 50% 50%, transparent 45%, rgba(18, 16, 14, 0.65) 86%, #12100E 100%);
+  pointer-events: none;
+}
+
+.plate-media img {
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 2px;
+  filter: contrast(1.04) brightness(0.95);
+  transition: transform 600ms var(--ease-out), filter 400ms var(--ease-out);
+}
+
+.seamless-plate:hover .plate-media img {
+  transform: scale(1.025);
+  filter: contrast(1.06) brightness(1);
 }
 
 .plate-caption {
@@ -723,69 +783,78 @@ button {
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.85rem 0.35rem 0.2rem;
+  padding: 0.35rem 1.25rem 0;
+  opacity: 0.82;
 }
 
 .plate-num {
   font-family: var(--font-inscript);
-  font-size: 0.7rem;
-  letter-spacing: 0.18em;
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--rubric);
+  color: var(--gold);
 }
 
 .plate-title {
   font-family: var(--font-prose);
   font-style: italic;
-  font-size: 0.95rem;
-  color: var(--ink-muted);
+  font-size: 0.94rem;
+  color: var(--light-muted);
 }
 
 .spread-kicker {
   font-family: var(--font-inscript);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--gold-deep);
+  color: var(--gold);
   margin: 0 0 0.85rem;
 }
 
 .spread-heading {
   font-family: var(--font-display);
-  font-size: clamp(1.8rem, 2.8vw, 2.45rem);
+  font-size: clamp(1.85rem, 2.85vw, 2.5rem);
   font-weight: 500;
-  line-height: 1.18;
+  line-height: 1.16;
   margin: 0 0 1.25rem;
-  color: var(--ink-primary);
+  color: var(--light-primary);
 }
 
 .spread-body {
-  font-size: 1.125rem;
-  line-height: 1.75;
-  color: var(--ink-secondary);
+  font-size: 1.13rem;
+  line-height: 1.76;
+  color: var(--light-secondary);
   margin: 0 0 1.1rem;
 }
 
-/* Subtle Illuminated Drop Cap on Parchment */
-.dropcap-parchment::first-letter {
+/* Illuminated Manuscript Initial (Gold Leaf on Rubric Ground) */
+.dropcap-gold::first-letter {
   float: left;
-  font-family: var(--font-display);
-  font-size: 3.45rem;
-  line-height: 0.82;
+  font-family: var(--font-inscript);
+  font-size: 2.85rem;
+  line-height: 0.92;
   font-weight: 600;
-  color: var(--rubric);
-  padding: 0.18rem 0.55rem 0.05rem 0;
+  color: #F6E2B3;
+  background: linear-gradient(145deg, #7C201F 0%, #441010 100%);
+  border: 1px solid rgba(217, 172, 98, 0.72);
+  box-shadow:
+    inset 0 0 0 2px rgba(18, 16, 14, 0.45),
+    inset 0 0 0 3px rgba(217, 172, 98, 0.3),
+    0 6px 20px rgba(196, 150, 80, 0.22);
+  border-radius: 3px;
+  padding: 0.34rem 0.54rem 0.24rem;
+  margin: 0.22rem 0.78rem 0.14rem 0;
 }
 
 .scripture-quote {
-  margin: 1.6rem 0 0;
-  padding: 1.15rem 1.4rem;
-  border-left: 2px solid var(--rubric);
-  background: rgba(143, 36, 36, 0.04);
+  margin: 1.65rem 0 0;
+  padding: 1.1rem 1.35rem;
+  border-left: 2px solid var(--gold);
+  background: rgba(196, 150, 80, 0.06);
   font-style: italic;
   font-size: 1.1rem;
-  color: var(--ink-primary);
+  color: var(--light-primary);
 }
 
 .scripture-quote cite {
@@ -796,17 +865,21 @@ button {
   font-size: 0.72rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--rubric);
+  color: var(--gold);
 }
 
 /* ==========================================================================
    INTERACTIVE TYPOGRAPHY WORKBENCH
    ========================================================================== */
 .reader-workbench {
+  position: relative;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(196, 150, 80, 0.28);
+  border: 1px solid rgba(217, 172, 98, 0.42);
   overflow: hidden;
-  box-shadow: 0 34px 80px rgba(0, 0, 0, 0.52);
+  box-shadow:
+    0 34px 80px rgba(0, 0, 0, 0.56),
+    0 0 60px rgba(196, 150, 80, 0.14),
+    inset 0 1px 0 rgba(246, 226, 179, 0.25);
   background: var(--obsidian-surface);
 }
 
@@ -1013,14 +1086,18 @@ button {
 .treveris-dropcap {
   float: left;
   font-family: var(--font-inscript);
-  font-size: 3.35rem;
-  line-height: 0.85;
+  font-size: 3.15rem;
+  line-height: 0.88;
   font-weight: 600;
-  color: var(--rc-rubric);
-  background: var(--rc-dropcap-bg);
-  border: 1px solid var(--rc-border);
-  padding: 0.38rem 0.58rem 0.26rem;
-  margin: 0.18rem 0.72rem 0.15rem 0;
+  color: #F6E2B3;
+  background: linear-gradient(145deg, #8F2424 0%, #5D1515 100%);
+  border: 1px solid rgba(217, 172, 98, 0.78);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 245, 224, 0.16),
+    inset 0 0 0 3px rgba(217, 172, 98, 0.35),
+    0 4px 14px rgba(143, 36, 36, 0.22);
+  padding: 0.36rem 0.56rem 0.24rem;
+  margin: 0.18rem 0.75rem 0.15rem 0;
   border-radius: 3px;
 }
 
@@ -1097,11 +1174,15 @@ button {
 }
 
 .pillar-card {
+  position: relative;
   background: var(--parchment-card);
-  border: 1px solid var(--parchment-border);
+  border: 1px solid rgba(154, 112, 52, 0.36);
   border-radius: var(--radius-md);
   padding: clamp(1.75rem, 3vw, 2.5rem);
-  box-shadow: 0 12px 32px rgba(24, 21, 18, 0.05);
+  box-shadow:
+    0 12px 32px rgba(24, 21, 18, 0.06),
+    inset 0 0 0 4px var(--parchment-card),
+    inset 0 0 0 5px rgba(196, 150, 80, 0.22);
   display: flex;
   flex-direction: column;
 }
@@ -1199,10 +1280,13 @@ button {
 /* Commentary Showcase */
 .commentary-showcase {
   background: var(--parchment-card);
-  border: 1px solid var(--parchment-border);
+  border: 1px solid rgba(154, 112, 52, 0.38);
   border-radius: var(--radius-md);
   padding: clamp(2rem, 4vw, 3rem);
-  box-shadow: 0 14px 38px rgba(24, 21, 18, 0.06);
+  box-shadow:
+    0 14px 38px rgba(24, 21, 18, 0.06),
+    inset 0 0 0 4px var(--parchment-card),
+    inset 0 0 0 5px rgba(196, 150, 80, 0.22);
 }
 
 .commentary-intro {
@@ -1528,9 +1612,22 @@ button {
   text-align: center;
 }
 
+.colophon-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  margin: 0 auto 1.35rem;
+  background: radial-gradient(circle, rgba(217, 172, 98, 0.2) 0%, rgba(143, 36, 36, 0.08) 55%, transparent 74%);
+  border: 1px solid rgba(217, 172, 98, 0.35);
+  box-shadow: 0 0 36px rgba(196, 150, 80, 0.22);
+}
+
 .colophon-logo {
-  margin: 0 auto 1.25rem;
-  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.5));
+  margin: 0;
+  filter: drop-shadow(0 0 12px rgba(217, 172, 98, 0.45));
 }
 
 .colophon-motto {
@@ -1675,7 +1772,7 @@ button {
     grid-template-columns: 1fr;
   }
 
-  .heritage-spread-reverse .museum-frame {
+  .heritage-spread-reverse .seamless-plate {
     order: 0;
   }
 
@@ -1703,6 +1800,11 @@ button {
 }
 
 @media (max-width: 760px) {
+  body::before,
+  body::after {
+    display: none;
+  }
+
   .nav-links,
   .btn-nav {
     display: none;
