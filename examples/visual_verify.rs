@@ -136,7 +136,7 @@ const STEPS: &[Step] = &[
         app.set_paper(ThemeMode::Dark, cx);
         app.search_for("Tobit 4", w, cx);
     }),
-    ("search-lent-words", |app, w, cx| app.search_for("almsgiving", w, cx)),
+    ("search-lent-words", |app, w, cx| app.search_for("Tobias", w, cx)),
     ("passages-lent", |app, w, cx| app.open_overlay(Overlay::Passages, w, cx)),
     ("read-lent", |app, w, cx| {
         app.close_overlay(w, cx);
