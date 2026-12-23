@@ -221,17 +221,8 @@ ul, ol { padding: 0; list-style: none; }
 .hero h1 em { color: #E9C88C; font-weight: 500; }
 .hero-subtitle { max-width: 35em; margin-bottom: 2rem; font-size: clamp(1.125rem, 1.5vw, 1.3rem); line-height: 1.6; color: #DED6C9; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-bottom: 1.25rem; }
-.hero-platforms { display: flex; flex-wrap: wrap; gap: 0 1.35rem; margin-bottom: 0.4rem; }
-.hero-platforms a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  font: 500 1rem/1.4 var(--ui);
-  color: #E9C88C;
-  text-underline-offset: 0.25em;
-}
-.hero-platforms a:hover { color: var(--text-light); }
 .hero-note { max-width: 32em; font: 400 0.95rem/1.6 var(--ui); color: var(--text-light-2); }
+.hero-note a { color: #E9C88C; }
 
 .hero-icon { justify-self: end; }
 .hero-icon img { filter: drop-shadow(0 20px 34px rgba(0, 0, 0, 0.7)); }
@@ -502,9 +493,7 @@ cite { display: block; margin-top: 0.4rem; font-style: normal; color: var(--text
 
 @media (max-width: 640px) {
   .container, .nav-inner { width: calc(100% - 2rem); }
-  .nav-inner { gap: 0.75rem; }
-  .nav-actions { gap: 0.45rem; }
-  .nav-actions .btn { padding-inline: 0.7rem; }
+  .nav-mac { display: none; }
   .hero { padding-top: 6rem; }
   .cta-row .btn { flex: 1 1 100%; }
   .hero-media::after { background: linear-gradient(rgba(18, 16, 14, 0.76), rgba(18, 16, 14, 0.66) 55%, var(--ink-900)); }
@@ -528,11 +517,6 @@ cite { display: block; margin-top: 0.4rem; font-style: normal; color: var(--text
   .commentaries li { grid-template-columns: 1fr; }
   .platform { padding: 1.35rem; }
   .platform.is-yours { padding: calc(1.35rem - 1px); }
-}
-
-/* The cross alone, so that both buttons fit. */
-@media (max-width: 430px) {
-  .brand span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -222,4 +222,10 @@
       link.textContent = file.textContent;
     });
   }
+
+  if (platform === 'web') {
+    $('hero-note').lastElementChild.textContent = 'Other ways to get it';
+  } else if (platform === 'mac') {
+    $('hero-note').lastElementChild.textContent = 'How to open the Mac app the first time';
+  }
 })();
