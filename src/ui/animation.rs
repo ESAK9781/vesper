@@ -1,5 +1,8 @@
-use gpui::Window;
 use crate::platform::time::{Duration, Instant};
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Style, Window, px, size,
+};
 
 /// Standard animation durations aligned with `DESIGN.md`.
 pub const DURATION_MICRO: Duration = Duration::from_millis(140);
@@ -178,6 +181,87 @@ impl AnimatedValue {
         let eased = self.easing.apply(raw_t);
         self.current = self.start + (self.target - self.start) * eased;
         self.current
+    }
+}
+
+type OnPlaced = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// Shows the upper part of its content, and takes only as much room, while it
+/// opens or closes.
+pub struct Unfold {
+    content: AnyElement,
+    width: Pixels,
+    open: f32,
+    on_placed: Option<OnPlaced>,
+}
+
+impl Unfold {
+    /// `open` goes from 0, nothing, to 1, all of it.
+    pub fn new(content: impl IntoElement, width: Pixels, open: f32) -> Self {
+        Self { content: content.into_any_element(), width, open, on_placed: None }
+    }
+
+    /// Told where on the window the part shown is.
+    pub fn on_placed(mut self, f: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_placed = Some(Box::new(f));
+        self
+    }
+}
+
+impl Element for Unfold {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let room = size(AvailableSpace::Definite(self.width), AvailableSpace::MinContent);
+        let full = self.content.layout_as_root(room, window, cx);
+        let mut style = Style { flex_shrink: 0.0, ..Style::default() };
+        style.size = size(self.width.into(), px(f32::from(full.height) * self.open).into());
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            self.content.prepaint_at(bounds.origin, window, cx);
+        });
+        if let Some(on_placed) = self.on_placed.take() {
+            on_placed(bounds, window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| self.content.paint(window, cx));
     }
 }
 

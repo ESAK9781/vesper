@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn reference_quiz_for_verse() {
         let deck = quiz_deck();
-        let key = MemoryItemKey::verse(&PassageRef::verse("JHN", 3, 16), LanguageCode::english());
+        let key = MemoryItemKey::verse(&PassageRef::verse("JHN", 3, 16), LanguageCode::english()).in_edition("BSB");
         let target = deck.get(&key).unwrap();
         let mut quiz = ReferenceQuizExercise::new(target, &deck.items, 0);
         assert_eq!(quiz.question.direction, QuizDirection::TextToReference);
