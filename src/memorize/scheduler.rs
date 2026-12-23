@@ -18,6 +18,8 @@ pub const MAX_EASE: f32 = 3.2;
 const MASTERY_INTERVAL_SATURATION: f32 = 90.0;
 /// How soon a lapsed item comes back.
 const RELEARN_DELAY_MINUTES: i64 = 10;
+/// How soon a text learned in portions comes back.
+const PORTION_HOURS: i64 = 20;
 /// Length of a daily session made only of past items.
 const PAST_ALONE: usize = 5;
 
@@ -176,10 +178,40 @@ impl ReviewState {
         self.recompute_mastery();
     }
 
+    /// Counts an exercise in a long text learned in portions, which comes back
+    /// every day until it is known as a whole. `progress` is that of the whole.
+    pub fn learn(
+        &mut self,
+        next: LearningStage,
+        progress: f32,
+        rating: ReviewRating,
+        due: bool,
+        now: DateTime<Utc>,
+    ) {
+        self.current_stage = next;
+        if due {
+            let again = rating == ReviewRating::Again;
+            self.interval_days = u32::from(!again);
+            self.due_at = now
+                + if again {
+                    Duration::minutes(RELEARN_DELAY_MINUTES)
+                } else {
+                    // So that it is waiting a little earlier the next day too.
+                    Duration::hours(PORTION_HOURS)
+                };
+        }
+        self.last_reviewed_at = Some(now);
+        self.total_reviews += 1;
+        self.set_mastery(progress);
+    }
+
+    pub fn recompute_mastery(&mut self) {
+        self.set_mastery(self.current_stage.progress());
+    }
+
     /// Mastery blends stage progress with retention strength (interval length),
     /// minus a small penalty for lapses.
-    pub fn recompute_mastery(&mut self) {
-        let stage = self.current_stage.progress();
+    fn set_mastery(&mut self, stage: f32) {
         let retention = ((1.0 + self.interval_days as f32).ln()
             / (1.0 + MASTERY_INTERVAL_SATURATION).ln())
         .min(1.0);
@@ -579,7 +611,8 @@ impl ActiveSession {
     /// Record how the current item went in an exercise of the given stage,
     /// update its schedule, and advance. Items that are not due keep their date.
     ///
-    /// In daily mode an `Again` re-queues the item once a few positions later;
+    /// In daily mode an `Again` re-queues the item once a few positions later, and
+    /// so does the first of two steps in a text learned in portions;
     /// finishing the queue records the streak and offers freeplay. Endless
     /// freeplay rebuilds its queue whenever it runs dry.
     pub fn record_review(
@@ -593,32 +626,25 @@ impl ActiveSession {
         let Some(key) = self.current().cloned() else {
             return ReviewOutcome::NoActiveItem;
         };
+        let mut goes_on = false;
         if let Some(item) = items.iter_mut().find(|i| i.key == key) {
             let before = item.review.mastery_score;
-            // Reading is not a step to pass: the exercise after it is.
-            let stage = item.review.current_stage.max(LearningStage::ClozeLight);
-            item.review.current_stage = stage;
+            let may_go_on = item.is_due(now) && item.is_short_step();
             // An item missed earlier in this session is relearned right away.
             let relearning = self.mode == SessionMode::DailyInterleaved
                 && item.review.interval_days == 0
                 && self.requeued.contains(&key);
-            if relearning {
-                item.review.apply(rating, now);
-            } else {
-                item.review.apply_practice(rating, now);
-            }
-            // Success in something easier does not prove the harder stage.
-            if practised < stage && item.review.current_stage > stage {
-                item.review.current_stage = stage;
-                item.review.recompute_mastery();
-            }
+            item.record(practised, rating, now, relearning);
+            goes_on = may_go_on
+                && matches!(rating, ReviewRating::Good | ReviewRating::Easy)
+                && item.is_short_step();
             self.mastery_delta += item.review.mastery_score - before;
         }
         self.reviewed.push((key.clone(), rating));
         self.position += 1;
 
         if self.mode == SessionMode::DailyInterleaved
-            && rating == ReviewRating::Again
+            && (rating == ReviewRating::Again || goes_on)
             && !self.requeued.contains(&key)
         {
             let insert_at = (self.position + 3).min(self.queue.len());
@@ -700,7 +726,7 @@ mod tests {
         assert_eq!(s.interval_days, 3);
         s.apply(ReviewRating::Good, t0() + Duration::days(4));
         assert_eq!(s.interval_days, 8); // 3 * 2.5 = 7.5 -> 8
-        assert_eq!(s.current_stage, LearningStage::PhraseOrder);
+        assert_eq!(s.current_stage, LearningStage::ClozeMost);
         assert!((s.ease_factor - DEFAULT_EASE).abs() < 1e-6);
         assert!(s.mastery_score > 0.0 && s.mastery_score <= 1.0);
     }
@@ -756,7 +782,7 @@ mod tests {
             s.apply(ReviewRating::Easy, now);
             now = s.due_at;
         }
-        assert_eq!(s.current_stage, LearningStage::ReferenceQuiz);
+        assert_eq!(s.current_stage, LearningStage::FromMemory);
         assert!((s.mastery_score - 1.0).abs() < 1e-6);
     }
 
@@ -812,9 +838,9 @@ mod tests {
         assert_eq!(session.progress(), (0, Some(2)));
         assert!(!session.freeplay_offered);
 
-        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Good, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::Next(_)));
-        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Good, t0(), &mut streak);
         assert_eq!(
             out,
             ReviewOutcome::DailyComplete {
@@ -833,7 +859,7 @@ mod tests {
         // Endless freeplay keeps going.
         for _ in 0..5 {
             let out =
-                session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
+                session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Good, t0(), &mut streak);
             assert!(matches!(out, ReviewOutcome::Next(_)));
         }
         // Freeplay doesn't touch the streak or the (not yet due) schedule.
@@ -847,9 +873,9 @@ mod tests {
         verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
         let mut streak = DailyStreak::default();
         let mut session = ActiveSession::daily(&deck.items, t0(), 10);
-        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Again, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Again, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::Next(_)));
-        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Again, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Again, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::DailyComplete { .. }));
         assert_eq!(session.summary().again_count, 2);
     }
@@ -882,7 +908,7 @@ mod tests {
             && k.kind == MemoryKind::Prayer));
         let mut last = ReviewOutcome::NoActiveItem;
         for _ in 0..3 {
-            last = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Hard, t0(), &mut streak);
+            last = session.record_review(&mut deck.items, LearningStage::FromMemory, ReviewRating::Hard, t0(), &mut streak);
         }
         assert_eq!(last, ReviewOutcome::FreeplayComplete { reviewed: 2 });
         assert_eq!(streak.current, 0);
@@ -1036,7 +1062,7 @@ mod tests {
         let out = session.record_review(&mut deck.items, stage, ReviewRating::Good, t0(), &mut streak);
         assert_eq!(out, ReviewOutcome::DailyComplete { reviewed: 1, streak: 1 });
         assert_eq!(deck.items[0].review.due_at, t0() + Duration::days(1));
-        assert_eq!(deck.items[0].review.current_stage, LearningStage::ClozeHeavy);
+        assert_eq!(deck.items[0].review.current_stage, LearningStage::PhraseOrder);
     }
 
     #[test]
@@ -1045,7 +1071,7 @@ mod tests {
         verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
         for (practised, after) in [
             (LearningStage::ClozeLight, LearningStage::PhraseOrder),
-            (LearningStage::PhraseOrder, LearningStage::FirstLetters),
+            (LearningStage::PhraseOrder, LearningStage::ClozeMost),
         ] {
             deck.items[0].review.current_stage = LearningStage::PhraseOrder;
             let mut session = ActiveSession::freeplay(&deck.items, FreeplayFilter::all(), t0());
@@ -1053,6 +1079,65 @@ mod tests {
             session.record_review(&mut deck.items, practised, ReviewRating::Easy, t0(), &mut streak);
             assert_eq!(deck.items[0].review.current_stage, after);
         }
+    }
+
+    #[test]
+    fn a_long_text_is_learned_in_short_daily_steps() {
+        let mut deck = Deck::new();
+        add_prayer_to_deck(&mut deck, "nicene-creed", &LanguageCode::english(), t0()).unwrap();
+        verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
+        let creed = deck.items[0].key.clone();
+        let parts = deck.items[0].portions.as_ref().unwrap().count();
+        let mut streak = DailyStreak::default();
+        let (mut days, mut mastery) = (0, 0.0);
+        while deck.items[0].unfinished().is_some() {
+            let now = t0() + Duration::days(days);
+            assert!(deck.items[0].is_due(now), "it is waiting every day");
+            let mut session = ActiveSession::daily(&deck.items, now, 12);
+            let mut words = 0;
+            while let Some(key) = session.current().cloned() {
+                let item = deck.get(&key).unwrap();
+                let stage = item.stage().max(LearningStage::ClozeLight);
+                if key == creed {
+                    words += super::super::portions::word_count(&item.passage().text);
+                }
+                session.record_review(&mut deck.items, stage, ReviewRating::Good, now, &mut streak);
+            }
+            assert!(words <= 180, "{words} words on day {days}");
+            assert!(deck.items[0].review.mastery_score >= mastery);
+            mastery = deck.items[0].review.mastery_score;
+            days += 1;
+        }
+        assert!(days as usize >= 2 * parts && days as usize <= 3 * parts, "{days} days for {parts} parts");
+        // From now on it is one item with one schedule.
+        assert_eq!(deck.items[0].stage(), LearningStage::FirstLetters);
+        let mut now = t0() + Duration::days(days);
+        for (interval, stage) in [(1, LearningStage::FromMemory), (3, LearningStage::FromMemory)] {
+            assert!(deck.items[0].passage().text.ends_with("Amen."));
+            let stage_before = deck.items[0].stage();
+            deck.items[0].record(stage_before, ReviewRating::Good, now, false);
+            assert_eq!(deck.items[0].review.interval_days, interval);
+            assert_eq!(deck.items[0].stage(), stage);
+            now = deck.items[0].review.due_at;
+        }
+    }
+
+    #[test]
+    fn a_missed_portion_is_repeated_and_not_skipped() {
+        let mut deck = Deck::new();
+        add_prayer_to_deck(&mut deck, "nicene-creed", &LanguageCode::english(), t0()).unwrap();
+        let mut streak = DailyStreak::default();
+        let mut session = ActiveSession::daily(&deck.items, t0(), 12);
+        let stage = LearningStage::ClozeLight;
+        session.record_review(&mut deck.items, stage, ReviewRating::Again, t0(), &mut streak);
+        assert_eq!(session.progress(), (1, Some(2)));
+        session.record_review(&mut deck.items, stage, ReviewRating::Good, t0(), &mut streak);
+        assert!(session.is_finished(), "it comes back once only");
+        let item = &deck.items[0];
+        assert_eq!(item.passage().part.as_deref(), Some("Part 1 of 6"));
+        assert_eq!(item.stage(), LearningStage::PhraseOrder);
+        assert_eq!((item.review.lapses, item.review.ease_factor), (0, DEFAULT_EASE));
+        assert!(item.is_due(t0() + Duration::days(1)) && !item.is_due(t0() + Duration::hours(12)));
     }
 
     #[test]

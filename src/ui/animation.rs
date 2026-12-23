@@ -8,6 +8,16 @@ use gpui::{
 pub const DURATION_MICRO: Duration = Duration::from_millis(140);
 pub const DURATION_PANEL: Duration = Duration::from_millis(220);
 pub const DURATION_PROGRESS: Duration = Duration::from_millis(300);
+/// The answer to a mistake: a shake, and red that lasts a little longer.
+pub const SHAKE: Duration = Duration::from_millis(380);
+pub const FLASH: Duration = Duration::from_millis(900);
+
+/// How far to one side a shaken thing is, `-1.0..=1.0`, dying away until `t`
+/// is 1.
+pub fn shake(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    (t * std::f32::consts::TAU * 3.0).sin() * (1.0 - t)
+}
 
 /// Easing curves for smooth, purposeful UI motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -295,6 +305,13 @@ mod tests {
         assert!((Easing::EaseOutCubic.apply(0.5) - 0.875).abs() < 1e-6);
         assert!((Easing::EaseInOutCubic.apply(0.5) - 0.5).abs() < 1e-6);
         assert!((Easing::EaseOutQuart.apply(0.5) - 0.9375).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_shake_goes_both_ways_and_ends_where_it_began() {
+        let at: Vec<f32> = (0..=40).map(|i| shake(i as f32 / 40.0)).collect();
+        assert_eq!((at[0], at[40]), (0.0, 0.0));
+        assert!(at.iter().any(|x| *x > 0.7) && at.iter().any(|x| *x < -0.6));
     }
 
     #[test]

@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "deck": {
+    "items": [
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "nicene-creed",
+          "language": "eng"
+        },
+        "title": "Nicene Creed",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "I believe in one God the Father Almighty, Maker of heaven and earth, And of all things visible and invisible: And in one Lord Jesus Christ, the only-begotten Son of God, Begotten of his Father before all worlds, God of God, Light of Light, Very God of very God, Begotten, not made, Being of one substance with the Father; By whom all things were made: Who for us men and for our salvation came down from heaven, And was incarnate by the Holy Ghost of the Virgin Mary, And was made man, And was crucified also for us under Pontius Pilate. He suffered and was buried, And the third day he rose again according to the Scriptures, And ascended into heaven, And sitteth on the right hand of the Father. And he shall come again with glory to judge both the quick and the dead: Whose kingdom shall have no end. And I believe in the Holy Ghost, The Lord and giver of life, Who proceedeth from the Father and the Son, Who with the Father and the Son together is worshipped and glorified, Who spake by the Prophets. And I believe one Catholic and Apostolic Church. I acknowledge one Baptism for the remission of sins. And I look for the Resurrection of the dead, And the life of the world to come. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 50,
+          "repetitions": 5,
+          "lapses": 0,
+          "due_at": "2027-02-21T08:00:00Z",
+          "last_reviewed_at": "2027-01-02T08:00:00Z",
+          "current_stage": "ReferenceQuiz",
+          "mastery_score": 0.92939955,
+          "total_reviews": 5
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "nicene-creed",
+          "language": "deu"
+        },
+        "title": "Nicänisches Glaubensbekenntnis",
+        "subtitle": "Traditionelle Fassung (Konkordienbuch)",
+        "text": "Ich glaube an einen einigen Gott, den allmächtigen Vater, Schöpfer Himmels und der Erde, alles, das sichtbar und unsichtbar ist. Und an einen einigen Herrn Jesum Christum, Gottes einigen Sohn, der vom Vater geboren ist vor der ganzen Welt, Gott von Gott, Licht vom Licht, wahrhaftigen Gott vom wahrhaftigen Gott, geboren, nicht geschaffen, mit dem Vater in einerlei Wesen, durch welchen alles geschaffen ist; welcher um uns Menschen und um unserer Seligkeit willen vom Himmel kommen ist und leibhaftig worden durch den Heiligen Geist von der Jungfrau Maria und Mensch worden, auch für uns gekreuziget unter Pontio Pilato, gelitten und begraben, und am dritten Tage auferstanden nach der Schrift, und ist aufgefahren gen Himmel und sitzet zur Rechten des Vaters und wird wiederkommen mit Herrlichkeit, zu richten die Lebendigen und die Toten, des Reich kein Ende haben wird. Und an den Herrn, den Heiligen Geist, der da lebendig macht, der vom Vater und dem Sohne ausgehet, der mit dem Vater und dem Sohne zugleich angebetet und zugleich geehret wird, der durch die Propheten geredet hat. Und eine einige, heilige, christliche, apostolische Kirche. Ich bekenne eine einige Taufe zur Vergebung der Sünden und warte auf die Auferstehung der Toten und ein Leben der zukünftigen Welt. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 20,
+          "repetitions": 4,
+          "lapses": 0,
+          "due_at": "2027-01-02T08:00:00Z",
+          "last_reviewed_at": "2026-12-13T08:00:00Z",
+          "current_stage": "FirstLetters",
+          "mastery_score": 0.7312125,
+          "total_reviews": 4
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "nicene-creed",
+          "language": "lat"
+        },
+        "title": "Symbolum Nicaenum",
+        "subtitle": "Traditional Latin",
+        "text": "Credo in unum Deum, Patrem omnipotentem, factorem caeli et terrae, visibilium omnium et invisibilium. Et in unum Dominum Iesum Christum, Filium Dei unigenitum, et ex Patre natum ante omnia saecula. Deum de Deo, lumen de lumine, Deum verum de Deo vero, genitum, non factum, consubstantialem Patri: per quem omnia facta sunt. Qui propter nos homines et propter nostram salutem descendit de caelis. Et incarnatus est de Spiritu Sancto ex Maria Virgine, et homo factus est. Crucifixus etiam pro nobis sub Pontio Pilato; passus et sepultus est, et resurrexit tertia die, secundum Scripturas, et ascendit in caelum, sedet ad dexteram Patris. Et iterum venturus est cum gloria, iudicare vivos et mortuos, cuius regni non erit finis. Et in Spiritum Sanctum, Dominum et vivificantem: qui ex Patre Filioque procedit. Qui cum Patre et Filio simul adoratur et conglorificatur: qui locutus est per prophetas. Et unam, sanctam, catholicam et apostolicam Ecclesiam. Confiteor unum baptisma in remissionem peccatorum. Et exspecto resurrectionem mortuorum, et vitam venturi saeculi. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 3,
+          "repetitions": 2,
+          "lapses": 0,
+          "due_at": "2026-12-05T08:00:00Z",
+          "last_reviewed_at": "2026-12-02T08:00:00Z",
+          "current_stage": "ClozeHeavy",
+          "mastery_score": 0.34902808,
+          "total_reviews": 2
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "apostles-creed",
+          "language": "eng"
+        },
+        "title": "Apostles' Creed",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "I believe in God the Father Almighty, Maker of heaven and earth: And in Jesus Christ his only Son our Lord, Who was conceived by the Holy Ghost, Born of the Virgin Mary, Suffered under Pontius Pilate, Was crucified, dead, and buried: He descended into hell; The third day he rose again from the dead; He ascended into heaven, And sitteth on the right hand of God the Father Almighty; From thence he shall come to judge the quick and the dead. I believe in the Holy Ghost; The holy Catholic Church; The Communion of Saints; The Forgiveness of sins; The Resurrection of the body, And the Life everlasting. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 1,
+          "repetitions": 1,
+          "lapses": 0,
+          "due_at": "2026-12-02T08:00:00Z",
+          "last_reviewed_at": "2026-12-01T08:00:00Z",
+          "current_stage": "ClozeLight",
+          "mastery_score": 0.17451404,
+          "total_reviews": 1
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "st-francis",
+          "language": "eng"
+        },
+        "title": "Prayer of St. Francis",
+        "subtitle": "Traditional (1920s English)",
+        "text": "Lord, make me an instrument of your peace: where there is hatred, let me sow love; where there is injury, pardon; where there is doubt, faith; where there is despair, hope; where there is darkness, light; where there is sadness, joy. O divine Master, grant that I may not so much seek to be consoled as to console, to be understood as to understand, to be loved as to love. For it is in giving that we receive, it is in pardoning that we are pardoned, and it is in dying that we are born to eternal life. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 0,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-01T08:00:00Z",
+          "last_reviewed_at": null,
+          "current_stage": "Read",
+          "mastery_score": 0.0,
+          "total_reviews": 0
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "glory-be",
+          "language": "eng"
+        },
+        "title": "Glory Be",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "Glory be to the Father, and to the Son, and to the Holy Ghost; as it was in the beginning, is now, and ever shall be, world without end. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 3,
+          "repetitions": 2,
+          "lapses": 0,
+          "due_at": "2026-12-05T08:00:00Z",
+          "last_reviewed_at": "2026-12-02T08:00:00Z",
+          "current_stage": "ClozeHeavy",
+          "mastery_score": 0.34902808,
+          "total_reviews": 2
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "glory-be",
+          "language": "lat"
+        },
+        "title": "Gloria Patri",
+        "subtitle": "Traditional Latin",
+        "text": "Gloria Patri, et Filio, et Spiritui Sancto. Sicut erat in principio, et nunc, et semper, et in saecula saeculorum. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 8,
+          "repetitions": 3,
+          "lapses": 0,
+          "due_at": "2026-12-13T08:00:00Z",
+          "last_reviewed_at": "2026-12-05T08:00:00Z",
+          "current_stage": "PhraseOrder",
+          "mastery_score": 0.5379032,
+          "total_reviews": 3
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Verse",
+          "canonical_id": "JHN:3:16",
+          "language": "eng",
+          "edition": "KJV"
+        },
+        "title": "John 3:16",
+        "subtitle": "KJV",
+        "text": "For God so loved the world, that he gave his only begotten Son.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 313,
+          "repetitions": 7,
+          "lapses": 0,
+          "due_at": "2028-05-04T08:00:00Z",
+          "last_reviewed_at": "2027-06-26T08:00:00Z",
+          "current_stage": "ReferenceQuiz",
+          "mastery_score": 1.0,
+          "total_reviews": 7
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Verse",
+          "canonical_id": "JHN:3:17",
+          "language": "eng",
+          "edition": "KJV"
+        },
+        "title": "John 3:17",
+        "subtitle": "KJV",
+        "text": "For God so loved the world, that he gave his only begotten Son.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 20,
+          "repetitions": 4,
+          "lapses": 0,
+          "due_at": "2027-01-02T08:00:00Z",
+          "last_reviewed_at": "2026-12-13T08:00:00Z",
+          "current_stage": "FirstLetters",
+          "mastery_score": 0.7312125,
+          "total_reviews": 4
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Verse",
+          "canonical_id": "JHN:3:18",
+          "language": "eng",
+          "edition": "KJV"
+        },
+        "title": "John 3:18",
+        "subtitle": "KJV",
+        "text": "For God so loved the world, that he gave his only begotten Son.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 0,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-01T08:00:00Z",
+          "last_reviewed_at": null,
+          "current_stage": "Read",
+          "mastery_score": 0.0,
+          "total_reviews": 0
+        },
+        "created_at": "2026-12-01T08:00:00Z"
+      }
+    ]
+  },
+  "streak": {
+    "current": 1,
+    "longest": 1,
+    "last_completed": "2026-12-01"
+  }
+}

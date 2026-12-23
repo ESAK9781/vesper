@@ -8,6 +8,7 @@
 //! completely independent items, each with its own progress, stage and review
 //! schedule.
 
+pub mod portions;
 pub mod prayers;
 pub mod scheduler;
 pub mod stages;
@@ -18,6 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub use portions::Portions;
 pub use prayers::{
     BuiltinPrayer, add_custom_prayer, add_prayer_to_deck, add_verse_to_deck, builtin_prayers,
     find_prayer,
@@ -27,8 +29,7 @@ pub use scheduler::{
     SessionMode, SessionPlanner,
 };
 pub use stages::{
-    ClozeExercise, FirstLetterExercise, FirstLetterOutcome, PhraseOrderExercise,
-    ReferenceQuizExercise,
+    ClozeExercise, FirstLetterExercise, FirstLetterOutcome, Passage, PhraseOrderExercise,
 };
 pub use store::{MemorizeData, MemorizeStore};
 
@@ -146,63 +147,69 @@ pub fn normalize_language(language: &LanguageCode) -> LanguageCode {
 }
 
 /// Progressive learning stages, in order of increasing difficulty.
+///
+/// Before version 0.4 there was a stage hiding 60% of the words before the
+/// phrases, and a quiz about the reference at the end. Whoever was at the
+/// first goes on with the phrases; the quiz gave way to `FromMemory`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
 )]
 pub enum LearningStage {
     #[default]
     Read,
+    /// A few words are missing.
     ClozeLight,
-    ClozeHeavy,
+    #[serde(alias = "ClozeHeavy")]
     PhraseOrder,
+    /// Most words are missing.
+    ClozeMost,
+    /// First letters, with blanks and punctuation shown.
     FirstLetters,
-    ReferenceQuiz,
+    /// First letters with nothing shown.
+    #[serde(alias = "ReferenceQuiz")]
+    FromMemory,
 }
 
 impl LearningStage {
     pub const ALL: [LearningStage; 6] = [
         LearningStage::Read,
         LearningStage::ClozeLight,
-        LearningStage::ClozeHeavy,
         LearningStage::PhraseOrder,
+        LearningStage::ClozeMost,
         LearningStage::FirstLetters,
-        LearningStage::ReferenceQuiz,
+        LearningStage::FromMemory,
     ];
 
-    pub fn index(&self) -> usize {
-        Self::ALL.iter().position(|s| s == self).unwrap_or(0)
+    pub fn index(self) -> usize {
+        self as usize
     }
 
     pub fn from_index(index: usize) -> Self {
         Self::ALL[index.min(Self::ALL.len() - 1)]
     }
 
-    pub fn next(&self) -> Self {
+    pub fn next(self) -> Self {
         Self::from_index(self.index() + 1)
     }
 
-    pub fn previous(&self) -> Self {
+    pub fn previous(self) -> Self {
         Self::from_index(self.index().saturating_sub(1))
     }
 
-    pub fn is_final(&self) -> bool {
-        *self == LearningStage::ReferenceQuiz
-    }
-
     /// Fraction of the stage ladder completed (`0.0` for Read, `1.0` for the final stage).
-    pub fn progress(&self) -> f32 {
+    pub fn progress(self) -> f32 {
         self.index() as f32 / (Self::ALL.len() - 1) as f32
     }
 
-    /// Short badge label shown on deck cards.
-    pub fn label(&self) -> &'static str {
+    /// Short enough for six of them side by side on a phone.
+    pub fn label(self) -> &'static str {
         match self {
             LearningStage::Read => "Read",
-            LearningStage::ClozeLight => "Cloze",
-            LearningStage::ClozeHeavy => "Cloze+",
+            LearningStage::ClozeLight => "Blanks",
             LearningStage::PhraseOrder => "Phrases",
-            LearningStage::FirstLetters => "1st Letters",
-            LearningStage::ReferenceQuiz => "Ref Quiz",
+            LearningStage::ClozeMost => "Gaps",
+            LearningStage::FirstLetters => "Letters",
+            LearningStage::FromMemory => "By heart",
         }
     }
 }
@@ -218,6 +225,9 @@ pub struct MemoryItem {
     pub text: String,
     pub review: ReviewState,
     pub created_at: DateTime<Utc>,
+    /// How far a long text has been learned. `None` for a short one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portions: Option<Portions>,
 }
 
 impl MemoryItem {
@@ -228,14 +238,149 @@ impl MemoryItem {
         text: impl Into<String>,
         now: DateTime<Utc>,
     ) -> Self {
+        let text = text.into();
         Self {
             key,
             title: title.into(),
             subtitle: subtitle.into(),
-            text: text.into(),
+            portions: Portions::of(&text),
+            text,
             review: ReviewState::new(now),
             created_at: now,
         }
+    }
+
+    /// Divides a long text saved before there were portions, or changed since.
+    /// To be called whenever `text` is replaced. Progress is kept: a text
+    /// already practised as a whole at a late stage stays whole.
+    pub fn divide(&mut self) {
+        let words = portions::word_count(&self.text);
+        let fits = |p: &Portions| p.ends.last() == Some(&words) && p.count() > 1;
+        if self.portions.as_ref().is_some_and(fits) {
+            return;
+        }
+        self.portions = match self.portions.take() {
+            Some(old) if old.count() > 0 => old.moved_to(&self.text),
+            _ => Portions::of(&self.text).map(|mut new| {
+                let late = self.stage() >= LearningStage::FirstLetters
+                    || self.review.interval_days > 7;
+                if late {
+                    new.learned = new.count();
+                    self.review.current_stage = self.stage().max(LearningStage::ClozeMost);
+                }
+                new
+            }),
+        };
+    }
+
+    /// The portions of a long text that is not known as a whole yet.
+    pub fn unfinished(&self) -> Option<&Portions> {
+        self.portions.as_ref().filter(|p| !p.is_whole())
+    }
+
+    /// What is practised now: all of the text, or a portion of it.
+    pub fn passage(&self) -> Passage {
+        let (words, part) = match &self.portions {
+            Some(p) => (p.words(), Some(p.label())),
+            None => (0..usize::MAX, None),
+        };
+        let lead = self.portions.as_ref().filter(|p| p.span().start > 0).and_then(|p| {
+            let before = p.span().start - 1;
+            let before = portions::excerpt(&self.text, p.start(before)..p.ends[before]);
+            stages::split_phrases(&before).pop()
+        });
+        Passage {
+            title: self.title.clone(),
+            // A prayer is known by its name already.
+            asks_title: self.kind() == MemoryKind::Verse
+                && lead.is_none()
+                && stages::Reference::parse(&self.title).is_some(),
+            text: if part.is_some() {
+                portions::excerpt(&self.text, words)
+            } else {
+                self.text.clone()
+            },
+            lead,
+            part,
+        }
+    }
+
+    /// Counts an exercise. The date moves only if the item was due, or is
+    /// being `relearned` in the same session.
+    pub fn record(
+        &mut self,
+        practised: LearningStage,
+        rating: ReviewRating,
+        now: DateTime<Utc>,
+        relearned: bool,
+    ) {
+        // Reading is not a step to pass: the exercise after it is.
+        let stage = self.stage().max(LearningStage::ClozeLight);
+        self.review.current_stage = stage;
+        let due = relearned || self.is_due(now);
+        let success = matches!(rating, ReviewRating::Good | ReviewRating::Easy);
+        if let Some(portions) = self.portions.as_mut().filter(|p| !p.is_whole()) {
+            let next = match rating {
+                ReviewRating::Again => portions.fail(stage),
+                // Success in something easier does not prove the harder stage.
+                _ if success && practised >= stage => portions.pass(stage),
+                _ => stage,
+            };
+            let progress = portions.progress(next);
+            self.review.learn(next, progress, rating, due, now);
+            return;
+        }
+        if due {
+            self.review.apply(rating, now);
+        } else {
+            self.review.apply_practice(rating, now);
+        }
+        let reached = self.stage();
+        let allowed = match &self.portions {
+            Some(portions) if rating == ReviewRating::Again => portions.fail(stage),
+            _ if practised < stage => reached.min(stage),
+            _ => reached,
+        };
+        if allowed != reached {
+            self.review.current_stage = allowed;
+            self.review.recompute_mastery();
+        }
+    }
+
+    /// Whether this is one of two steps a day in learning a long text.
+    pub fn is_short_step(&self) -> bool {
+        self.unfinished().is_some_and(Portions::is_short_step)
+    }
+
+    /// About how long the next review takes, including the second step of a
+    /// text learned in portions.
+    pub fn expected_seconds(&self) -> u32 {
+        let step = |words: usize, stage: LearningStage| {
+            let words = words as f32;
+            let asked = |share: f32, most: usize| (words * share).min(most as f32);
+            let seconds = match stage {
+                LearningStage::Read => 0.8 * words + 5.0 * asked(0.3, stages::FEW_BLANKS),
+                LearningStage::ClozeLight => 0.4 * words + 5.0 * asked(0.3, stages::FEW_BLANKS),
+                LearningStage::PhraseOrder => 1.2 * words,
+                LearningStage::ClozeMost => 0.2 * words + 3.5 * asked(0.8, stages::MANY_BLANKS),
+                LearningStage::FirstLetters => 1.1 * words,
+                LearningStage::FromMemory => 1.3 * words,
+            };
+            6.0 + seconds
+        };
+        let words = |portions: &Option<Portions>| match portions {
+            Some(p) => p.words().len(),
+            None => portions::word_count(&self.text),
+        };
+        let mut seconds = step(words(&self.portions), self.stage());
+        let mut next = self.portions.clone();
+        if let Some(p) = next.as_mut().filter(|p| p.is_short_step()) {
+            let stage = p.pass(self.stage().max(LearningStage::ClozeLight));
+            if p.is_short_step() {
+                seconds += step(p.words().len(), stage);
+            }
+        }
+        seconds.round() as u32
     }
 
     pub fn kind(&self) -> MemoryKind {
@@ -254,10 +399,6 @@ impl MemoryItem {
         self.review.is_due(now)
     }
 
-    /// The first few words of the text, used for quizzes and previews.
-    pub fn opening_line(&self) -> String {
-        stages::opening_line(&self.text, 6)
-    }
 }
 
 /// Errors produced when mutating a deck.
@@ -323,7 +464,8 @@ impl Deck {
 
     /// Add an item, refusing duplicates of the same key.
     pub fn add(&mut self, item: MemoryItem) -> Result<MemoryItemKey, DeckError> {
-        if item.text.trim().is_empty() || item.title.trim().is_empty() {
+        // Without a single word there is nothing to ask for.
+        if portions::word_count(&item.text) == 0 || item.title.trim().is_empty() {
             return Err(DeckError::EmptyText);
         }
         if self.contains(&item.key) {
@@ -342,6 +484,11 @@ impl Deck {
                 item.key.edition = item.subtitle.trim().to_string();
             }
         }
+    }
+
+    /// Divides long texts saved before they were learned in portions.
+    pub(crate) fn divide(&mut self) {
+        self.items.iter_mut().for_each(MemoryItem::divide);
     }
 
     pub fn remove(&mut self, key: &MemoryItemKey) -> Option<MemoryItem> {
@@ -489,6 +636,38 @@ mod tests {
     }
 
     #[test]
+    fn a_passage_is_all_of_a_text_or_a_part_of_it() {
+        let mut deck = Deck::new();
+        let john = PassageRef::verse("JHN", 11, 35);
+        add_verse_to_deck(&mut deck, &john, "John 11:35", "KJV", &LanguageCode::english(), "Jesus wept.", now())
+            .unwrap();
+        add_prayer_to_deck(&mut deck, "nicene-creed", &LanguageCode::english(), now()).unwrap();
+        let verse = deck.items[0].passage();
+        assert!(verse.asks_title);
+        assert_eq!((verse.text.as_str(), verse.part, verse.lead), ("Jesus wept.", None, None));
+
+        let creed = &mut deck.items[1];
+        let first = creed.passage();
+        assert!(!first.asks_title && creed.text.starts_with(&first.text));
+        assert_eq!(first.lead, None);
+        creed.portions.as_mut().unwrap().learned = 1;
+        let second = creed.passage();
+        assert_eq!(second.part.as_deref(), Some("Part 2 of 6"));
+        assert!(first.text.ends_with(&second.lead.unwrap()));
+        creed.portions.as_mut().unwrap().learned = 6;
+        assert_eq!(creed.passage().text, creed.text);
+
+        // A longer text or a later stage takes longer, a first part does not.
+        let whole = creed.expected_seconds();
+        creed.portions.as_mut().unwrap().learned = 0;
+        let part = creed.expected_seconds();
+        let short = deck.items[0].expected_seconds();
+        assert!((5..30).contains(&short), "{short}");
+        assert!((60..240).contains(&part), "{part}");
+        assert!((150..400).contains(&whole), "{whole}");
+    }
+
+    #[test]
     fn language_codes_are_normalized_in_keys() {
         let a = MemoryItemKey::prayer("glory-be", LanguageCode("DE".into()));
         let b = MemoryItemKey::prayer("glory-be", LanguageCode::german());
@@ -498,10 +677,12 @@ mod tests {
     #[test]
     fn stage_ladder_navigation() {
         assert_eq!(LearningStage::Read.next(), LearningStage::ClozeLight);
-        assert_eq!(LearningStage::ReferenceQuiz.next(), LearningStage::ReferenceQuiz);
+        assert_eq!(LearningStage::FromMemory.next(), LearningStage::FromMemory);
+        for (i, stage) in LearningStage::ALL.into_iter().enumerate() {
+            assert_eq!(stage.index(), i);
+        }
         assert_eq!(LearningStage::Read.previous(), LearningStage::Read);
-        assert_eq!(LearningStage::FirstLetters.label(), "1st Letters");
-        assert!((LearningStage::ReferenceQuiz.progress() - 1.0).abs() < f32::EPSILON);
+        assert!((LearningStage::FromMemory.progress() - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]
