@@ -2,7 +2,7 @@
 
 # Vesper
 
-Make a habit of studying the Bible. Vesper sets out a few minutes each day: a verse, a psalm, a reading from your plan, a passage to learn by heart and a prayer. Read in over 1,500 translations, or in two languages at once, on pages set like an illuminated manuscript.
+Practice with the sword of the Spirit. Vesper helps you make a habit of studying the Bible: it sets out a few minutes each day: a verse, a psalm, a reading from your plan, a passage to learn by heart and a prayer. Read in over 1,500 translations, or in two languages at once, on pages set like an illuminated manuscript.
 
 **[Open Vesper in your browser](https://vesper.elislab.dev/)** or [read about it](https://vesper.elislab.dev/about/).
 
