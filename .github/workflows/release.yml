@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# Rehearsals on other branches must not hold up a release, or replace one that waits.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -64,9 +65,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  desktop:
+    name: Desktop
+    uses: ./.github/workflows/desktop.yml
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [test, package]
+    needs: [test, package, desktop]
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
@@ -77,8 +82,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: "{mac,sign-update,release-*}"
           merge-multiple: true
-      - name: Sign the update
+      - name: Gather the files
+        run: |
+          mkdir files
+          find . -type f \( -name 'Vesper*.dmg' -o -name 'Vesper*.tar.gz' -o -name 'Vesper*.exe' -o -name 'Vesper*.AppImage' \) \
+            -not -path './files/*' -exec mv {} files/ \;
+          ls -l files
+      - name: Sign the updates
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -91,8 +103,15 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$UPDATE_SIGNING_KEY" | base64 -D > "$key"
           chmod +x sign_update
-          ./sign_update sign "$key" Vesper-macos.tar.gz "${TAG#v}" \
-            "https://github.com/$GH_REPO/releases/download/$TAG/Vesper-macos.tar.gz" latest.json
+          sign() { # <platform> <file> <manifest>
+            ./sign_update sign "$key" "$1" "files/$2" "${TAG#v}" \
+              "https://github.com/$GH_REPO/releases/download/$TAG/$2" "files/$3"
+          }
+          # Copies of 0.1.0 read latest.json; the name and form of it stay.
+          sign macos Vesper-macos.tar.gz latest.json
+          sign windows-x64 Vesper-windows-x64-update.exe latest-windows-x64.json
+          sign linux-x86_64 Vesper-linux-x86_64.AppImage latest-linux-x86_64.json
+          sign linux-aarch64 Vesper-linux-aarch64.AppImage latest-linux-aarch64.json
       # Drafts are invisible to /releases/latest, so nobody meets a release
       # with files missing.
       - name: Publish
@@ -107,5 +126,7 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           gh release create "$TAG" --draft --verify-tag --title "Vesper ${TAG#v}" --generate-notes \
-            Vesper.dmg Vesper-macos.tar.gz latest.json
+            files/Vesper.dmg files/Vesper-windows-x64-setup.exe \
+            files/Vesper-linux-x86_64.AppImage files/Vesper-linux-aarch64.AppImage \
+            files/Vesper-macos.tar.gz files/Vesper-windows-x64-update.exe files/latest*.json
           gh release edit "$TAG" --draft=false --latest

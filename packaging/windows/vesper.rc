@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+// GPUI looks for the window icon under the number 1.
+1 ICON "vesper.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_COMMAS
+PRODUCTVERSION VERSION_COMMAS
+FILEOS 0x40004
+FILETYPE 0x1
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "040904B0"
+    {
+      VALUE "FileDescription", "Vesper"
+      VALUE "ProductName", "Vesper"
+      VALUE "InternalName", "Vesper"
+      VALUE "OriginalFilename", "Vesper.exe"
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "ProductVersion", VERSION_TEXT
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x409, 1200
+  }
+}

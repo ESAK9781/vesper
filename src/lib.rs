@@ -1,6 +1,8 @@
 pub mod bible_api;
 pub mod commentary;
 pub mod data;
+#[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+pub mod desktop;
 pub mod memorize;
 pub mod models;
 pub mod parallel;
@@ -11,7 +13,7 @@ pub mod study;
 pub mod theme;
 pub mod ui;
 pub mod vespers;
-#[cfg(target_os = "macos")]
+#[cfg(not(target_family = "wasm"))]
 pub mod update;
 #[cfg(target_family = "wasm")]
 mod web;

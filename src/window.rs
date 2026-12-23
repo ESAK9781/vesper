@@ -13,6 +13,10 @@ pub fn open(cx: &mut App) {
             appears_transparent: false,
             traffic_light_position: None,
         }),
+        #[cfg(target_os = "linux")]
+        app_id: Some(crate::desktop::APP_ID.into()),
+        #[cfg(target_os = "linux")]
+        icon: crate::desktop::icon(),
         ..Default::default()
     };
 
@@ -20,6 +24,9 @@ pub fn open(cx: &mut App) {
         let app = cx.new(BibleApp::new);
         let fh = app.read(cx).focus_handle();
         window.focus(&fh, cx);
+        // Some Wayland desktops leave the title bar to the app.
+        #[cfg(target_os = "linux")]
+        let app = cx.new(|cx| crate::desktop::Frame::new(app, cx));
         app
     });
     cx.spawn(async move |cx| {
