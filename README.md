@@ -2,7 +2,7 @@
 
 # Vesper
 
-A Bible set like an illuminated manuscript. Read in over 1,500 translations, or in two languages at once, learn passages by heart, and keep an evening office with a daily verse, a psalm, a reading and a prayer.
+Make a habit of studying the Bible. Vesper sets out a few minutes each day: a verse, a psalm, a reading from your plan, a passage to learn by heart and a prayer. Read in over 1,500 translations, or in two languages at once, on pages set like an illuminated manuscript.
 
 **[Open Vesper in your browser](https://vesper.elislab.dev/)** or [read about it](https://vesper.elislab.dev/about/).
 

@@ -1,7 +1,7 @@
 {
   "name": "Vesper",
   "short_name": "Vesper",
-  "description": "Scripture in many languages, set like an illuminated manuscript.",
+  "description": "Make a habit of studying the Bible: a few minutes each day of reading, memory and prayer.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
