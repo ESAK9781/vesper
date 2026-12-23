@@ -1,7 +1,8 @@
 # Pushing the tag vX.Y.Z publishes version X.Y.Z, which every installed copy of
 # Vesper then installs by itself. Run it by hand (workflow_dispatch) for a
 # rehearsal: everything is built and tested, nothing is signed or published.
-# A rehearsal on main also fills the build cache that later tags reuse.
+# A tag on a commit whose rehearsal passed publishes the files made there and
+# builds nothing again. Without one, it builds everything first.
 name: Release
 
 on:
@@ -18,9 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: macos-latest
-    timeout-minutes: 45
+  find:
+    name: Look for a rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tag must match the version in Cargo.toml
@@ -31,6 +38,35 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
           fi
+      - name: Look for finished files of this same commit
+        id: look
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success" \
+            --jq '.workflow_runs[0].id // empty')"
+          if [ -n "$run" ]; then
+            kept="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.expired | not) | .name]')"
+            for name in mac release-android release-windows-x64 release-linux-x86_64 release-linux-aarch64 old-linux-x86_64; do
+              if ! jq -e --arg name "$name" 'index($name)' <<< "$kept" > /dev/null; then
+                echo "Run $run no longer has $name, so everything is built again"
+                run=""
+                break
+              fi
+            done
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Publishing the files of run: ${run:-this one}"
+
+  test:
+    needs: find
+    if: needs.find.outputs.run == ''
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -38,6 +74,8 @@ jobs:
       - run: cargo test --locked
 
   package:
+    needs: find
+    if: needs.find.outputs.run == ''
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -59,20 +97,30 @@ jobs:
 
   desktop:
     name: Desktop
+    needs: find
+    if: needs.find.outputs.run == ''
     uses: ./.github/workflows/desktop.yml
 
   android:
     name: Android and web
+    needs: find
+    if: needs.find.outputs.run == ''
     uses: ./.github/workflows/android.yml
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: [test, package, desktop, android]
+    needs: [find, test, package, desktop, android]
+    # The four builds are skipped when a rehearsal already did them.
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.find.result == 'success' &&
+      (needs.find.outputs.run != '' ||
+      (needs.test.result == 'success' && needs.package.result == 'success' &&
+      needs.desktop.result == 'success' && needs.android.result == 'success'))
     # Mac runners can be scarce, and nothing here needs one.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     env:
       TAG: ${{ github.ref_name }}
       GH_REPO: ${{ github.repository }}
@@ -81,11 +129,15 @@ jobs:
         with:
           pattern: "{mac,release-*}"
           merge-multiple: true
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       # Built by the test job, so that the job holding the key compiles nothing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: old-linux-x86_64
           path: signer
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Gather the files
         run: |
           mkdir files
