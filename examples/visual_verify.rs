@@ -57,11 +57,19 @@ fn main() {
                     }
                 }
 
-                // 1. Default Read View (Light Theme, Genesis 1 BSB)
-                capture(cx, handle, out_dir.join("01_read_light.png")).await;
+                // 1. Default Schuyler Treveris View (Light Parchment, sidebar closed, Genesis 1 BSB)
+                capture(cx, handle, out_dir.join("01_treveris_light.png")).await;
 
-                // 2. Read View with Highlighted Verse, Action Bar & Commentary Panel open
+                // 2. Treveris View with Aa Typesetting & Theme Popover open
                 let _ = handle.update(cx, |app, _w, cx| {
+                    app.state.typography_popover_open = true;
+                    cx.notify();
+                });
+                capture(cx, handle, out_dir.join("02_treveris_typography_popover.png")).await;
+
+                // 3. Treveris View with Highlighted Paragraph, Action Bar & Commentary Panel
+                let _ = handle.update(cx, |app, _w, cx| {
+                    app.state.typography_popover_open = false;
                     app.state.select_verse(Some(1), false);
                     app.state
                         .study
@@ -71,37 +79,29 @@ fn main() {
                     app.snap_animations();
                     cx.notify();
                 });
-                capture(cx, handle, out_dir.join("02_read_commentary.png")).await;
+                capture(cx, handle, out_dir.join("03_treveris_commentary.png")).await;
 
-                // 3. Dark Theme + Latin Vulgate (John 1)
+                // 4. Deep Ink Dark Treveris + Latin Vulgate (Iohannem 1)
                 let _ = handle.update(cx, |app, _w, cx| {
                     app.state.set_theme_mode(ThemeMode::Dark);
+                    app.state.commentary_open = false;
+                    app.state.select_verse(None, false);
+                    app.snap_animations();
                     let _ = app.state.bible_repo.switch_translation("lat_clv");
                     let _ = app.state.navigate_to(PassageRef::chapter("JHN", 1));
-                    app.state.select_verse(Some(1), false);
-                    app.state.loaded_commentary = offline_preview("JHN", 1);
                     cx.notify();
                 });
-                capture(cx, handle, out_dir.join("03_read_dark_latin.png")).await;
+                capture(cx, handle, out_dir.join("04_treveris_dark_latin.png")).await;
 
-                // 4. Translation Library Modal (Light theme)
+                // 5. Sepia Theme + Classic Paragraph Style (German Luther 1912)
                 let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.set_theme_mode(ThemeMode::Light);
-                    app.state.commentary_open = false;
-                    app.snap_animations();
-                    app.state.library_open = true;
+                    app.state.set_theme_mode(ThemeMode::Sepia);
+                    app.state.typography.style = bible_app::theme::ReadingStyle::ClassicParagraph;
+                    let _ = app.state.bible_repo.switch_translation("deu_l12");
+                    let _ = app.state.navigate_to(PassageRef::chapter("PSA", 23));
                     cx.notify();
                 });
-                capture(cx, handle, out_dir.join("04_library_modal.png")).await;
-
-                // 5. Quick Search Modal (Cmd+K)
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.library_open = false;
-                    app.state.search_open = true;
-                    app.state.search_query = "John 3:16".into();
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("05_search_modal.png")).await;
+                capture(cx, handle, out_dir.join("05_sepia_german_paragraph.png")).await;
 
                 // 6. Memorize Dashboard
                 let _ = handle.update(cx, |app, _w, cx| {

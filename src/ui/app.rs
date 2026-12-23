@@ -25,7 +25,7 @@ use crate::ui::memorize_view::{
     DeckCardView, MemorizeDashboardCallbacks, MemorizeDashboardView, PrayerCatalogItemView,
     render_memorize_dashboard,
 };
-use crate::ui::reader::render_reader;
+use crate::ui::reader::{render_reader, render_typography_popover};
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
 use crate::ui::study_panels::{
     SearchModalProps, SearchResultItem, format_passage_ref, render_search_modal,
@@ -375,6 +375,8 @@ impl BibleApp {
                 self.state.search_open = false;
             } else if self.state.library_open {
                 self.state.library_open = false;
+            } else if self.state.typography_popover_open {
+                self.state.typography_popover_open = false;
             } else if self.state.note_editor_open {
                 self.state.note_editor_open = false;
             } else if self.state.prayer_picker_open {
@@ -1200,6 +1202,9 @@ impl Render for BibleApp {
             .child(render_header(&self.state, cx))
             .child(main_body)
             .child(render_library_modal(&lib_view, theme, &lib_cbs))
+            .when(self.state.typography_popover_open, |d| {
+                d.child(render_typography_popover(&self.state, cx))
+            })
             .when_some(search_overlay, |d, modal| d.child(modal))
             .when_some(toast, |d, msg| {
                 d.child(

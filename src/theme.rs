@@ -6,24 +6,26 @@ use serde::{Deserialize, Serialize};
 pub enum ThemeMode {
     #[default]
     Light,
-    Dark,
     Sepia,
+    Dark,
 }
 
 impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Sepia, ThemeMode::Dark];
+
     pub fn label(self) -> &'static str {
         match self {
-            ThemeMode::Light => "Light",
-            ThemeMode::Dark => "Dark",
+            ThemeMode::Light => "Parchment",
             ThemeMode::Sepia => "Sepia",
+            ThemeMode::Dark => "Deep Ink",
         }
     }
 
     pub fn next(self) -> Self {
         match self {
-            ThemeMode::Light => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Sepia,
-            ThemeMode::Sepia => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Sepia,
+            ThemeMode::Sepia => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::Light,
         }
     }
 
@@ -33,6 +35,121 @@ impl ThemeMode {
             ThemeMode::Dark => Theme::dark(),
             ThemeMode::Sepia => Theme::sepia(),
         }
+    }
+}
+
+/// Selectable Bible typesetting styles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum ReadingStyle {
+    /// Schuyler Treveris-inspired: flowing paragraphs, embellished rubric drop cap,
+    /// discrete margin verse markers, and serene single-column book typography.
+    #[default]
+    Treveris,
+    /// Flowing paragraphs with subtle inline rubric verse numbers.
+    ClassicParagraph,
+    /// Analytical verse-by-verse layout with aligned margin numbers.
+    VerseByVerse,
+    /// Pure distraction-free literary prose with embellished drop cap and no verse numbers.
+    ReadersPure,
+}
+
+impl ReadingStyle {
+    pub const ALL: [ReadingStyle; 4] = [
+        ReadingStyle::Treveris,
+        ReadingStyle::ClassicParagraph,
+        ReadingStyle::VerseByVerse,
+        ReadingStyle::ReadersPure,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReadingStyle::Treveris => "Treveris",
+            ReadingStyle::ClassicParagraph => "Paragraph",
+            ReadingStyle::VerseByVerse => "Verse",
+            ReadingStyle::ReadersPure => "Pure",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            ReadingStyle::Treveris => "Drop cap · Margin refs",
+            ReadingStyle::ClassicParagraph => "Inline verse numbers",
+            ReadingStyle::VerseByVerse => "Line-by-line study",
+            ReadingStyle::ReadersPure => "Pure uninterrupted prose",
+        }
+    }
+}
+
+/// Curated editorial book typefaces available natively on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum ReaderFont {
+    #[default]
+    IowanOldStyle,
+    Baskerville,
+    HoeflerText,
+    Georgia,
+    SystemSans,
+}
+
+impl ReaderFont {
+    pub const ALL: [ReaderFont; 5] = [
+        ReaderFont::IowanOldStyle,
+        ReaderFont::Baskerville,
+        ReaderFont::HoeflerText,
+        ReaderFont::Georgia,
+        ReaderFont::SystemSans,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReaderFont::IowanOldStyle => "Iowan",
+            ReaderFont::Baskerville => "Baskerville",
+            ReaderFont::HoeflerText => "Hoefler",
+            ReaderFont::Georgia => "Georgia",
+            ReaderFont::SystemSans => "Sans",
+        }
+    }
+
+    pub fn family_name(self) -> &'static str {
+        match self {
+            ReaderFont::IowanOldStyle => "Iowan Old Style",
+            ReaderFont::Baskerville => "Baskerville",
+            ReaderFont::HoeflerText => "Hoefler Text",
+            ReaderFont::Georgia => "Georgia",
+            ReaderFont::SystemSans => ".SystemUIFont",
+        }
+    }
+}
+
+/// User-customizable typesetting preferences for the Scripture reader.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TypographySettings {
+    pub style: ReadingStyle,
+    pub font: ReaderFont,
+    pub font_size_px: f32,
+}
+
+impl Default for TypographySettings {
+    fn default() -> Self {
+        Self {
+            style: ReadingStyle::Treveris,
+            font: ReaderFont::IowanOldStyle,
+            font_size_px: 18.5,
+        }
+    }
+}
+
+impl TypographySettings {
+    pub fn line_height_px(self) -> f32 {
+        (self.font_size_px * 1.72).round()
+    }
+
+    pub fn decrease_size(&mut self) {
+        self.font_size_px = (self.font_size_px - 1.5).max(14.0);
+    }
+
+    pub fn increase_size(&mut self) {
+        self.font_size_px = (self.font_size_px + 1.5).min(26.0);
     }
 }
 
@@ -81,6 +198,9 @@ pub struct Theme {
     pub text_secondary: Hsla,
     pub text_muted: Hsla,
     pub accent: Hsla,
+    /// Schuyler Treveris-inspired rubric crimson for drop caps, chapter numerals, and fine ornaments.
+    pub rubric: Hsla,
+    pub rubric_soft: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
     pub danger: Hsla,
@@ -95,17 +215,19 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
-            bg_app: rgb(0xFAF8F5).into(),
-            bg_sidebar: rgb(0xF3EFE8).into(),
-            bg_header: rgb(0xF6F3EC).into(),
+            bg_app: rgb(0xFBF9F4).into(),
+            bg_sidebar: rgb(0xF4F0E8).into(),
+            bg_header: rgb(0xFBF9F4).into(),
             bg_surface: rgb(0xFFFFFF).into(),
-            bg_surface_hover: rgb(0xEAE4D9).into(),
-            bg_accent_soft: rgb(0xEFE5D4).into(),
-            border: rgb(0xE2DBD0).into(),
-            text_primary: rgb(0x1F1D1A).into(),
-            text_secondary: rgb(0x4E4A43).into(),
-            text_muted: rgb(0x827C72).into(),
+            bg_surface_hover: rgb(0xEDE7DC).into(),
+            bg_accent_soft: rgb(0xF1E7D8).into(),
+            border: rgb(0xE6DFD3).into(),
+            text_primary: rgb(0x1E1B18).into(),
+            text_secondary: rgb(0x524C44).into(),
+            text_muted: rgb(0x8C8478).into(),
             accent: rgb(0x8C5A2B).into(),
+            rubric: rgb(0x9E2A2B).into(),
+            rubric_soft: rgb(0xF6EAE8).into(),
             success: rgb(0x2E7D52).into(),
             warning: rgb(0xB7791F).into(),
             danger: rgb(0xB83B3B).into(),
@@ -120,17 +242,19 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            bg_app: rgb(0x161513).into(),
-            bg_sidebar: rgb(0x1D1B18).into(),
-            bg_header: rgb(0x1A1916).into(),
-            bg_surface: rgb(0x24221E).into(),
-            bg_surface_hover: rgb(0x2E2B26).into(),
-            bg_accent_soft: rgb(0x3A2E20).into(),
-            border: rgb(0x302D28).into(),
-            text_primary: rgb(0xEFECE6).into(),
-            text_secondary: rgb(0xB8B2A6).into(),
-            text_muted: rgb(0x857E72).into(),
+            bg_app: rgb(0x151412).into(),
+            bg_sidebar: rgb(0x1B1917).into(),
+            bg_header: rgb(0x151412).into(),
+            bg_surface: rgb(0x22201C).into(),
+            bg_surface_hover: rgb(0x2C2924).into(),
+            bg_accent_soft: rgb(0x382C1F).into(),
+            border: rgb(0x2B2823).into(),
+            text_primary: rgb(0xECE7DF).into(),
+            text_secondary: rgb(0xB5AEA2).into(),
+            text_muted: rgb(0x80796D).into(),
             accent: rgb(0xD69E63).into(),
+            rubric: rgb(0xD86460).into(),
+            rubric_soft: rgb(0x2D1D1C).into(),
             success: rgb(0x52B788).into(),
             warning: rgb(0xE9B949).into(),
             danger: rgb(0xE06C6C).into(),
@@ -145,17 +269,19 @@ impl Theme {
     pub fn sepia() -> Self {
         Self {
             mode: ThemeMode::Sepia,
-            bg_app: rgb(0xF4ECD8).into(),
-            bg_sidebar: rgb(0xEBE0C6).into(),
-            bg_header: rgb(0xEFE6CF).into(),
-            bg_surface: rgb(0xF9F3E3).into(),
-            bg_surface_hover: rgb(0xE4D7BA).into(),
-            bg_accent_soft: rgb(0xE8D5B7).into(),
-            border: rgb(0xD8C9AA).into(),
-            text_primary: rgb(0x2B241A).into(),
-            text_secondary: rgb(0x5C4F3D).into(),
-            text_muted: rgb(0x8B7B65).into(),
+            bg_app: rgb(0xF5EEDB).into(),
+            bg_sidebar: rgb(0xECE1C9).into(),
+            bg_header: rgb(0xF5EEDB).into(),
+            bg_surface: rgb(0xFAF4E6).into(),
+            bg_surface_hover: rgb(0xE5D8BC).into(),
+            bg_accent_soft: rgb(0xE9D7BA).into(),
+            border: rgb(0xDACBB0).into(),
+            text_primary: rgb(0x292118).into(),
+            text_secondary: rgb(0x5C4E3C).into(),
+            text_muted: rgb(0x8C7B64).into(),
             accent: rgb(0x8A4F1E).into(),
+            rubric: rgb(0x942626).into(),
+            rubric_soft: rgb(0xEEDCD4).into(),
             success: rgb(0x2D6A4F).into(),
             warning: rgb(0x9C6615).into(),
             danger: rgb(0xA63434).into(),

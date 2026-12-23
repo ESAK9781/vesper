@@ -3,6 +3,7 @@ use crate::state::AppState;
 use crate::ui::BibleApp;
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
+/// Calm, minimalist, borderless top bar inspired by fine print readers.
 pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoElement {
     let theme = state.theme;
     let is_read = state.active_tab == AppTab::Read;
@@ -18,9 +19,9 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .unwrap_or_else(|| format!("{} {}", state.current.book_id, state.current.chapter));
 
     div()
-        .h(px(56.0))
+        .h(px(48.0))
         .w_full()
-        .px(px(16.0))
+        .px(px(18.0))
         .flex()
         .items_center()
         .justify_between()
@@ -28,25 +29,29 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .border_b_1()
         .border_color(theme.border)
         .child(
-            // Left: Brand emblem + sidebar toggle + passage & translation pills
+            // Left: quiet sidebar icon, subtle brand emblem, passage title & translation trigger
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.0))
-                .child(render_logo_mark(theme))
+                .gap(px(8.0))
                 .when(is_read, |d| {
+                    let sb_open = state.sidebar_open;
                     d.child(
                         div()
                             .id("toggle-sidebar-btn")
-                            .px(px(9.0))
-                            .py(px(5.0))
+                            .w(px(30.0))
+                            .h(px(28.0))
                             .rounded(px(6.0))
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_secondary)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .text_color(if sb_open {
+                                theme.text_primary
+                            } else {
+                                theme.text_muted
+                            })
+                            .when(sb_open, |s| s.bg(theme.bg_surface_hover))
                             .cursor_pointer()
                             .hover(move |s| {
                                 s.bg(theme.bg_surface_hover)
@@ -55,34 +60,46 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                             .on_click(cx.listener(|app, _event, _window, cx| {
                                 app.toggle_sidebar(cx);
                             }))
-                            .child(if state.sidebar_open {
-                                "Hide"
-                            } else {
-                                "Sidebar"
-                            }),
+                            .child("☰"),
+                    )
+                })
+                .child(render_brand_mark(theme))
+                .when(is_read, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.border)
+                            .child("·"),
                     )
                     .child(
                         div()
+                            .id("header-passage-title")
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.bg_surface_hover))
+                            .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.toggle_sidebar(cx);
+                            }))
                             .child(heading),
                     )
                     .child(
                         div()
                             .id("open-library-btn")
-                            .px(px(9.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(theme.bg_accent_soft)
-                            .border_1()
-                            .border_color(theme.border)
+                            .px(px(7.0))
+                            .py(px(3.0))
+                            .rounded(px(5.0))
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.accent)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.rubric)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
+                            .hover(move |s| s.bg(theme.rubric_soft))
                             .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.state.typography_popover_open = false;
                                 app.open_library_modal(cx);
                             }))
                             .child(trans_badge),
@@ -90,18 +107,20 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                 }),
         )
         .child(
-            // Center: Segmented Read | Memorize switcher
+            // Center: quiet typographic Read | Memorize switcher
             div()
-                .p(px(3.0))
-                .rounded(px(8.0))
-                .bg(theme.bg_sidebar)
-                .border_1()
-                .border_color(theme.border)
                 .flex()
                 .items_center()
-                .gap(px(2.0))
-                .child(render_tab_pill("tab-read", "Read", AppTab::Read, state.active_tab, theme, cx))
-                .child(render_tab_pill(
+                .gap(px(4.0))
+                .child(render_tab_item(
+                    "tab-read",
+                    "Read",
+                    AppTab::Read,
+                    state.active_tab,
+                    theme,
+                    cx,
+                ))
+                .child(render_tab_item(
                     "tab-memorize",
                     "Memorize",
                     AppTab::Memorize,
@@ -111,157 +130,185 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                 )),
         )
         .child(
-            // Right: Quick Search, Commentary toggle, Theme switcher, Prev/Next
+            // Right: quiet borderless controls (Aa Typesetting/Theme, Search, Commentary, Prev/Next)
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(4.0))
+                .when(is_read, |d| {
+                    let typo_open = state.typography_popover_open;
+                    d.child(
+                        div()
+                            .id("toggle-typography-btn")
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .font_family(state.typography.font.family_name())
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if typo_open {
+                                theme.rubric
+                            } else {
+                                theme.text_secondary
+                            })
+                            .when(typo_open, |s| s.bg(theme.rubric_soft))
+                            .cursor_pointer()
+                            .hover(move |s| {
+                                s.bg(theme.bg_surface_hover)
+                                    .text_color(theme.text_primary)
+                            })
+                            .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.state.typography_popover_open =
+                                    !app.state.typography_popover_open;
+                                cx.notify();
+                            }))
+                            .child("Aa"),
+                    )
+                })
                 .child(
                     div()
                         .id("quick-search-btn")
-                        .px(px(9.0))
-                        .py(px(5.0))
+                        .px(px(8.0))
+                        .py(px(4.0))
                         .rounded(px(6.0))
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(theme.text_secondary)
+                        .text_color(theme.text_muted)
                         .cursor_pointer()
                         .hover(move |s| {
                             s.bg(theme.bg_surface_hover)
                                 .text_color(theme.text_primary)
                         })
                         .on_click(cx.listener(|app, _event, _window, cx| {
+                            app.state.typography_popover_open = false;
                             app.state.search_open = true;
                             app.state.search_query.clear();
                             cx.notify();
                         }))
-                        .child("Search  ⌘K"),
+                        .child("⌘K"),
                 )
                 .when(is_read, |d| {
                     let open = state.commentary_open;
                     d.child(
                         div()
                             .id("toggle-commentary-btn")
-                            .px(px(9.0))
-                            .py(px(5.0))
+                            .px(px(8.0))
+                            .py(px(4.0))
                             .rounded(px(6.0))
-                            .border_1()
-                            .border_color(if open { theme.accent } else { theme.border })
-                            .bg(if open {
-                                theme.bg_accent_soft
-                            } else {
-                                theme.bg_surface
-                            })
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if open {
-                                theme.accent
+                                theme.rubric
                             } else {
                                 theme.text_secondary
                             })
+                            .when(open, |s| s.bg(theme.rubric_soft))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
+                            .hover(move |s| {
+                                s.bg(theme.bg_surface_hover)
+                                    .text_color(theme.text_primary)
+                            })
                             .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.state.typography_popover_open = false;
                                 app.toggle_commentary_panel(cx);
                             }))
                             .child("Commentary"),
                     )
-                })
-                .child(
-                    div()
-                        .id("cycle-theme-btn")
-                        .px(px(9.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| {
-                            s.bg(theme.bg_surface_hover)
-                                .text_color(theme.text_primary)
-                        })
-                        .on_click(cx.listener(|app, _event, _window, cx| {
-                            app.state.cycle_theme();
-                            cx.notify();
-                        }))
-                        .child(state.theme_mode.label()),
-                )
-                .when(is_read, |d| {
-                    d.child(
-                        div()
-                            .id("prev-chapter-btn")
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(6.0))
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_xs()
-                            .text_color(theme.text_primary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
-                            .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.go_prev_chapter(cx);
-                            }))
-                            .child("‹"),
-                    )
                     .child(
                         div()
-                            .id("next-chapter-btn")
+                            .ml(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .id("prev-chapter-btn")
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .text_color(theme.text_muted)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(theme.bg_surface_hover)
+                                            .text_color(theme.text_primary)
+                                    })
+                                    .on_click(cx.listener(|app, _event, _window, cx| {
+                                        app.go_prev_chapter(cx);
+                                    }))
+                                    .child("‹"),
+                            )
+                            .child(
+                                div()
+                                    .id("next-chapter-btn")
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .text_color(theme.text_muted)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(theme.bg_surface_hover)
+                                            .text_color(theme.text_primary)
+                                    })
+                                    .on_click(cx.listener(|app, _event, _window, cx| {
+                                        app.go_next_chapter(cx);
+                                    }))
+                                    .child("›"),
+                            ),
+                    )
+                })
+                .when(!is_read, |d| {
+                    d.child(
+                        div()
+                            .id("cycle-theme-btn")
                             .px(px(8.0))
-                            .py(px(5.0))
+                            .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
                             .text_xs()
-                            .text_color(theme.text_primary)
+                            .text_color(theme.text_secondary)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
+                            .hover(move |s| {
+                                s.bg(theme.bg_surface_hover)
+                                    .text_color(theme.text_primary)
+                            })
                             .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.go_next_chapter(cx);
+                                app.state.cycle_theme();
+                                cx.notify();
                             }))
-                            .child("›"),
+                            .child(state.theme_mode.label()),
                     )
                 }),
         )
 }
 
-fn render_logo_mark(theme: crate::theme::Theme) -> impl IntoElement {
+fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(
             div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(7.0))
-                .bg(theme.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.bg_surface)
+                .text_sm()
+                .text_color(theme.rubric)
                 .child("✦"),
         )
         .child(
             div()
+                .font_family("Iowan Old Style")
                 .text_sm()
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
                 .child("Verbum"),
         )
 }
 
-fn render_tab_pill(
+fn render_tab_item(
     id: &'static str,
     label: &'static str,
     tab: AppTab,
@@ -283,16 +330,15 @@ fn render_tab_pill(
         })
         .cursor_pointer()
         .when(is_active, |d| {
-            d.bg(theme.bg_surface)
+            d.bg(theme.bg_surface_hover)
                 .text_color(theme.text_primary)
-                .border_1()
-                .border_color(theme.border)
         })
         .when(!is_active, |d| {
-            d.text_color(theme.text_secondary)
+            d.text_color(theme.text_muted)
                 .hover(move |s| s.text_color(theme.text_primary))
         })
         .on_click(cx.listener(move |app, _event, _window, cx| {
+            app.state.typography_popover_open = false;
             app.state.active_tab = tab;
             cx.notify();
         }))

@@ -9,7 +9,7 @@ use crate::memorize::{
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo};
 use crate::study::StudyStore;
-use crate::theme::{Theme, ThemeMode};
+use crate::theme::{Theme, ThemeMode, TypographySettings};
 use crate::ui::library_modal::LanguageFilter;
 use crate::ui::memorize_session::{PracticeStage, Sm2Rating};
 use crate::ui::memorize_view::MemorizeFilter;
@@ -72,6 +72,8 @@ pub struct AppState {
 
     pub theme_mode: ThemeMode,
     pub theme: Theme,
+    pub typography: TypographySettings,
+    pub typography_popover_open: bool,
 
     // Study tools (highlights, notes, bookmarks, history)
     pub study: StudyStore,
@@ -172,11 +174,13 @@ impl AppState {
             current_chapter_data,
             chapter_loading: false,
             active_tab: AppTab::Read,
-            sidebar_open: true,
+            sidebar_open: false,
             sidebar_tab: SidebarTab::Books,
             expanded_book_id: Some(first_book),
             theme_mode: ThemeMode::Light,
             theme: Theme::light(),
+            typography: TypographySettings::default(),
+            typography_popover_open: false,
             study,
             note_editor_open: false,
             note_draft: String::new(),
@@ -768,9 +772,9 @@ mod tests {
         let mut state = AppState::new();
         assert_eq!(state.theme_mode, ThemeMode::Light);
         state.cycle_theme();
-        assert_eq!(state.theme_mode, ThemeMode::Dark);
-        state.cycle_theme();
         assert_eq!(state.theme_mode, ThemeMode::Sepia);
+        state.cycle_theme();
+        assert_eq!(state.theme_mode, ThemeMode::Dark);
         state.cycle_theme();
         assert_eq!(state.theme_mode, ThemeMode::Light);
     }
