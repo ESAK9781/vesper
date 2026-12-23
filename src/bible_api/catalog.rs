@@ -171,7 +171,11 @@ pub fn languages(entries: &[CatalogEntry], query: &str) -> Vec<Language> {
             || fold(&format!("{} {}", l.name, l.own_name)).contains(&query)
             || fold(&l.code) == query
     });
-    found.sort_by_cached_key(|l| (l.code != "eng", l.name.to_lowercase()));
+    // 'Auhelawa belongs among the As.
+    found.sort_by_cached_key(|l| {
+        let name = l.name.trim_start_matches(|c: char| !c.is_alphanumeric());
+        (l.code != "eng", name.to_lowercase())
+    });
     found
 }
 

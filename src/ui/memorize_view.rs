@@ -439,12 +439,10 @@ fn render_daily_hero_card(
                         ),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
+        // Nothing to practise until something is in the deck.
+        .when(!view.deck_items.is_empty(), |d| {
+            d.child(
+                div().flex().child(
                     div()
                         .id("memorize-start-daily-btn")
                         .px(px(16.0))
@@ -459,7 +457,8 @@ fn render_daily_hero_card(
                         })
                         .child(cta_label),
                 ),
-        )
+            )
+        })
 }
 
 fn render_freeplay_card(
