@@ -85,6 +85,21 @@ best known one in its language that has them (`catalog::lenders`). A borrowed bo
 shows its true translation wherever a name or code stands. With it off, those books
 appear nowhere.
 
+## Settings
+
+Everything that can be set is in one place (`settings.rs`), behind the button at
+the end of the header. The rest of the app shows only the translations and
+commentaries someone has added (`AppState::library`) and links here for more.
+
+- The list of available translations comes from `bible_api/catalog.rs`, one
+  language at a time and the most widely used first.
+- A favourite translation serves the verse of the day and search. Without one,
+  that is the translation being read.
+- Starting over erases `platform::own_dir()` and nothing outside it. Downloads
+  still under way are told to stop first, so nothing old is written back.
+
+A sheet has to `occlude()` what lies under it, or the page scrolls along.
+
 ## Loading
 
 Anything on the device shows at once. Otherwise the chapter is fetched, then the
@@ -106,6 +121,7 @@ code as the desktop.
 | `src/platform` | files, network and storage on each platform |
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
+| `src/ui/settings.rs` | settings, translations, commentaries, prayers, starting over |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
 | `web/`, `docs/` | the web app's page and worker; the website |

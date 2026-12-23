@@ -160,6 +160,7 @@ const STEPS: &[Step] = &[
     ("settings-translations", |app, w, cx| {
         app.open_overlay(Overlay::Settings(SettingsTab::Translations), w, cx);
     }),
+    ("settings-favourite", |app, _, cx| app.set_favourite(Some(bundled("lat_clv")), cx)),
     ("settings-available", |app, _, cx| app.show_available(Some("eng"), "", cx)),
     ("settings-available-all", |app, _, cx| app.show_available(None, "", cx)),
     ("settings-available-none", |app, _, cx| app.show_available(Some("eng"), "luther", cx)),
