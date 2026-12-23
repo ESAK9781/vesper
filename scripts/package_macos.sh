@@ -20,7 +20,20 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # rustup brings the linker, and the frameworks to link against are in the SDK.
-linker="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/rust-lld"
+# Away from a Mac, rustc marks the app as made with the SDK of the oldest macOS
+# it runs on, and macOS would give it the window style of that time.
+# Its path stays the same, or cargo would compile everything again.
+mkdir -p "$target_dir"
+linker="$(realpath "$target_dir")/mac-linker"
+cat > "$linker" <<LINKER
+#!/usr/bin/env bash
+args=("\$@")
+for i in "\${!args[@]}"; do
+  if [ "\${args[i]}" = -platform_version ]; then args[i+3]=$(jq -r .Version "$SDKROOT/SDKSettings.json"); fi
+done
+exec "$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/rust-lld" "\${args[@]}"
+LINKER
+chmod +x "$linker"
 targets=(aarch64-apple-darwin x86_64-apple-darwin)
 flags=()
 for target in "${targets[@]}"; do
