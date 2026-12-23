@@ -861,9 +861,15 @@ impl BibleApp {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
-                                    .child(heading(self.time_of_day().heading(), 25.0, theme))
+                                    .gap(px(8.0))
+                                    .child(heading(
+                                        self.time_of_day().heading(),
+                                        if layout.width < 360.0 { 21.0 } else { 25.0 },
+                                        theme,
+                                    ))
                                     .children(begin),
                             )
                             .children(kept)

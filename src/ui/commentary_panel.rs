@@ -83,8 +83,8 @@ pub fn render_commentary_panel(
     }
 
     let inner = div()
-        // Keeps its width while the panel slides open.
-        .w(px(COMMENTARY_PANEL_OPEN_WIDTH.max(clamped_width)))
+        // Beside the text it keeps its width while it slides open.
+        .w(px(if view.phone { clamped_width } else { COMMENTARY_PANEL_OPEN_WIDTH.max(clamped_width) }))
         .h_full()
         .flex()
         .flex_col()
@@ -151,6 +151,7 @@ fn render_panel_header(
                         .min_w_0()
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_muted)
@@ -158,6 +159,8 @@ fn render_panel_header(
                         )
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
                                 .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(999.0))
@@ -448,6 +451,8 @@ fn render_offline_or_empty_state(
                 .py(px(6.0))
                 .rounded(px(6.0))
                 .text_size(px(15.0))
+                .flex()
+                .justify_center()
                 .primary_look(theme)
                 .child("Add commentaries");
             if let Some(cb) = on_open_settings {

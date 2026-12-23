@@ -406,7 +406,7 @@ fn render_stages(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
             .flex_col()
             .justify_between()
             .items_center()
-            .text_size(view.layout.small_text())
+            .text_size(if view.layout.width < 380.0 { px(12.0) } else { view.layout.small_text() })
             .text_color(if active { theme.rubric } else { theme.text_secondary })
             .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(!settled && !active, |d| {
@@ -611,7 +611,7 @@ fn render_tray(
             Tray::Next => column
                 .flex_row()
                 .items_center()
-                .child(hint)
+                .child(div().flex_1().min_w_0().child(hint))
                 .child(next("Next")),
             Tray::Options { options: list, lines, step } => {
                 column.child(hint).child(options(list, *lines, *step))

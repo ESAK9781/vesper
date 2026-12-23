@@ -53,11 +53,14 @@ impl BibleApp {
         format!("{book} {}", current.chapter)
     }
 
-    /// "KJV", or "CLV · KJV" when reading two together.
-    fn translation_label(&self) -> String {
+    /// "KJV", or "CLV · KJV" when reading two together. Where room is short,
+    /// "CLV +1", so that the passage can still be read.
+    fn translation_label(&self, layout: Layout) -> String {
         let state = &self.state;
         let mut label = state.shown_translation().code.clone();
-        if state.is_parallel() {
+        if state.is_parallel() && layout.width < 1000.0 {
+            label.push_str(&format!(" +{}", state.sides.len()));
+        } else if state.is_parallel() {
             for side in &state.sides {
                 label.push_str(" · ");
                 label.push_str(&side.info.code);
@@ -78,7 +81,11 @@ impl BibleApp {
             .items_center()
             .gap(px(3.0))
             .font_family(DISPLAY_FONT)
-            .text_size(px(if layout.phone { 19.0 } else { 16.0 }))
+            .text_size(px(match layout.width {
+                w if w < 350.0 => 17.0,
+                _ if layout.phone => 19.0,
+                _ => 16.0,
+            }))
             .text_color(theme.text_primary)
             .cursor_pointer()
             .hover(move |s| s.bg(theme.bg_surface_hover))
@@ -107,7 +114,7 @@ impl BibleApp {
             .text_color(theme.rubric)
             .cursor_pointer()
             .hover(|s| s.opacity(0.85))
-            .child(div().min_w_0().truncate().child(self.translation_label()))
+            .child(div().min_w_0().truncate().child(self.translation_label(layout)))
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
                 app.open_overlay(Overlay::Translations, window, cx);
             }))
@@ -276,7 +283,13 @@ impl BibleApp {
                 }),
             ))
             .child(
-                side()
+                // Its buttons keep their room; the passage gives way.
+                div()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .justify_end()
                     .children(self.render_update_notice(layout, cx))
                     .when(reading, |d| d.child(self.render_parallel_button(layout, cx)))
@@ -320,9 +333,17 @@ impl BibleApp {
     pub(super) fn render_update_notice(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(not(target_family = "wasm"))]
         if matches!(crate::update::state(cx), crate::update::UpdateState::Ready { .. }) {
+            let restart = cx.listener(|_, _: &ClickEvent, _, cx| crate::update::restart(cx));
+            if layout.width < 1000.0 {
+                return Some(
+                    icon_button("restart-to-update", Icon::Refresh, "Restart to update", true, layout, self.state.theme)
+                        .on_click(restart)
+                        .into_any_element(),
+                );
+            }
             return Some(
                 crate::ui::kit::quiet_button("restart-to-update", "Restart to update", layout, self.state.theme)
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| crate::update::restart(cx)))
+                    .on_click(restart)
                     .into_any_element(),
             );
         }

@@ -345,7 +345,8 @@ impl BibleApp {
             .into_any_element()
     }
 
-    /// The kinds of prayer, in one line that moves sideways.
+    /// The kinds of prayer: on a phone in one line that moves sideways, and
+    /// all in sight on a wide screen, where a mouse could not move it.
     fn category_chips(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
         let chosen = self.prayers.category;
@@ -353,9 +354,14 @@ impl BibleApp {
         div()
             .id("prayer-categories")
             .w_full()
-            .overflow_x_scroll()
+            .when(layout.phone, |d| d.overflow_x_scroll())
             .child(
-                div().px(px(side(layout))).flex().flex_shrink_0().gap(px(6.0)).children(
+                div()
+                    .px(px(side(layout)))
+                    .flex()
+                    .gap(px(6.0))
+                    .map(|d| if layout.phone { d.flex_shrink_0() } else { d.flex_wrap() })
+                    .children(
                     all.chain(CATEGORIES.iter().map(|(key, name)| (Some(*key), *name))).map(
                         |(key, name)| {
                             let on = key == chosen;
@@ -458,7 +464,12 @@ impl BibleApp {
         let forgetting =
             learned && self.settings.confirming && self.prayers.forgetting == Some(key);
 
-        let mut opening = prayer.text.split_whitespace().take(16).collect::<Vec<_>>().join(" ");
+        // Longer than any row has room for, but for the shortest words.
+        let mut words = prayer.text.split_whitespace();
+        let mut opening = words.by_ref().take(24).collect::<Vec<_>>().join(" ");
+        if words.next().is_some() {
+            opening.push('…');
+        }
         if prayer.language != self.prayers.language {
             opening = format!("{} · {opening}", language_name(prayer.language));
         }

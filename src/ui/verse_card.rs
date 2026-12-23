@@ -3,6 +3,8 @@
 use crate::models::PassageRef;
 use crate::theme::HighlightColor;
 use crate::ui::BibleApp;
+use crate::ui::commentary_panel::COMMENTARY_PANEL_OPEN_WIDTH;
+use crate::ui::sidebar::SIDEBAR_OPEN_WIDTH;
 use crate::ui::kit::{Icon, Layout, heading, icon, icon_button, primary_button, quiet_button};
 use crate::ui::flow::VerseId;
 use crate::ui::places::Undo;
@@ -251,7 +253,7 @@ impl BibleApp {
                 if phone {
                     d.w_full().rounded_t(px(18.0)).border_t_1()
                 } else {
-                    d.w(px(540.0)).rounded(px(14.0)).border_1()
+                    d.w_full().max_w(px(540.0)).rounded(px(14.0)).border_1()
                 }
             })
             .child(header)
@@ -267,6 +269,7 @@ impl BibleApp {
                 .left_0()
                 .right_0()
                 .bottom(px(if phone { 0.0 } else { 20.0 }))
+                .when(!phone, |d| d.px(px(12.0)))
                 .flex()
                 .justify_center()
                 .child(card)
@@ -315,6 +318,10 @@ impl BibleApp {
         let favourite = self.state.favourite_at(&self.state.current).is_some();
         let memorized = self.state.is_selection_memorized();
         let noted = study.note_for_passage(&self.state.current).is_some();
+        // Icons stand above their names where the text column is narrow.
+        let beside = if self.state.commentary_open { COMMENTARY_PANEL_OPEN_WIDTH } else { 0.0 }
+            + if self.state.sidebar_open { SIDEBAR_OPEN_WIDTH } else { 0.0 };
+        let stacked = layout.phone || layout.width - beside < 560.0;
         let action = |label: &'static str, glyph: Icon, on: bool| {
             div()
                 .id(label)
@@ -330,15 +337,16 @@ impl BibleApp {
                 .text_color(if on { theme.rubric } else { theme.text_secondary })
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| {
-                    if layout.phone {
-                        d.h(px(54.0)).flex_col().gap(px(3.0)).text_size(px(11.0))
+                    if stacked {
+                        let size = if layout.width < 360.0 { 10.0 } else { 11.0 };
+                        d.h(px(54.0)).flex_col().gap(px(3.0)).text_size(px(size)).whitespace_nowrap()
                     } else {
                         d.h(px(34.0)).gap(px(6.0)).text_size(px(12.5))
                     }
                 })
                 .child(icon(
                     glyph,
-                    if layout.phone { 21.0 } else { 16.0 },
+                    if stacked { 21.0 } else { 16.0 },
                     if on { theme.rubric } else { theme.text_secondary },
                 ))
                 .child(label)
