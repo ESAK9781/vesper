@@ -308,7 +308,7 @@ fn render_daily_hero_card(
     } else if is_complete {
         "Every review is finished. You can still practise anything you like."
     } else {
-        "Tap a verse while reading and choose Memorize, or choose prayers in Settings."
+        "Tap a verse while reading and choose Memorize, or add a prayer from the library."
     };
 
     let cta_label = if has_due {
@@ -845,7 +845,7 @@ fn render_empty_deck_state(
     let (title, message) = if view.deck_items.is_empty() {
         (
             "Nothing to learn yet",
-            "While reading, tap a verse and choose Memorize. Prayers are in Settings, where you can read each one and choose its languages.",
+            "While reading, tap a verse and choose Memorize. Or choose from hundreds of traditional prayers.",
         )
     } else {
         ("Nothing of this kind", "Choose another filter above, or add a verse or prayer.")

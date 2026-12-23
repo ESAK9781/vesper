@@ -3,8 +3,6 @@
 
 use crate::bible_api::catalog::{self, CatalogEntry, Language};
 use crate::commentary::{CommentaryManager, config::default_theological_info};
-use crate::memorize::builtin_prayers;
-use crate::memorize::prayers::prayer_ids;
 use crate::models::{AppTab, TranslationInfo};
 use crate::platform::{self, fs};
 use crate::state::{AppState, Overlay, SettingsTab};
@@ -14,9 +12,9 @@ use crate::ui::kit::{
     Icon, Layout, Sheet, heading, icon, icon_button, primary_button, quiet_button, section_label,
     segmented, switch,
 };
+use crate::ui::prayer_library::PrayerPlace;
 use crate::ui::reader::language_name;
 use crate::ui::search::SearchState;
-use crate::vespers::Part;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
     Stateful, Styled, Window, div, prelude::*, px, uniform_list,
@@ -40,11 +38,8 @@ pub struct SettingsPlace {
     language: Option<String>,
     /// What was last looked for among the available translations, and found.
     found: Option<(CatalogQuery, Rc<[CatalogEntry]>)>,
-    /// The prayer that is open, and the language it is shown in.
-    prayer: Option<&'static str>,
-    prayer_language: &'static str,
     /// Something is about to be removed for good, if the reader agrees.
-    confirming: bool,
+    pub(super) confirming: bool,
 }
 
 impl Default for SettingsPlace {
@@ -56,8 +51,6 @@ impl Default for SettingsPlace {
             choosing_language: false,
             language: Some("eng".into()),
             found: None,
-            prayer: None,
-            prayer_language: "eng",
             confirming: false,
         }
     }
@@ -80,11 +73,11 @@ pub(super) fn settings_page(id: impl Into<SharedString>, layout: Layout) -> Stat
 }
 
 /// Space at the sides of a page.
-fn side(layout: Layout) -> f32 {
+pub(super) fn side(layout: Layout) -> f32 {
     if layout.phone { 20.0 } else { 26.0 }
 }
 
-fn note(text: impl Into<SharedString>, layout: Layout, theme: Theme) -> Div {
+pub(super) fn note(text: impl Into<SharedString>, layout: Layout, theme: Theme) -> Div {
     div()
         .text_size(layout.small_text())
         .line_height(px(if layout.phone { 19.0 } else { 17.0 }))
@@ -142,15 +135,6 @@ fn count_of(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// English name of a language prayers come in.
-fn prayer_language_name(code: &str) -> &'static str {
-    match code {
-        "deu" => "German",
-        "lat" => "Latin",
-        _ => "English",
-    }
-}
-
 /// What a page is about at the moment, for the list on a phone.
 fn section_detail(tab: SettingsTab, state: &AppState) -> String {
     let codes = |ids: Vec<String>| ids.join(", ");
@@ -193,17 +177,21 @@ impl BibleApp {
             }
             self.load_catalog(cx);
         }
+        if tab == SettingsTab::Prayers {
+            self.enter_prayers(cx);
+        }
     }
 
     /// Goes one step back within the settings. Returns whether there was one.
     pub(super) fn settings_back(&mut self, phone: bool, cx: &mut Context<Self>) -> bool {
+        if !self.settings.confirming && self.leave_prayers(cx) {
+            return true;
+        }
         let place = &mut self.settings;
         if place.confirming {
             place.confirming = false;
         } else if place.choosing_language {
             place.choosing_language = false;
-        } else if place.prayer.is_some() {
-            place.prayer = None;
         } else if phone && !place.sections {
             place.sections = true;
         } else {
@@ -698,7 +686,7 @@ impl BibleApp {
     }
 
     /// On a desktop, the way back within a page. A phone has it in the title.
-    fn back_row(&self, to: &'static str, layout: Layout, cx: &mut Context<Self>) -> Div {
+    pub(super) fn back_row(&self, to: &'static str, layout: Layout, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
         div().flex_shrink_0().px(px(side(layout) - 8.0)).flex().child(
             div()
@@ -818,190 +806,8 @@ impl BibleApp {
             .into_any_element()
     }
 
-    // ----------------------------------------------------------------- Prayers
-
-    /// Opens a prayer to read it and choose what it is used for.
-    pub fn open_prayer(&mut self, id: &'static str, language: &'static str, cx: &mut Context<Self>) {
-        self.settings.prayer = Some(id);
-        self.settings.prayer_language = language;
-        self.settings.confirming = false;
-        cx.notify();
-    }
-
-    /// Adds a prayer to the deck or removes it, asking first if that would
-    /// lose what the reader has learned.
-    fn toggle_memorized(&mut self, id: &str, language: &str, cx: &mut Context<Self>) {
-        match self.state.memorized_prayer(id, language) {
-            None => self.state.memorize_prayer(id, language),
-            Some(item) if item.review.last_reviewed_at.is_some() && !self.settings.confirming => {
-                self.settings.confirming = true;
-            }
-            Some(item) => {
-                let key = item.key.storage_id();
-                self.state.remove_memorize_item_by_storage_id(&key);
-                self.settings.confirming = false;
-            }
-        }
-        cx.notify();
-    }
-
-    fn prayers_page(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(id) = self.settings.prayer {
-            return self.prayer_page(id, layout, cx);
-        }
-        let theme = self.state.theme;
-        let rows = prayer_ids().into_iter().filter_map(|id| {
-            let versions = || builtin_prayers().iter().filter(move |p| p.id == id);
-            let shown = versions().next()?;
-            let names = |used: &dyn Fn(&str) -> bool| {
-                let names: Vec<_> =
-                    versions().filter(|p| used(p.language)).map(|p| prayer_language_name(p.language)).collect();
-                names.join(", ")
-            };
-            let said = names(&|l| self.state.vespers.settings.has_prayer(id, l));
-            let learned = names(&|l| self.state.memorized_prayer(id, l).is_some());
-            let detail = match (said.is_empty(), learned.is_empty()) {
-                (true, true) => "Not in use".to_string(),
-                (false, true) => format!("Vespers: {said}"),
-                (true, false) => format!("Memorize: {learned}"),
-                (false, false) => format!("Vespers: {said} · Memorize: {learned}"),
-            };
-            Some(
-                link_row(id, shown.title, detail, layout, theme)
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.open_prayer(id, shown.language, cx);
-                    })),
-            )
-        });
-        let rows: Vec<_> = rows.collect();
-        settings_page("settings-prayers", layout)
-            .gap(px(14.0))
-            .child(note(
-                "Open a prayer to read it, say it in Vespers or learn it by heart, in any of its languages.",
-                layout,
-                theme,
-            ))
-            .child(div().flex().flex_col().gap(px(6.0)).children(rows))
-            .into_any_element()
-    }
-
-    fn prayer_page(&self, id: &'static str, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.state.theme;
-        let versions: Vec<_> = builtin_prayers().iter().filter(|p| p.id == id).collect();
-        let Some(prayer) = versions
-            .iter()
-            .find(|p| p.language == self.settings.prayer_language)
-            .or(versions.first())
-        else {
-            return div().into_any_element();
-        };
-        let language = prayer.language;
-        let languages: Vec<_> = versions
-            .iter()
-            .map(|p| (p.language, SharedString::from(prayer_language_name(p.language))))
-            .collect();
-
-        let use_row = |id: &'static str, label: &'static str, on: bool| {
-            div()
-                .id(id)
-                .min_h(px(if layout.phone { 50.0 } else { 40.0 }))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(layout.ui_text())
-                        .text_color(theme.text_primary)
-                        .child(format!("{label} in {}", prayer_language_name(language))),
-                )
-                .child(switch(on, theme))
-        };
-        let settings = &self.state.vespers.settings;
-        let said = settings.has_prayer(id, language);
-        let silent = said && !settings.has(Part::Prayer) && !settings.has(Part::OpeningPrayer);
-        let learned = self.state.memorized_prayer(id, language).is_some();
-        let uses = div()
-            .flex()
-            .flex_col()
-            .child(use_row("say-in-vespers", "Say in Vespers", said).on_click(cx.listener(
-                move |app, _: &ClickEvent, _, cx| {
-                    app.change_vespers(|v| v.settings.toggle_prayer(id, language), cx);
-                },
-            )))
-            .when(silent, |d| {
-                d.child(note("Prayers are turned off in the Vespers settings.", layout, theme).pb(px(8.0)))
-            })
-            .child(
-                use_row("memorize-prayer", "Memorize", learned)
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.toggle_memorized(id, language, cx);
-                    })),
-            )
-            .when(learned && self.settings.confirming, |d| {
-                d.child(
-                    self.confirmation(
-                        "Stop memorizing this prayer?",
-                        "What you have learned of it so far is forgotten.",
-                        "Stop",
-                        layout,
-                        cx,
-                        move |app, _, cx| app.toggle_memorized(id, language, cx),
-                    ),
-                )
-            });
-
-        let typography = self.state.typography;
-        let size = typography.font_size_px;
-        settings_page(format!("prayer-{id}-{language}"), layout)
-            .gap(px(16.0))
-            .when(!layout.phone, |d| {
-                d.child(self.back_row("All prayers", layout, cx).px(px(0.0)).ml(px(-8.0)))
-            })
-            .when(languages.len() > 1, |d| {
-                d.child(segmented(
-                    "prayer-language",
-                    &languages,
-                    language,
-                    layout,
-                    theme,
-                    cx,
-                    move |app, language, cx| app.open_prayer(id, language, cx),
-                ))
-            })
-            .child(uses)
-            .child(
-                div()
-                    .pt(px(12.0))
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .max_w(px(size * 30.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(heading(prayer.title, 25.0, theme).text_color(theme.rubric))
-                    .child(note(prayer.subtitle, layout, theme))
-                    .child(
-                        div()
-                            .pt(px(8.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(size * 0.6))
-                            .font_family(typography.font.family_name())
-                            .text_size(px(size))
-                            .line_height(px(typography.line_height_px()))
-                            .text_color(theme.text_primary)
-                            .children(prayer.text.split('\n').filter(|l| !l.is_empty())),
-                    ),
-            )
-            .into_any_element()
-    }
-
     /// Asks before something is lost, in the place where it was asked for.
-    fn confirmation(
+    pub(super) fn confirmation(
         &self,
         question: &'static str,
         detail: &'static str,
@@ -1124,7 +930,14 @@ impl BibleApp {
         let turn = self.search.turn + 1;
         self.search = SearchState::default();
         self.search.turn = turn;
-        for input in [&self.search_input, &self.translation_input, &self.language_input, &self.note_input] {
+        self.prayers = PrayerPlace::default();
+        for input in [
+            &self.search_input,
+            &self.translation_input,
+            &self.language_input,
+            &self.prayer_input,
+            &self.note_input,
+        ] {
             input.update(cx, |input, cx| input.set_text("", cx));
         }
         self.restart(cx);

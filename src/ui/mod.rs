@@ -10,6 +10,7 @@ pub mod ornaments;
 pub mod pager;
 pub mod paintings;
 pub mod panels;
+pub mod prayer_library;
 pub mod reader;
 pub mod settings;
 pub mod search;

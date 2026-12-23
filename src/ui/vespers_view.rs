@@ -307,17 +307,26 @@ impl BibleApp {
     }
 
     fn set_text(&self, id: &str, text: &str, scale: f32, width: f32, window: &Window) -> AnyElement {
-        let verse = Verse { text: text.to_string(), ..Verse::default() };
-        Column {
-            id: id.to_string().into(),
-            width,
-            ty: self.vespers_type(scale),
-            theme: self.state.theme,
-            on_verse: None,
-            initial: true,
-            indent: false,
-        }
-        .render(blocks([(&verse, VerseInk::default())]), window)
+        // An empty line parts stanzas or paragraphs; other breaks are lines of verse.
+        let ty = self.vespers_type(scale);
+        let parts = text.split("\n\n").enumerate().map(|(i, part)| {
+            let mut verse = Verse { text: part.to_string(), ..Verse::default() };
+            if part.contains('\n') {
+                verse.lines.push((0, 1));
+                verse.lines.extend(part.match_indices('\n').map(|(at, _)| (at + 1, 1)));
+            }
+            Column {
+                id: format!("{id}-{i}").into(),
+                width,
+                ty,
+                theme: self.state.theme,
+                on_verse: None,
+                initial: i == 0,
+                indent: false,
+            }
+            .render(blocks([(&verse, VerseInk::default())]), window)
+        });
+        div().flex().flex_col().gap(px(ty.line_height * 0.5)).children(parts).into_any_element()
     }
 
     /// `room` is the height there is for the text itself.
@@ -1366,21 +1375,7 @@ impl BibleApp {
             )
         });
 
-        let prayers = group("Prayers").child(
-            link_row(
-                "vespers-prayers",
-                "Prayers to choose from",
-                match settings.prayer_ids().len() {
-                    0 => "None yet".to_string(),
-                    count => format!("{count} chosen, said in turn"),
-                },
-                layout,
-                theme,
-            )
-            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                app.open_overlay(Overlay::Settings(SettingsTab::Prayers), window, cx);
-            })),
-        );
+        let prayers = group("Prayers").child(self.prayer_rotation(layout, cx));
 
         settings_page("settings-vespers", layout)
             .gap(px(26.0))
