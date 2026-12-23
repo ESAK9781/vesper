@@ -198,7 +198,7 @@ impl BibleApp {
                 }
             }
         }
-        self.start_detour();
+        self.start_detour(cx);
         self.state.daily_chapter = false;
         self.office_fill.snap(step as f32);
         self.open_office_page(OfficePlace { step, page }, cx);
@@ -217,7 +217,7 @@ impl BibleApp {
                 .unwrap_or(passage.chapter);
             passage = PassageRef::chapter("PSA", chapter);
         }
-        self.start_detour();
+        self.start_detour(cx);
         self.state.daily_chapter = true;
         self.seek_verse = true;
         self.turn.onward();

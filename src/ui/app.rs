@@ -286,10 +286,11 @@ impl BibleApp {
 
     /// Lends the reader to Vespers. The Read tab keeps its place, on the page
     /// as well as in the book.
-    pub(super) fn start_detour(&mut self) {
+    pub(super) fn start_detour(&mut self, cx: &mut Context<Self>) {
         if self.state.resume_passage.is_some() {
             return;
         }
+        self.keep_note(cx);
         self.state.resume_passage = Some(self.state.current.clone());
         self.state.select_verse(None, false);
         self.read_desk = Some(ReadDesk {
