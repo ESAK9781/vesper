@@ -7,6 +7,7 @@ pub mod kit;
 pub mod memorize_session;
 pub mod memorize_view;
 pub mod ornaments;
+pub mod pager;
 pub mod paintings;
 pub mod panels;
 pub mod reader;
@@ -17,6 +18,8 @@ pub mod sidebar;
 pub mod study_panels;
 pub mod text_input;
 pub mod verse_card;
+#[cfg(test)]
+mod vespers_tests;
 pub mod vespers_view;
 
 pub use app::BibleApp;

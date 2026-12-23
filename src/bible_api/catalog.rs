@@ -274,7 +274,11 @@ mod tests {
             testament: testament_for_book(id),
             chapter_count: 1,
         };
-        let canon: Vec<Book> = CANON.iter().map(|(id, _)| book(id)).collect();
+        let canon: Vec<Book> = CANON
+            .iter()
+            .map(|(id, _)| book(id))
+            .filter(|b| b.testament != Testament::Deuterocanon)
+            .collect();
         let kjv = all.iter().find(|e| e.info.id == "eng_kjv").unwrap().info.clone();
         let asked = |own: &[Book]| -> Vec<(Testament, Vec<String>)> {
             lenders(&all, &kjv, own)

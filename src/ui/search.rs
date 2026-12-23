@@ -233,6 +233,7 @@ impl BibleApp {
         if !has_book
             && let Some(favourite) = favourite.filter(|f| f.id != self.state.current_translation().id)
         {
+            self.end_detour();
             self.state.active_tab = crate::models::AppTab::Read;
             self.go_next = Some(passage);
             self.open_translation(favourite.id, false, cx);

@@ -3,9 +3,9 @@
 use crate::theme::{DISPLAY_FONT, Theme, ThemeMode};
 use crate::ui::BibleApp;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Edges, ElementId,
-    FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, Window,
-    div, ease_out_quint, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, svg,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Easing, Edges,
+    ElementId, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled,
+    TimedTransformation, Transformation, Window, div, ease_out_quint, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, svg,
 };
 use std::time::Duration;
 
@@ -114,6 +114,24 @@ pub fn icon(icon: Icon, size: f32, color: Hsla) -> impl IntoElement {
         .flex_shrink_0()
         .size(px(size))
         .text_color(color)
+}
+
+/// An icon that keeps drifting down a little and back. The window moves it in
+/// the picture it already has, so nothing is laid out or drawn again.
+pub fn drifting_icon(icon: Icon, size: f32, color: Hsla) -> impl IntoElement {
+    svg()
+        .data(icon.svg())
+        .flex_shrink_0()
+        .size(px(size))
+        .text_color(color)
+        .with_timed_transformation(
+            TimedTransformation::new(Duration::from_millis(2400))
+                .from(Transformation::translate(point(px(0.0), px(-2.5))).with_alpha(0.7))
+                .to(Transformation::translate(point(px(0.0), px(3.5))))
+                .with_easing(Easing::EaseInOut)
+                .alternate()
+                .with_max_fps(30.0),
+        )
 }
 
 // ---------------------------------------------------------------------------

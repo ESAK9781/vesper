@@ -244,7 +244,9 @@ pub struct AppState {
     pub vespers: Vespers,
     /// Set while the office is being prayed.
     pub office_place: Option<OfficePlace>,
-    /// Where to return to after the office's readings.
+    /// The chapter around the verse of the day is open.
+    pub daily_chapter: bool,
+    /// The Read tab's own place, while Vespers has the reader.
     pub resume_passage: Option<PassageRef>,
 
     pub active_tab: AppTab,
@@ -321,6 +323,7 @@ impl AppState {
             overlay: None,
             vespers: Vespers::load(),
             office_place: None,
+            daily_chapter: false,
             resume_passage: None,
             active_tab: AppTab::Read,
             sidebar_open: false,
@@ -454,7 +457,7 @@ impl AppState {
             parallel_on: self.parallel_on,
             hide_tab_labels: self.hide_tab_labels,
             parallel_mode: self.parallel_mode,
-            // Readings of the office are a detour, not the reader's place.
+            // What is read in Vespers is a detour, not the reader's place.
             passage: Some(self.resume_passage.clone().unwrap_or_else(|| self.current.clone())),
             fill_missing_books: self.fill_missing_books,
             loans: self.loans.clone(),
@@ -500,6 +503,12 @@ impl AppState {
         let at = self.library.iter().position(|t| t.id == *own).map_or(0, |i| i + 1);
         let (before, after) = self.library.split_at(at);
         after.iter().chain(before).find(|t| t.id != *own).cloned()
+    }
+
+    /// Whether something opened from Vespers fills the screen: the office, or
+    /// the chapter of the day.
+    pub fn within_vespers(&self) -> bool {
+        self.office_place.is_some() || self.daily_chapter
     }
 
     /// Whether a second translation is on screen right now.
