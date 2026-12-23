@@ -114,6 +114,17 @@ const STEPS: &[Step] = &[
         }
         cx.notify();
     }),
+    ("hebrew", |app, w, cx| {
+        app.state.active_practice = None;
+        app.select_tab(AppTab::Read, w, cx);
+        app.go_to(PassageRef::chapter("PSA", 23), cx);
+        app.switch_translation("hbo_wlc".into(), cx);
+    }),
+    ("arabic", |app, _, cx| {
+        app.go_to(PassageRef::chapter("GEN", 1), cx);
+        app.switch_translation("arb_vdv".into(), cx);
+    }),
+    ("chinese", |app, _, cx| app.switch_translation("cmn_cuv".into(), cx)),
 ];
 
 fn main() {

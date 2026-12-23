@@ -39,6 +39,13 @@ Two translations are matched by `parallel.rs`, which knows that psalms are
 numbered differently in the Latin and Greek tradition and that some translations
 join or split verses.
 
+Hebrew, Arabic and Syriac are divided into lines by `flow.rs` itself and set from
+the right, because GPUI wraps by position from the left.
+
+The browser has no access to installed fonts. The web app starts with the Latin
+and Greek faces and fetches one for another script (`web/fonts/scripts/`) when
+the text first needs it.
+
 ## Vespers
 
 `vespers.rs` arranges the day (verse, psalm, reading, memory, prayer) from the
