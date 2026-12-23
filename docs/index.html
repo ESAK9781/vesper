@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Vesper: a Bible set like an illuminated manuscript</title>
-  <meta name="description" content="Read, compare, study and memorize Scripture in over 1,500 translations. Vesper runs in your browser on a phone, tablet or computer, and as a Mac app." />
+  <meta name="description" content="Read, study and memorize Scripture in over 1,500 translations. Vesper is a Mac app, with a version for browsers and phones on its way." />
   <meta name="theme-color" content="#12100E" />
   <meta name="color-scheme" content="dark" />
   <link rel="canonical" href="https://esak9781.github.io/vesper/about/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Vesper" />
   <meta property="og:title" content="Vesper: a Bible set like an illuminated manuscript" />
-  <meta property="og:description" content="Read, compare, study and memorize Scripture in over 1,500 translations, in your browser or on your Mac." />
+  <meta property="og:description" content="Read, study and memorize Scripture in over 1,500 translations on your Mac." />
   <meta property="og:url" content="https://esak9781.github.io/vesper/about/" />
   <meta property="og:image" content="https://esak9781.github.io/vesper/about/assets/og.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -39,14 +39,12 @@
 
       <nav class="nav-links" aria-label="Sections">
         <a href="#typography">Reading</a>
-        <a href="#languages">Two languages</a>
         <a href="#memorize">Memorize</a>
         <a href="#study">Study</a>
       </nav>
 
       <div class="nav-actions">
-        <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-small btn-ghost nav-mac">Download for Mac</a>
-        <a href="../" class="btn btn-small btn-primary">Open Vesper</a>
+        <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-small btn-primary">Download for Mac</a>
         <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
           <span></span><span></span>
         </button>
@@ -55,7 +53,6 @@
 
     <nav class="mobile-menu" id="mobile-menu" aria-label="Menu" hidden>
       <a href="#typography">Reading</a>
-      <a href="#languages">Two languages</a>
       <a href="#memorize">Memorize</a>
       <a href="#study">Study</a>
       <a href="#download">Get Vesper</a>
@@ -79,15 +76,14 @@
           <h1 id="hero-title">Scripture, set like an <em>illuminated manuscript</em></h1>
           <p class="hero-subtitle">
             Vesper gives you one column of book type, a painted initial, and nothing else on the
-            page until you ask for it. Read in over 1,500 translations, or in two languages at once.
+            page until you ask for it. Read in over 1,500 translations.
           </p>
           <div class="cta-row">
-            <a href="../" class="btn btn-primary">Open Vesper</a>
-            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-ghost">Download for Mac</a>
+            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-primary">Download for Mac</a>
           </div>
           <p class="hero-note" id="hero-note">
-            Opens in your browser, with nothing to install and no account.
-            <a href="#download">Put it on your phone</a>
+            Free, with no account. A version for browsers and phones is on its way.
+            <a href="#download">How to open it the first time</a>
           </p>
         </div>
 
@@ -105,10 +101,6 @@
           <figure class="shot shot-desktop">
             <img src="assets/shots/desktop-read.webp" width="1440" height="900"
               alt="Vesper on a computer, open to Genesis 1 in the King James Version: a single column of text with an illuminated initial I and verse numbers in the margin" />
-          </figure>
-          <figure class="shot shot-phone">
-            <img src="assets/shots/phone-read.webp" width="780" height="1688"
-              alt="The same chapter of Genesis in Vesper on a phone" />
           </figure>
         </div>
 
@@ -200,57 +192,6 @@
       </div>
     </section>
 
-    <!-- Two languages -->
-    <section class="section section-vellum" id="languages" aria-labelledby="languages-title">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="languages-title">Two languages at once</h2>
-          <p>
-            Keep the Vulgate open beside the King James, Luther beside the Berean Standard Bible, or
-            any other two translations. There are three ways to set them.
-          </p>
-        </div>
-
-        <div class="parallel" id="parallel" data-mode="side">
-          <div class="mode-list" role="group" aria-label="How to set the two translations">
-            <button type="button" data-mode="side" aria-pressed="true">
-              <strong>Side by side</strong>
-              <span>Two columns, with each verse level with its translation.</span>
-            </button>
-            <button type="button" data-mode="verse" aria-pressed="false">
-              <strong>Verse by verse</strong>
-              <span>One column. Each verse is followed by the same verse in the second language.</span>
-            </button>
-            <button type="button" data-mode="tap" aria-pressed="false">
-              <strong>On tap</strong>
-              <span>Only the Latin shows. Tap a verse when you need the English.</span>
-            </button>
-          </div>
-
-          <div class="specimen">
-            <p class="specimen-head"><span>John 1</span> <span>Clementine Vulgate, King James Version</span></p>
-            <ol class="pairs" id="pairs">
-              <li><p lang="la">In principio erat Verbum, et Verbum erat apud Deum, et Deus erat Verbum.</p><p class="second">In the beginning was the Word, and the Word was with God, and the Word was God.</p></li>
-              <li><p lang="la">Hoc erat in principio apud Deum.</p><p class="second">The same was in the beginning with God.</p></li>
-              <li><p lang="la">Omnia per ipsum facta sunt: et sine ipso factum est nihil, quod factum est.</p><p class="second">All things were made by him; and without him was not any thing made that was made.</p></li>
-              <li><p lang="la">In ipso vita erat, et vita erat lux hominum:</p><p class="second">In him was life; and the life was the light of men.</p></li>
-            </ol>
-          </div>
-        </div>
-
-        <div class="shot-pair shot-pair-apart">
-          <figure class="shot shot-desktop">
-            <img src="assets/shots/desktop-parallel.webp" width="1440" height="900" loading="lazy"
-              alt="Vesper on a computer with the Latin Vulgate and an English translation of the same chapter in two columns" />
-          </figure>
-          <figure class="shot shot-phone">
-            <img src="assets/shots/phone-parallel.webp" width="780" height="1688" loading="lazy"
-              alt="Vesper on a phone showing a chapter in Latin and English" />
-          </figure>
-        </div>
-      </div>
-    </section>
-
     <!-- Memorize -->
     <section class="section section-dark" id="memorize" aria-labelledby="memorize-title">
       <div class="container">
@@ -311,10 +252,6 @@
               do not sync to your other devices.
             </p>
           </div>
-          <figure class="shot shot-phone">
-            <img src="assets/shots/phone-passages.webp" width="780" height="1688" loading="lazy"
-              alt="Choosing a passage in Vesper on a phone: the books of the Old Testament, with the chapters of Genesis open" />
-          </figure>
         </div>
 
         <div class="commentaries">
@@ -413,45 +350,16 @@
       <div class="container">
         <div class="section-header">
           <h2 id="download-title">Get Vesper</h2>
-          <p>It is the same app everywhere. Start in the browser, and install it later if you like.</p>
+          <p>For Macs with macOS 12 or later. A version for browsers and phones is on its way.</p>
         </div>
 
         <div class="platforms" id="platforms">
-          <article class="platform" data-platform="web">
-            <h3>In your browser</h3>
-            <p>
-              Nothing to install. Once you have opened Vesper it also works offline, along with every
-              chapter you have already read.
-            </p>
-            <a href="../" class="btn btn-primary">Open Vesper</a>
-          </article>
-
-          <article class="platform" data-platform="ios">
-            <h3>iPhone and iPad</h3>
-            <ol>
-              <li><a href="../">Open Vesper</a> in Safari.</li>
-              <li>Tap <b>Share</b>.</li>
-              <li>Choose <b>Add to Home Screen</b>.</li>
-            </ol>
-            <p>It then opens full screen from its own icon.</p>
-          </article>
-
-          <article class="platform" data-platform="android">
-            <h3>Android</h3>
-            <ol>
-              <li><a href="../">Open Vesper</a> in Chrome.</li>
-              <li>Open the browser menu.</li>
-              <li>Choose <b>Install app</b>.</li>
-            </ol>
-            <p>It then opens like any other app.</p>
-          </article>
 
           <article class="platform platform-mac" data-platform="mac">
             <div>
               <h3>Mac</h3>
               <p>
-                A native app that updates itself, and the only version that can show the Enduring Word
-                commentary.
+                A native app that updates itself.
               </p>
               <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-primary">Download for Mac</a>
               <p class="platform-more"><a href="https://github.com/ESAK9781/vesper/releases">All releases</a></p>
@@ -477,7 +385,6 @@
       <img src="assets/logo.svg" alt="" width="52" height="52" loading="lazy" />
       <p class="motto" lang="la">Soli Deo Gloria</p>
       <ul class="colophon-links">
-        <li><a href="../">Open Vesper</a></li>
         <li><a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg">Download for Mac</a></li>
         <li><a href="https://github.com/ESAK9781/vesper/releases">Releases</a></li>
         <li><a href="https://github.com/ESAK9781/vesper">Source on GitHub</a></li>

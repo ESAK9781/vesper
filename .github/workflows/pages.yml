@@ -28,10 +28,17 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      # Until the web app takes over the main page, the website is at both addresses.
+      - name: Assemble the site
+        run: |
+          mkdir dist
+          cp -R docs/. dist/
+          cp -R docs dist/about
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs
+          path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment

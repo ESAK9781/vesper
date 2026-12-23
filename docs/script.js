@@ -1,4 +1,4 @@
-/* Vesper website: menu, typography preview, two-language specimen, platform lead. */
+/* Vesper website: menu, typography preview. */
 (function () {
   'use strict';
 
@@ -172,49 +172,5 @@
   });
   render(false);
 
-  /* Two languages ------------------------------------------------------- */
-  const parallel = $('parallel');
-  const modes = parallel.querySelectorAll('.mode-list button');
-  const pairs = [...parallel.querySelectorAll('.pairs li')].map((li) => {
-    const latin = li.querySelector('[lang="la"]');
-    return { li, latin, text: latin.textContent };
-  });
-
-  function setMode(button) {
-    const mode = button.dataset.mode;
-    parallel.dataset.mode = mode;
-    press(modes, button);
-    pairs.forEach(({ li, latin, text }, i) => {
-      li.classList.toggle('is-open', mode === 'tap' && i === 0);
-      if (mode !== 'tap') { latin.textContent = text; return; }
-      const verse = el('button', '', text);
-      verse.type = 'button';
-      verse.setAttribute('aria-expanded', String(i === 0));
-      verse.addEventListener('click', () => {
-        verse.setAttribute('aria-expanded', String(li.classList.toggle('is-open')));
-      });
-      latin.replaceChildren(verse);
-    });
-  }
-  modes.forEach((button) => button.addEventListener('click', () => setMode(button)));
-
-  /* Lead with the visitor's platform; every option stays on the page. ---- */
-  const ua = navigator.userAgent;
-  const isIPad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
-  const platform = /iPhone|iPad|iPod/.test(ua) || isIPad ? 'ios'
-    : /Android/.test(ua) ? 'android'
-    : /Macintosh/.test(ua) ? 'mac'
-    : 'web';
-  const LABELS = { ios: 'For this device', android: 'For this device', mac: 'For this Mac', web: 'For this computer' };
-
-  const card = document.querySelector(`[data-platform="${platform}"]`);
-  card.classList.add('is-yours');
-  card.querySelector('h3').before(el('span', 'yours', LABELS[platform]));
-  $('platforms').prepend(card);
-
-  if (platform === 'web') {
-    $('hero-note').lastElementChild.textContent = 'Other ways to get it';
-  } else if (platform === 'mac') {
-    $('hero-note').lastElementChild.textContent = 'How to open the Mac app the first time';
-  }
+  /* Every visitor gets the Mac app for now. */
 })();

@@ -10,8 +10,6 @@ Download [Vesper.dmg](https://github.com/ESAK9781/vesper/releases/latest/downloa
 
 Vesper is not notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. After that it keeps itself up to date.
 
-There is also a [web version](https://esak9781.github.io/vesper/).
-
 ## Release a new version
 
 1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
