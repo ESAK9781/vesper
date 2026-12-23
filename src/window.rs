@@ -4,6 +4,7 @@ use crate::ui::BibleApp;
 use gpui::{App, AppContext, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
 pub fn open(cx: &mut App) {
+    cx.set_reduce_motion(crate::platform::reduced_motion());
     let wanted = size(px(1120.0), px(760.0));
     #[cfg(any(target_os = "macos", target_family = "wasm"))]
     let bounds = gpui::Bounds::centered(None, wanted, cx);
