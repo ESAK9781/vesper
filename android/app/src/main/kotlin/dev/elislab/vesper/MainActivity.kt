@@ -1,0 +1,318 @@
+package dev.elislab.vesper
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.res.AssetManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.core.content.edit
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.Insets
+import androidx.core.graphics.toColorInt
+import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Where the bundled page lives. Everything the reader writes is stored under
+ * this address, so it must never change.
+ */
+private const val HOME = "https://appassets.androidplatform.net"
+private const val PAPER = "paper"
+
+/** Only what the page itself needs; other sites are reached through the bridge. */
+private const val POLICY = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; " +
+    "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; form-action 'none'"
+
+/** Shows the web build that is bundled in the app, and does for it what a page cannot. */
+class MainActivity : ComponentActivity() {
+    private val saved by lazy { getSharedPreferences("vesper", MODE_PRIVATE) }
+    private val background = Executors.newFixedThreadPool(4)
+    private val texts by lazy { Texts(filesDir.resolve("texts"), Hosts(this, saved)::allows) }
+    private lateinit var root: LinearLayout
+    private lateinit var offer: UpdateOffer
+    private lateinit var updates: Updates
+    private var page: WebView? = null
+
+    /** Room at the top and bottom of the page that system bars cover. */
+    private var pageInsets = Insets.NONE
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.enableEdgeToEdge(window)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        offer = UpdateOffer(this)
+        setContentView(root)
+        paint(saved.getInt(PAPER, getColor(R.color.paper_dark)))
+
+        if (!canRun()) {
+            askForNewerWebView()
+            return
+        }
+        page = createPage().also { root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)) }
+        root.addView(offer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            fit(insets)
+            WindowInsetsCompat.CONSUMED
+        }
+        offer.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) root.post { root.requestApplyInsets() }
+        }
+        onBackPressedDispatcher.addCallback(this) { goBack() }
+        updates = Updates(this, saved, background, offer)
+        page?.loadUrl("$HOME/")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        page?.onResume()
+        if (page != null) updates.look()
+    }
+
+    override fun onPause() {
+        page?.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        page?.destroy()
+        background.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ----------------------------------------------------------- The page
+
+    private fun canRun() = WebViewCompat.getCurrentWebViewPackage(this) != null && listOf(
+        WebViewFeature.WEB_MESSAGE_LISTENER,
+        WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER,
+        WebViewFeature.DOCUMENT_START_SCRIPT,
+    ).all(WebViewFeature::isFeatureSupported)
+
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+    private fun createPage() = WebView(this).apply {
+        setBackgroundColor(saved.getInt(PAPER, getColor(R.color.paper_dark)))
+        overScrollMode = WebView.OVER_SCROLL_NEVER
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            textZoom = 100
+            setGeolocationEnabled(false)
+            setSupportZoom(false)
+        }
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        webViewClient = Client()
+        // Neither exists on any other page, should one ever be shown here.
+        WebViewCompat.addWebMessageListener(this, "vesperNative", setOf(HOME), ::answer)
+        WebViewCompat.addDocumentStartJavaScript(
+            this, assets.open("bridge.js").use { it.readBytes().decodeToString() }, setOf(HOME),
+        )
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            // Nothing else is ever loaded into the page.
+            return if (url.scheme == "https" && url.host == HOME.toUri().host) bundled(url.path.orEmpty()) else missing()
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            if (url.toString().startsWith("$HOME/")) return false
+            openOutside(url)
+            return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String) = tellInsets()
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w("Vesper", "the page ended, starting it again")
+            root.removeView(view)
+            page = null
+            view.destroy()
+            recreate()
+            return true
+        }
+    }
+
+    private fun bundled(path: String): WebResourceResponse {
+        val name = path.trim('/').ifEmpty { "index.html" }
+        val type = when (name.substringAfterLast('.')) {
+            "html" -> "text/html"
+            "js" -> "text/javascript"
+            "wasm" -> "application/wasm"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "ttf" -> "font/ttf"
+            else -> return missing()
+        }
+        return try {
+            WebResourceResponse(
+                type, if (type.startsWith("text/")) "utf-8" else null, 200, "OK",
+                mapOf("Content-Security-Policy" to POLICY, "X-Content-Type-Options" to "nosniff"),
+                assets.open("web/$name", AssetManager.ACCESS_STREAMING),
+            )
+        } catch (_: IOException) {
+            missing()
+        }
+    }
+
+    private fun missing() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArray(0).inputStream())
+
+    private fun openOutside(url: Uri) {
+        if (url.scheme !in setOf("https", "http", "mailto")) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (error: ActivityNotFoundException) {
+            Log.i("Vesper", "nothing opens $url", error)
+        }
+    }
+
+    private fun goBack() {
+        val leave = { moveTaskToBack(true) }
+        page?.evaluateJavascript("typeof vesperBack === 'function' && vesperBack()") { if (it != "true") leave() }
+            ?: leave()
+    }
+
+    // --------------------------------------------------------- The bridge
+
+    /** Answers `assets/bridge.js`, which describes the messages. */
+    @SuppressLint("RequiresFeature")
+    private fun answer(view: WebView, message: WebMessageCompat, origin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
+        if (!isMainFrame || origin.toString() != HOME) return
+        val question = try {
+            JSONObject(message.data ?: return)
+        } catch (_: JSONException) {
+            return
+        }
+        if (question.has("paper")) {
+            keepPaper(question.optString("paper"))
+            return
+        }
+        val id = question.optInt("id")
+        background.execute {
+            val document = try {
+                when {
+                    question.has("get") -> texts.get(question.getString("get"))
+                    question.has("forget") -> {
+                        texts.forget()
+                        Document(HttpURLConnection.HTTP_OK, ByteArray(0))
+                    }
+                    else -> Document(0, ByteArray(0))
+                }
+            } catch (error: Exception) {
+                Log.i("Vesper", "no answer to $question", error)
+                Document(0, ByteArray(0))
+            }
+            val bytes = ByteBuffer.allocate(8 + document.body.size)
+                .putInt(id).putInt(document.status).put(document.body).array()
+            runOnUiThread { if (page === view) reply.postMessage(bytes) }
+        }
+    }
+
+    // ------------------------------------------------------ Around the page
+
+    private fun keepPaper(name: String) {
+        val color = try {
+            name.toColorInt()
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        saved.edit { putInt(PAPER, color) }
+        paint(color)
+        // Android shows this one before Vesper runs, from the next start on.
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setSplashScreenTheme(if (isDark(color)) R.style.Vesper_Dark else R.style.Vesper_Light)
+        }
+    }
+
+    private fun isDark(color: Int) = ColorUtils.calculateLuminance(color) < 0.5
+
+    private fun paint(color: Int) {
+        root.setBackgroundColor(color)
+        page?.setBackgroundColor(color)
+        offer.paint(isDark(color))
+        WindowCompat.getInsetsController(window, root).run {
+            isAppearanceLightStatusBars = !isDark(color)
+            isAppearanceLightNavigationBars = !isDark(color)
+        }
+    }
+
+    /**
+     * The page reaches under the bars at the top and bottom and is told how
+     * high they are. The keyboard, cutouts at the sides and the update offer
+     * take their room away from it instead.
+     */
+    private fun fit(insets: WindowInsetsCompat) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val offered = offer.isVisible
+        root.setPadding(bars.left, 0, bars.right, keyboard)
+        offer.updatePadding(bottom = if (keyboard > 0) 0 else bars.bottom)
+        pageInsets = Insets.of(0, bars.top, 0, if (keyboard > 0 || offered) 0 else bars.bottom)
+        tellInsets()
+    }
+
+    private fun tellInsets() {
+        val density = resources.displayMetrics.density
+        page?.evaluateJavascript(
+            "document.documentElement.style.setProperty('--inset-top', '${pageInsets.top / density}px');" +
+                "document.documentElement.style.setProperty('--inset-bottom', '${pageInsets.bottom / density}px')",
+            null,
+        )
+    }
+
+    private fun askForNewerWebView() {
+        val margin = (24 * resources.displayMetrics.density).toInt()
+        val dark = isDark(saved.getInt(PAPER, getColor(R.color.paper_dark)))
+        root.gravity = Gravity.CENTER
+        root.setPadding(margin, margin, margin, margin)
+        root.addView(TextView(this).apply {
+            setText(R.string.webview_outdated)
+            setTextColor(if (dark) Color.WHITE else Color.BLACK)
+            textSize = 17f
+        })
+        root.addView(Button(this).apply {
+            setText(R.string.open_play_store)
+            setOnClickListener { openOutside("https://play.google.com/store/apps/details?id=com.google.android.webview".toUri()) }
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = margin })
+    }
+}

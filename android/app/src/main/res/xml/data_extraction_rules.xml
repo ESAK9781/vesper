@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notes and the like are backed up. Texts can be downloaded again. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="texts/" />
+    </cloud-backup>
+    <device-transfer />
+</data-extraction-rules>
