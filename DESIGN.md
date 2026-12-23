@@ -54,6 +54,14 @@ painting (`paintings.rs`). The paintings are graded, and shaded in the app, so
 that cream text keeps a contrast of at least 5:1 anywhere on them. Moving on is a
 line at the end of the text, not a bar across the screen.
 
+## Memorize
+
+The learner is never asked how well something went: every question can be answered
+once, and the share that was right decides when the passage returns. What is shown
+or looked up counts as not known. Reading comes before a new passage and is not a
+success by itself. `scheduler.rs` puts passages learned earlier between the due
+ones; those keep their date.
+
 ## Loading
 
 Anything on the device shows at once. Otherwise the chapter is fetched, then the

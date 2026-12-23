@@ -1,37 +1,30 @@
-use crate::ui::kit::{ButtonLook, Icon, icon};
-use crate::theme::DISPLAY_FONT;
-use crate::theme::Theme;
-use crate::ui::memorize_view::{render_language_badge};
+//! The practice screen: a passage above, and below it, always in the same
+//! place, whatever there is to do about it.
+
+use crate::theme::{DISPLAY_FONT, Theme};
+use crate::ui::animation::{AnimatedValue, Easing};
+use crate::ui::flow::is_rtl;
+use crate::ui::kit::{
+    ButtonLook, Icon, Layout, TRANSPARENT, heading, icon, icon_button, primary_button, quiet_button,
+};
+use crate::ui::memorize_view::render_language_badge;
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
+    ParentElement, ScrollHandle, SharedString, Styled, Window, canvas, div, point, prelude::*, px,
     relative,
 };
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
-/// Active memorization session mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PracticeMode {
-    DailyInterleaved {
-        /// 1-based index of the current item in the daily queue.
-        current_index: usize,
-        total_items: usize,
-    },
-    Freeplay,
-}
+const TEXT_SIZE: f32 = 21.0;
+const LINE_HEIGHT: f32 = 33.0;
+/// Moving to another item, exercise or the end.
+const TURN: Duration = Duration::from_millis(240);
+/// The answer to a tap.
+const ANSWER: Duration = Duration::from_millis(200);
 
-impl PracticeMode {
-    pub fn pill_label(self) -> String {
-        match self {
-            PracticeMode::DailyInterleaved {
-                current_index,
-                total_items,
-            } => format!("{current_index} of {total_items}"),
-            PracticeMode::Freeplay => "Free practice".into(),
-        }
-    }
-}
-
-/// The five progressive memorization stages.
+/// The five steps to knowing a passage by heart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PracticeStage {
     Read,
@@ -60,1681 +53,750 @@ impl PracticeStage {
         }
     }
 
-    pub fn heading(self) -> &'static str {
-        match self {
-            PracticeStage::Read => "Read & Absorb",
-            PracticeStage::Cloze => "Fill in the Blanks",
-            PracticeStage::PhraseOrder => "Assemble the Phrases",
-            PracticeStage::FirstLetter => "First-Letter Recall",
-            PracticeStage::ReferenceQuiz => "Reference Quiz",
-        }
-    }
-
     pub fn index(self) -> usize {
-        match self {
-            PracticeStage::Read => 0,
-            PracticeStage::Cloze => 1,
-            PracticeStage::PhraseOrder => 2,
-            PracticeStage::FirstLetter => 3,
-            PracticeStage::ReferenceQuiz => 4,
-        }
+        self as usize
     }
 }
 
-/// SM-2 self-rating choices presented after finishing an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Sm2Rating {
-    Again,
-    Hard,
-    Good,
-    Easy,
+/// Everything that can be done on the practice screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PracticeAction {
+    Exit,
+    Stage(PracticeStage),
+    /// One of the answers offered.
+    Choose(usize),
+    /// A letter, typed or tapped.
+    Letter(char),
+    /// Shows one word.
+    Peek,
+    /// Shows all that is still hidden.
+    ShowRest,
+    Next,
+    /// Goes on with free practice after the end.
+    KeepGoing,
 }
 
-impl Sm2Rating {
-    pub const ALL: [Sm2Rating; 4] = [
-        Sm2Rating::Again,
-        Sm2Rating::Hard,
-        Sm2Rating::Good,
-        Sm2Rating::Easy,
-    ];
+pub type OnPractice = Rc<dyn Fn(PracticeAction, &mut Window, &mut App)>;
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Sm2Rating::Again => "Again",
-            Sm2Rating::Hard => "Hard",
-            Sm2Rating::Good => "Good",
-            Sm2Rating::Easy => "Easy",
-        }
-    }
-
-    pub fn index(self) -> usize {
-        match self {
-            Sm2Rating::Again => 0,
-            Sm2Rating::Hard => 1,
-            Sm2Rating::Good => 2,
-            Sm2Rating::Easy => 3,
-        }
-    }
+/// How a piece of the passage looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Plain,
+    Hidden,
+    /// Hidden, and asked for right now.
+    Current,
+    /// Filled in by the learner.
+    Right,
+    /// Typed or placed by the learner: part of the text again.
+    Settled,
+    /// Not known.
+    Missed,
 }
 
-/// Stage 1 — Read view model.
+/// Pieces that stay together on a line, such as a word and its comma.
+pub type Unit = Vec<(String, Look)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadStageView {
-    pub text: String,
-    pub reference_or_source: String,
-    pub translation_label: Option<String>,
-}
-
-/// A single word/token in Stage 2 — Cloze.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClozeTokenView {
-    pub index: usize,
-    pub text: String,
-    pub is_blank: bool,
-    pub is_revealed: bool,
-    pub is_correct: Option<bool>,
-}
-
-/// Stage 2 — Cloze view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClozeStageView {
-    pub tokens: Vec<ClozeTokenView>,
-    pub revealed_count: usize,
-    pub total_blanks: usize,
-    pub all_revealed: bool,
-}
-
-/// A clickable phrase chip in Stage 3 — Phrase Order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhraseChipView {
-    pub id: usize,
-    pub text: String,
-    pub is_placed: bool,
-}
-
-/// Stage 3 — Phrase Order view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhraseOrderStageView {
-    pub assembled_phrases: Vec<PhraseChipView>,
-    pub available_phrases: Vec<PhraseChipView>,
-    pub is_complete: bool,
-    pub is_correct: Option<bool>,
-}
-
-/// A single word slot in Stage 4 — First-Letter Recall.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FirstLetterWordView {
-    pub index: usize,
-    pub word: String,
-    pub leading_punct: String,
-    pub trailing_punct: String,
-    pub is_revealed: bool,
-    pub is_current: bool,
-    pub was_peeked: bool,
-}
-
-/// Stage 4 — First-Letter Recall view model.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FirstLetterStageView {
-    pub words: Vec<FirstLetterWordView>,
-    /// Live accuracy percentage (`0.0..=100.0`).
-    pub accuracy_pct: f32,
-    pub mistakes: usize,
-    pub last_input_error: bool,
-    pub is_complete: bool,
-}
-
-/// A single option card in Stage 5 — Reference Quiz.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QuizChoiceView {
-    pub index: usize,
+pub struct OptionView {
     pub label: String,
-    pub is_selected: bool,
-    pub is_correct: bool,
+    /// Known once answered: whether this is the right one, or the wrong one chosen.
+    pub verdict: Option<bool>,
 }
 
-/// Stage 5 — Reference Quiz view model.
+/// What the learner works with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReferenceQuizStageView {
-    pub prompt_label: String,
-    pub prompt_text: String,
-    pub choices: Vec<QuizChoiceView>,
-    pub answered: bool,
-    pub selected_is_correct: Option<bool>,
+pub enum Tray {
+    /// Nothing but moving on.
+    Next,
+    Options {
+        options: Vec<OptionView>,
+        /// Whole lines rather than single words.
+        lines: bool,
+        /// Which question of the exercise this is.
+        step: usize,
+    },
+    Letters {
+        keys: Vec<Vec<char>>,
+        /// Not in every keyboard's alphabet, so the keys are always shown.
+        always: bool,
+    },
 }
 
-/// SM-2 rating card shown after completing an item's practice stages.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RatingPromptView {
-    pub item_title: String,
-    pub language_badge: String,
-    pub previous_mastery: f32,
-    pub new_mastery: f32,
-    /// Optional interval labels for `[Again, Hard, Good, Easy]`, e.g. `["< 10m", "1d", "3d", "7d"]`.
-    pub interval_hints: [String; 4],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExerciseView {
+    pub passage: Vec<Unit>,
+    /// Where the passage is from, unless that is the question.
+    pub caption: Option<String>,
+    pub hint: String,
+    /// What was just missed, shown in place of the hint.
+    pub missed: Option<String>,
+    pub counter: Option<String>,
+    pub tray: Tray,
+    /// Label of the button that gives the answer.
+    pub help: Option<(&'static str, PracticeAction)>,
 }
 
-/// Celebratory summary shown when a Daily or Freeplay session finishes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionCompleteView {
-    pub was_daily_session: bool,
-    pub items_reviewed: usize,
-    pub average_accuracy_pct: f32,
-    pub mastery_delta_pct: f32,
-    pub streak_days: u32,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultView {
+    pub all_right: bool,
+    pub title: String,
+    /// When it comes back.
+    pub detail: String,
 }
 
-/// Active screen inside the focus practice session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionContentView {
-    Read(ReadStageView),
-    Cloze(ClozeStageView),
-    PhraseOrder(PhraseOrderStageView),
-    FirstLetter(FirstLetterStageView),
-    ReferenceQuiz(ReferenceQuizStageView),
-    Rating(RatingPromptView),
-    Complete(SessionCompleteView),
+    Exercise(ExerciseView, Option<ResultView>),
+    Complete {
+        was_daily: bool,
+        items: usize,
+        right_pct: Option<u32>,
+        streak_days: u32,
+    },
 }
 
-/// Top-level decoupled view model for an active memorization session.
-#[derive(Debug, Clone, PartialEq)]
+/// Keeps the word asked for in sight.
+#[derive(Clone, Default)]
+pub struct Follow {
+    pub scroll: ScrollHandle,
+    motion: Rc<RefCell<Option<(usize, AnimatedValue)>>>,
+}
+
+impl std::fmt::Debug for Follow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Follow")
+    }
+}
+
+impl Follow {
+    /// An invisible marker inside the current word, which is number `at`.
+    fn marker(&self, at: usize) -> impl IntoElement {
+        let this = self.clone();
+        canvas(
+            move |bounds, window, _| {
+                let view = this.scroll.bounds();
+                let offset = this.scroll.offset();
+                let mut motion = this.motion.borrow_mut();
+                if motion.as_ref().is_none_or(|(last, _)| *last != at) {
+                    let mut to = AnimatedValue::new(offset.y.into(), TURN, Easing::EaseOutCubic);
+                    let margin = px(LINE_HEIGHT);
+                    if bounds.bottom() + margin > view.bottom() || bounds.top() < view.top() + margin {
+                        // A third of the way down, so that what follows shows too.
+                        let wanted = offset.y + view.top() + view.size.height / 3.0 - bounds.top();
+                        to.set_target(wanted.clamp(-this.scroll.max_offset().y, px(0.0)).into());
+                    }
+                    *motion = Some((at, to));
+                }
+                if let Some((_, to)) = motion.as_mut()
+                    && to.is_animating()
+                {
+                    this.scroll.set_offset(point(offset.x, px(to.sample(window))));
+                    // The offset counts from the next frame on, the last one included.
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+}
+
+#[derive(Clone)]
 pub struct MemorizeSessionView {
-    pub phone: bool,
+    pub layout: Layout,
     /// Part of the evening office, which has its own header.
     pub embedded: bool,
-    pub mode: PracticeMode,
-    /// Animated-ready session progress in `0.0..=1.0`.
+    /// Where in the session this is, such as "3 of 8".
+    pub place: String,
+    /// `0.0..=1.0`
     pub progress: f32,
-    pub item_title: String,
+    /// Empty while it would give the answer away.
+    pub title: String,
     pub language_badge: String,
-    pub active_stage: PracticeStage,
-    pub completed_stages: Vec<PracticeStage>,
+    pub stage: PracticeStage,
+    /// Stages below this one are done.
+    pub reached: PracticeStage,
     pub content: SessionContentView,
+    /// Changes whenever something else is shown.
+    pub turn: u64,
+    /// Counts wrong letters, each of which shakes the word.
+    pub slips: usize,
+    pub follow: Follow,
 }
 
-impl MemorizeSessionView {
-    /// Sample first-letter session useful for previews and unit tests.
-    pub fn sample_first_letter() -> Self {
-        Self {
-            phone: false,
-            embedded: false,
-            mode: PracticeMode::DailyInterleaved {
-                current_index: 3,
-                total_items: 8,
-            },
-            progress: 0.375,
-            item_title: "Pater Noster".into(),
-            language_badge: "LA".into(),
-            active_stage: PracticeStage::FirstLetter,
-            completed_stages: vec![
-                PracticeStage::Read,
-                PracticeStage::Cloze,
-                PracticeStage::PhraseOrder,
-            ],
-            content: SessionContentView::FirstLetter(FirstLetterStageView {
-                words: vec![
-                    FirstLetterWordView {
-                        index: 0,
-                        word: "Pater".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: String::new(),
-                        is_revealed: true,
-                        is_current: false,
-                        was_peeked: false,
-                    },
-                    FirstLetterWordView {
-                        index: 1,
-                        word: "noster".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: ",".into(),
-                        is_revealed: true,
-                        is_current: false,
-                        was_peeked: false,
-                    },
-                    FirstLetterWordView {
-                        index: 2,
-                        word: "qui".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: String::new(),
-                        is_revealed: false,
-                        is_current: true,
-                        was_peeked: false,
-                    },
-                    FirstLetterWordView {
-                        index: 3,
-                        word: "es".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: String::new(),
-                        is_revealed: false,
-                        is_current: false,
-                        was_peeked: false,
-                    },
-                    FirstLetterWordView {
-                        index: 4,
-                        word: "in".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: String::new(),
-                        is_revealed: false,
-                        is_current: false,
-                        was_peeked: false,
-                    },
-                    FirstLetterWordView {
-                        index: 5,
-                        word: "caelis".into(),
-                        leading_punct: String::new(),
-                        trailing_punct: ",".into(),
-                        is_revealed: false,
-                        is_current: false,
-                        was_peeked: false,
-                    },
-                ],
-                accuracy_pct: 94.0,
-                mistakes: 1,
-                last_input_error: false,
-                is_complete: false,
-            }),
-        }
-    }
+fn on_click(on: &OnPractice, action: PracticeAction) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let on = on.clone();
+    move |_, window, cx| on(action, window, cx)
 }
 
-/// Callback hooks for wiring `render_memorize_session` into `BibleApp` + `src/memorize/`.
-#[derive(Clone, Default)]
-pub struct MemorizeSessionCallbacks {
-    pub on_exit: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_select_stage: Option<Rc<dyn Fn(PracticeStage, &mut Window, &mut App)>>,
-    pub on_next_stage: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_cloze_click_blank: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
-    pub on_cloze_reveal_all: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_phrase_select: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
-    pub on_phrase_undo: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_phrase_reset: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_first_letter_peek: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_quiz_select_choice: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
-    pub on_rate_item: Option<Rc<dyn Fn(Sm2Rating, &mut Window, &mut App)>>,
-    pub on_continue_freeplay: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_return_dashboard: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    /// A letter tapped on the on-screen keys.
-    pub on_letter: Option<Rc<dyn Fn(char, &mut Window, &mut App)>>,
+/// Lets something appear with a small rise.
+fn appear(
+    element: Div,
+    id: impl Into<ElementId>,
+    duration: Duration,
+    rise: f32,
+) -> impl IntoElement {
+    element.relative().with_animation(
+        id,
+        Animation::new(duration).with_easing(|t| Easing::EaseOutCubic.apply(t)),
+        move |d, t| d.opacity(t).top(px(rise * (1.0 - t))),
+    )
 }
 
-impl MemorizeSessionCallbacks {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn on_exit(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_exit = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_select_stage(
-        mut self,
-        f: impl Fn(PracticeStage, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_select_stage = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_next_stage(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_next_stage = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_cloze_click_blank(
-        mut self,
-        f: impl Fn(usize, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_cloze_click_blank = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_cloze_reveal_all(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_cloze_reveal_all = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_phrase_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_phrase_select = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_phrase_undo(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_phrase_undo = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_phrase_reset(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_phrase_reset = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_first_letter_peek(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_first_letter_peek = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_quiz_select_choice(
-        mut self,
-        f: impl Fn(usize, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_quiz_select_choice = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_rate_item(mut self, f: impl Fn(Sm2Rating, &mut Window, &mut App) + 'static) -> Self {
-        self.on_rate_item = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_continue_freeplay(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_continue_freeplay = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_return_dashboard(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_return_dashboard = Some(Rc::new(f));
-        self
-    }
-}
-
-/// Renders the distraction-free active practice session view.
 pub fn render_memorize_session(
     view: &MemorizeSessionView,
     theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
+    on: &OnPractice,
 ) -> impl IntoElement {
-    let show_stage_pills = !matches!(view.content, SessionContentView::Complete(_));
+    let phone = view.layout.phone;
+    let turn = view.turn as usize;
+    let column = |d: Div| d.w_full().max_w(px(680.0)).mx_auto().px(px(if phone { 14.0 } else { 24.0 }));
+    let slide = |d: Div, id: &'static str| {
+        d.relative().with_animation(
+            (id, turn),
+            Animation::new(TURN).with_easing(|t| Easing::EaseOutCubic.apply(t)),
+            |d, t| d.opacity(t).left(px(28.0 * (1.0 - t))),
+        )
+    };
+
+    let (main, tray) = match &view.content {
+        SessionContentView::Exercise(exercise, result) => (
+            render_passage_card(view, exercise, theme).into_any_element(),
+            Some(render_tray(view, exercise, result.as_ref(), theme, on)),
+        ),
+        SessionContentView::Complete { was_daily, items, right_pct, streak_days } => (
+            render_complete(*was_daily, *items, *right_pct, *streak_days, view.layout, theme, on)
+                .into_any_element(),
+            None,
+        ),
+    };
 
     div()
         .flex_1()
         .size_full()
         .flex()
         .flex_col()
+        .overflow_hidden()
         .bg(theme.bg_app)
         .text_color(theme.text_primary)
-        .when(!view.embedded, |d| {
-            d.child(render_focus_header(view, theme, callbacks))
+        .when(!view.embedded, |d| d.child(render_header(view, theme, on)))
+        .when(tray.is_some(), |d| {
+            d.child(
+                column(div())
+                    .flex_shrink_0()
+                    .pt(px(if phone { 8.0 } else { 20.0 }))
+                    .child(render_stages(view, theme, on)),
+            )
         })
         .child(
             div()
-                .id("memorize-session-scroll")
+                .id(("practice-scroll", turn))
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .overflow_y_scroll()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(680.0))
-                        .mx_auto()
-                        .py(px(if view.phone { 18.0 } else { 32.0 }))
-                        .px(px(if view.phone { 14.0 } else { 24.0 }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(20.0))
-                        .when(show_stage_pills, |d| {
-                            d.child(render_stage_indicator_bar(view, theme, callbacks))
-                        })
-                        .child(match &view.content {
-                            SessionContentView::Read(stage) => {
-                                render_read_stage(stage, theme, callbacks).into_any_element()
-                            }
-                            SessionContentView::Cloze(stage) => {
-                                render_cloze_stage(stage, theme, callbacks).into_any_element()
-                            }
-                            SessionContentView::PhraseOrder(stage) => {
-                                render_phrase_order_stage(stage, theme, callbacks)
-                                    .into_any_element()
-                            }
-                            SessionContentView::FirstLetter(stage) => {
-                                render_first_letter_stage(stage, theme, callbacks)
-                                    .into_any_element()
-                            }
-                            SessionContentView::ReferenceQuiz(stage) => {
-                                render_reference_quiz_stage(stage, theme, callbacks)
-                                    .into_any_element()
-                            }
-                            SessionContentView::Rating(rating) => {
-                                render_rating_card(rating, theme, callbacks).into_any_element()
-                            }
-                            SessionContentView::Complete(complete) => {
-                                render_session_complete_card(complete, theme, callbacks)
-                                    .into_any_element()
-                            }
-                        }),
-                ),
+                .track_scroll(&view.follow.scroll)
+                .child(slide(column(div()).py(px(if phone { 12.0 } else { 20.0 })).child(main), "practice")),
         )
-        // Within reach of the thumbs, however long the passage is.
-        .when(
-            view.phone
-                && matches!(&view.content, SessionContentView::FirstLetter(s) if !s.is_complete),
-            |d| d.child(render_letter_keys(theme, callbacks)),
-        )
-}
-
-fn render_focus_header(
-    view: &MemorizeSessionView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_exit = callbacks.on_exit.clone();
-    let progress = view.progress.clamp(0.0, 1.0);
-
-    div()
-        .w_full()
-        .bg(theme.bg_header)
-        .border_b_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .child(
+        .children(tray.map(|tray| {
             div()
                 .w_full()
-                .px(px(20.0))
-                .py(px(12.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .id("session-exit-btn")
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_exit {
-                                        cb(window, cx);
-                                    }
-                                })
-                                .child("Exit"),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded_full()
-                                .bg(theme.rubric_soft)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.rubric)
-                                .child(view.mode.pill_label()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(view.item_title.clone()),
-                        )
-                        .child(render_language_badge(&view.language_badge, theme)),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(3.0))
-                .bg(theme.bg_surface_hover)
-                .overflow_hidden()
-                .child(div().h_full().w(relative(progress)).bg(theme.rubric)),
-        )
-}
-
-fn render_stage_indicator_bar(
-    view: &MemorizeSessionView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_wrap()
-        .gap(px(6.0))
-        .children(PracticeStage::ALL.into_iter().enumerate().map(|(idx, stage)| {
-            let is_active = stage == view.active_stage
-                && !matches!(view.content, SessionContentView::Rating(_));
-            let is_done = view.completed_stages.contains(&stage);
-            let on_select = callbacks.on_select_stage.clone();
-            let elem_id = SharedString::from(format!("stage-pill-{}", stage.short_label()));
-
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .id(elem_id)
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded_full()
-                        .border_1()
-                        .text_xs()
-                        .cursor_pointer()
-                        .when(is_active, |d| {
-                            d.bg(theme.rubric_soft)
-                                .border_color(theme.rubric)
-                                .text_color(theme.rubric)
-                                .font_weight(FontWeight::SEMIBOLD)
-                        })
-                        .when(!is_active && is_done, |d| {
-                            d.bg(theme.hl_sage)
-                                .border_color(theme.success)
-                                .text_color(theme.success)
-                                .font_weight(FontWeight::MEDIUM)
-                        })
-                        .when(!is_active && !is_done, |d| {
-                            d.bg(theme.bg_surface)
-                                .border_color(theme.border)
-                                .text_color(theme.text_muted)
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
-                        })
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_select {
-                                cb(stage, window, cx);
-                            }
-                        })
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .when(is_done && !is_active, |d| {
-                            d.child(icon(Icon::Check, 13.0, theme.success))
-                        })
-                        .child(stage.short_label()),
-                )
-                .when(!view.phone && idx + 1 < PracticeStage::ALL.len(), |d| {
-                    d.child(div().text_xs().text_color(theme.text_muted).child("→"))
-                })
+                .flex_shrink_0()
+                .bg(theme.bg_header)
+                .border_t_1()
+                .border_color(theme.border)
+                .child(slide(
+                    column(div())
+                        .pt(px(if phone { 6.0 } else { 14.0 }))
+                        .pb(px(if phone { 12.0 } else { 22.0 }))
+                        .child(tray),
+                    "practice-tray",
+                ))
         }))
 }
 
-fn render_read_stage(
-    stage: &ReadStageView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_next = callbacks.on_next_stage.clone();
-
+fn render_header(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> impl IntoElement {
+    let layout = view.layout;
     div()
         .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(20.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("Read it slowly"),
-                )
-                .when_some(stage.translation_label.clone(), |d, label| {
-                    d.child(div().min_w_0().truncate().text_xs().text_color(theme.text_muted).child(label))
-                }),
-        )
-        .child(
-            div()
-                .font_family(DISPLAY_FONT)
-                .text_size(px(21.0))
-                .line_height(px(33.0))
-                .text_color(theme.text_primary)
-                .child(stage.text.clone()),
-        )
-        .child(
-            div()
-                .pt(px(8.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_secondary)
-                        .child(stage.reference_or_source.clone()),
-                )
-                .child(
-                    div()
-                        .id("read-stage-next-btn")
-                        .px(px(16.0))
-                        .py(px(9.0))
-                        .rounded(px(8.0))
-                        .text_size(px(15.0))
-                        .primary_look(theme)
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_next {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Next"),
-                ),
-        )
-}
-
-fn render_cloze_stage(
-    stage: &ClozeStageView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_reveal_all = callbacks.on_cloze_reveal_all.clone();
-    let on_next = callbacks.on_next_stage.clone();
-
-    div()
-        .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(20.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("Fill in the blanks"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "{} / {} revealed",
-                            stage.revealed_count, stage.total_blanks
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.text_secondary)
-                .child("Recall each hidden word in your mind, then tap it to check."),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .font_family(DISPLAY_FONT)
-                .gap_x(px(6.0))
-                .gap_y(px(6.0))
-                .children(stage.tokens.iter().map(|token| {
-                    if !token.is_blank {
-                        div()
-                            .text_lg()
-                            .line_height(px(30.0))
-                            .text_color(theme.text_primary)
-                            .child(token.text.clone())
-                            .into_any_element()
-                    } else if token.is_revealed {
-                        let (bg, fg) = match token.is_correct {
-                            Some(false) => (theme.hl_rose, theme.danger),
-                            _ => (theme.hl_sage, theme.success),
-                        };
-                        div()
-                            .px(px(10.0))
-                            .py(px(3.0))
-                            .rounded(px(6.0))
-                            .bg(bg)
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(fg)
-                            .child(token.text.clone())
-                            .into_any_element()
-                    } else {
-                        let idx = token.index;
-                        let on_click_blank = callbacks.on_cloze_click_blank.clone();
-                        let mask_len = token.text.chars().count().clamp(3, 10);
-                        let mask: String = "•".repeat(mask_len);
-
-                        div()
-                            .id(SharedString::from(format!("cloze-blank-{idx}")))
-                            .px(px(12.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(theme.rubric_soft)
-                            .border_1()
-                            .border_color(theme.rubric)
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.rubric)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
-                            .on_click(move |_event, window, cx| {
-                                if let Some(cb) = &on_click_blank {
-                                    cb(idx, window, cx);
-                                }
-                            })
-                            .child(mask)
-                            .into_any_element()
-                    }
-                })),
-        )
-        .child(
-            div()
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .id("cloze-reveal-all-btn")
-                        .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded(px(8.0))
-                        .text_size(px(15.0))
-                        .quiet_look(theme)
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_reveal_all {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Reveal All"),
-                )
-                .child(
-                    div()
-                        .id("cloze-continue-btn")
-                        .px(px(16.0))
-                        .py(px(9.0))
-                        .rounded(px(8.0))
-                        .bg(if stage.all_revealed {
-                            theme.rubric
-                        } else {
-                            theme.rubric_soft
-                        })
-                        .text_color(if stage.all_revealed {
-                            theme.on_rubric()
-                        } else {
-                            theme.rubric
-                        })
-                        .text_size(px(15.0))
-                        .map(|d| if stage.all_revealed { d.primary_look(theme) } else { d.quiet_look(theme) })
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_next {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Continue"),
-                ),
-        )
-}
-
-fn render_phrase_order_stage(
-    stage: &PhraseOrderStageView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_undo = callbacks.on_phrase_undo.clone();
-    let on_reset = callbacks.on_phrase_reset.clone();
-    let on_next = callbacks.on_next_stage.clone();
-
-    let tray_border = match stage.is_correct {
-        Some(true) => theme.success,
-        Some(false) => theme.danger,
-        None => theme.border,
-    };
-
-    div()
-        .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("STAGE 3 · PHRASE ORDER"),
-                )
-                .when_some(stage.is_correct, |d, ok| {
-                    d.child(
-                        div()
-                            .px(px(9.0))
-                            .py(px(2.0))
-                            .rounded_full()
-                            .bg(if ok { theme.hl_sage } else { theme.hl_rose })
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if ok { theme.success } else { theme.danger })
-                            .child(if ok { "In order" } else { "Check the order" }),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_h(px(96.0))
-                .p(px(16.0))
-                .rounded(px(10.0))
-                .bg(theme.bg_app)
-                .border_1()
-                .border_color(tray_border)
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(8.0))
-                .child(if stage.assembled_phrases.is_empty() {
-                    div()
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child("Click phrases below in order to assemble the passage...")
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .children(stage.assembled_phrases.iter().map(|chip| {
-                            div()
-                                .px(px(11.0))
-                                .py(px(6.0))
-                                .rounded(px(8.0))
-                                .bg(theme.rubric_soft)
-                                .border_1()
-                                .border_color(theme.rubric)
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child(chip.text.clone())
-                        }))
-                        .into_any_element()
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .children(stage.available_phrases.iter().map(|chip| {
-                    let chip_id = chip.id;
-                    let on_select = callbacks.on_phrase_select.clone();
-                    let placed = chip.is_placed;
-
-                    div()
-                        .id(SharedString::from(format!("phrase-chip-{chip_id}")))
-                        .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded(px(8.0))
-                        .border_1()
-                        .text_sm()
-                        .when(placed, |d| {
-                            d.bg(theme.bg_sidebar)
-                                .border_color(theme.border)
-                                .text_color(theme.text_muted)
-                                .opacity(0.45)
-                        })
-                        .when(!placed, |d| {
-                            d.bg(theme.bg_surface)
-                                .border_color(theme.border)
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .hover(move |s| {
-                                    s.bg(theme.rubric_soft).border_color(theme.rubric)
-                                })
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_select {
-                                        cb(chip_id, window, cx);
-                                    }
-                                })
-                        })
-                        .child(chip.text.clone())
-                })),
-        )
-        .child(
-            div()
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .id("phrase-undo-btn")
-                                .px(px(12.0))
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_undo {
-                                        cb(window, cx);
-                                    }
-                                })
-                                .child("Undo"),
-                        )
-                        .child(
-                            div()
-                                .id("phrase-reset-btn")
-                                .px(px(12.0))
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_reset {
-                                        cb(window, cx);
-                                    }
-                                })
-                                .child("Reset"),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("phrase-continue-btn")
-                        .px(px(16.0))
-                        .py(px(9.0))
-                        .rounded(px(8.0))
-                        .bg(if stage.is_complete {
-                            theme.rubric
-                        } else {
-                            theme.rubric_soft
-                        })
-                        .text_color(if stage.is_complete {
-                            theme.on_rubric()
-                        } else {
-                            theme.rubric
-                        })
-                        .text_size(px(15.0))
-                        .map(|d| if stage.is_complete { d.primary_look(theme) } else { d.quiet_look(theme) })
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_next {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Continue"),
-                ),
-        )
-}
-
-fn render_first_letter_stage(
-    stage: &FirstLetterStageView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_peek = callbacks.on_first_letter_peek.clone();
-    let on_next = callbacks.on_next_stage.clone();
-    let accuracy_rounded = stage.accuracy_pct.clamp(0.0, 100.0).round() as u32;
-
-    div()
-        .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("First letters"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .px(px(9.0))
-                                .py(px(3.0))
-                                .rounded_full()
-                                .bg(if accuracy_rounded >= 85 {
-                                    theme.hl_sage
-                                } else {
-                                    theme.hl_gold
-                                })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if accuracy_rounded >= 85 {
-                                    theme.success
-                                } else {
-                                    theme.warning
-                                })
-                                .child(format!("{accuracy_rounded}% accuracy")),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme.bg_app)
-                .border_1()
-                .border_color(if stage.last_input_error {
-                    theme.danger
-                } else {
-                    theme.border
-                })
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if stage.last_input_error {
-                    theme.danger
-                } else {
-                    theme.text_secondary
-                })
-                .child(if stage.last_input_error {
-                    "Not quite. Try again, or peek at the word."
-                } else {
-                    "Type the first letter of each word"
-                }),
-        )
-        .child(
-            div()
-                .p(px(16.0))
-                .rounded(px(10.0))
-                .bg(theme.bg_app)
-                .border_1()
-                .border_color(theme.border)
-                .flex()
-                .flex_wrap()
-                .items_baseline()
-                .font_family(DISPLAY_FONT)
-                .gap_x(px(7.0))
-                .gap_y(px(10.0))
-                .children(stage.words.iter().map(|slot| {
-                    if slot.is_revealed {
-                        div()
-                            .text_lg()
-                            .font_weight(if slot.was_peeked {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if slot.was_peeked {
-                                theme.warning
-                            } else {
-                                theme.text_primary
-                            })
-                            .child(format!(
-                                "{}{}{}",
-                                slot.leading_punct, slot.word, slot.trailing_punct
-                            ))
-                            .into_any_element()
-                    } else if slot.is_current {
-                        let placeholder = "_".repeat(slot.word.chars().count().clamp(2, 8));
-                        div()
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
-                            .bg(theme.rubric_soft)
-                            .border_1()
-                            .border_color(if stage.last_input_error {
-                                theme.danger
-                            } else {
-                                theme.rubric
-                            })
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.rubric)
-                            .child(format!(
-                                "{}{}{}",
-                                slot.leading_punct, placeholder, slot.trailing_punct
-                            ))
-                            .into_any_element()
-                    } else {
-                        let dots = "·".repeat(slot.word.chars().count().clamp(2, 6));
-                        div()
-                            .px(px(4.0))
-                            .text_base()
-                            .text_color(theme.text_muted)
-                            .child(format!(
-                                "{}{}{}",
-                                slot.leading_punct, dots, slot.trailing_punct
-                            ))
-                            .into_any_element()
-                    }
-                })),
-        )
-        .child(
-            div()
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .id("first-letter-peek-btn")
-                        .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded(px(8.0))
-                        .text_size(px(15.0))
-                        .quiet_look(theme)
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_peek {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Peek"),
-                )
-                .child(
-                    div()
-                        .id("first-letter-continue-btn")
-                        .px(px(16.0))
-                        .py(px(9.0))
-                        .rounded(px(8.0))
-                        .bg(if stage.is_complete {
-                            theme.rubric
-                        } else {
-                            theme.rubric_soft
-                        })
-                        .text_color(if stage.is_complete {
-                            theme.on_rubric()
-                        } else {
-                            theme.rubric
-                        })
-                        .text_size(px(15.0))
-                        .map(|d| if stage.is_complete { d.primary_look(theme) } else { d.quiet_look(theme) })
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_next {
-                                cb(window, cx);
-                            }
-                        })
-                        .child(if stage.is_complete {
-                            "Next"
-                        } else {
-                            "Skip"
-                        }),
-                ),
-        )
-}
-
-/// Letter keys for screens without a keyboard.
-fn render_letter_keys(theme: Theme, callbacks: &MemorizeSessionCallbacks) -> impl IntoElement {
-    div()
-        .w_full()
-        .px(px(6.0))
-        .py(px(10.0))
+        .flex_shrink_0()
         .bg(theme.bg_header)
-        .border_t_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .children(["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(|row| {
-            div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .gap(px(4.0))
-                .children(row.chars().map(|letter| {
-                    let on_letter = callbacks.on_letter.clone();
-                    div()
-                        .id(("letter", letter as usize))
-                        .flex_1()
-                        .max_w(px(36.0))
-                        .h(px(46.0))
-                        .rounded(px(7.0))
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(19.0))
-                        .text_color(theme.text_primary)
-                        .cursor_pointer()
-                        .active(move |s| s.bg(theme.rubric_soft))
-                        .on_click(move |_, window, cx| {
-                            if let Some(cb) = &on_letter {
-                                cb(letter, window, cx);
-                            }
-                        })
-                        .child(letter.to_string())
-                }))
-        }))
-}
-
-fn render_reference_quiz_stage(
-    stage: &ReferenceQuizStageView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_next = callbacks.on_next_stage.clone();
-
-    div()
-        .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
         .child(
             div()
+                .w_full()
+                .h(px(52.0))
+                .px(px(if layout.phone { 8.0 } else { 20.0 }))
                 .flex()
                 .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("STAGE 5 · REFERENCE QUIZ"),
-                )
-                .when_some(stage.selected_is_correct, |d, ok| {
-                    d.child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(3.0))
-                            .rounded_full()
-                            .bg(if ok { theme.hl_sage } else { theme.hl_rose })
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if ok { theme.success } else { theme.danger })
-                            .child(if ok { "Correct" } else { "Not quite" }),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .p(px(18.0))
-                .rounded(px(10.0))
-                .bg(theme.bg_app)
-                .border_1()
-                .border_color(theme.border)
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_muted)
-                        .child(stage.prompt_label.clone()),
-                )
-                .child(
-                    div()
-                        .text_base()
-                        .line_height(px(24.0))
-                        .text_color(theme.text_primary)
-                        .child(stage.prompt_text.clone()),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
                 .gap(px(10.0))
-                .children(stage.choices.iter().map(|choice| {
-                    let choice_idx = choice.index;
-                    let on_select = callbacks.on_quiz_select_choice.clone();
-
-                    let (bg, border, fg) = if stage.answered {
-                        if choice.is_correct {
-                            (theme.hl_sage, theme.success, theme.success)
-                        } else if choice.is_selected {
-                            (theme.hl_rose, theme.danger, theme.danger)
-                        } else {
-                            (theme.bg_app, theme.border, theme.text_muted)
-                        }
-                    } else {
-                        (theme.bg_app, theme.border, theme.text_primary)
-                    };
-
+                .child(
+                    icon_button("practice-exit", Icon::Close, "Stop", false, layout, theme)
+                        .on_click(on_click(on, PracticeAction::Exit)),
+                )
+                .child(
                     div()
-                        .id(SharedString::from(format!("quiz-choice-{choice_idx}")))
-                        .w_full()
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .rounded(px(10.0))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .text_sm()
-                        .font_weight(if choice.is_selected || (stage.answered && choice.is_correct) {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(fg)
-                        .when(!stage.answered, |d| {
-                            d.cursor_pointer()
-                                .hover(move |s| {
-                                    s.bg(theme.rubric_soft).border_color(theme.rubric)
-                                })
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_select {
-                                        cb(choice_idx, window, cx);
-                                    }
-                                })
-                        })
-                        .child(choice.label.clone())
-                })),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(17.0))
+                        .child(view.title.clone()),
+                )
+                .when(!view.language_badge.is_empty(), |d| {
+                    d.child(render_language_badge(&view.language_badge, theme))
+                })
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .pr(px(6.0))
+                        .text_size(layout.small_text())
+                        .text_color(theme.text_secondary)
+                        .child(view.place.clone()),
+                ),
         )
-        .when(stage.answered, |d| {
+        .child(
+            div().w_full().h(px(3.0)).bg(theme.bg_surface_hover).child(
+                div()
+                    .h_full()
+                    .w(relative(view.progress.clamp(0.0, 1.0)))
+                    .rounded_r_full()
+                    .bg(theme.rubric),
+            ),
+        )
+}
+
+/// The five steps, each with a line that is filled once it is behind.
+fn render_stages(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> impl IntoElement {
+    let settled = matches!(&view.content, SessionContentView::Exercise(_, Some(_)));
+    div().w_full().flex().gap(px(6.0)).children(PracticeStage::ALL.map(|stage| {
+        let active = stage == view.stage;
+        let done = stage.index() < view.reached.index();
+        div()
+            .id(("practice-stage", stage.index()))
+            .flex_1()
+            .h(view.layout.target())
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_center()
+            .text_size(view.layout.small_text())
+            .text_color(if active { theme.rubric } else { theme.text_secondary })
+            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .when(!settled && !active, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| s.text_color(theme.rubric))
+                    .on_click(on_click(on, PracticeAction::Stage(stage)))
+            })
+            .child(div().flex_1().flex().items_center().child(stage.short_label()))
+            .child(div().w_full().h(px(3.0)).rounded_full().bg(if active {
+                theme.rubric
+            } else if done {
+                theme.rubric.opacity(0.4)
+            } else {
+                theme.border
+            }))
+    }))
+}
+
+fn render_passage_card(
+    view: &MemorizeSessionView,
+    exercise: &ExerciseView,
+    theme: Theme,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .p(px(if view.layout.phone { 18.0 } else { 26.0 }))
+        .rounded(px(14.0))
+        .bg(theme.bg_surface)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(render_passage(view, &exercise.passage, theme))
+        .when_some(exercise.caption.clone(), |d, caption| {
             d.child(
                 div()
-                    .pt(px(8.0))
-                    .flex()
-                    .justify_end()
-                    .child(
-                        div()
-                            .id("quiz-continue-btn")
-                            .px(px(16.0))
-                            .py(px(9.0))
-                            .rounded(px(8.0))
-                            .text_size(px(15.0))
-                            .primary_look(theme)
-                            .on_click(move |_event, window, cx| {
-                                if let Some(cb) = &on_next {
-                                    cb(window, cx);
-                                }
-                            })
-                            .child("Next"),
-                    ),
+                    .text_size(view.layout.small_text())
+                    .text_color(theme.text_muted)
+                    .child(caption),
             )
         })
 }
 
-fn render_rating_card(
-    rating: &RatingPromptView,
-    theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let next_pct = (rating.new_mastery.clamp(0.0, 1.0) * 100.0).round() as i32;
-
-    div()
+fn render_passage(view: &MemorizeSessionView, units: &[Unit], theme: Theme) -> AnyElement {
+    let rtl = units.iter().flatten().any(|(text, _)| is_rtl(text));
+    let base = div()
         .w_full()
-        .p(px(22.0))
-        .rounded(px(14.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(20.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child("How well did you know it?"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text_primary)
-                                .child(rating.item_title.clone()),
-                        )
-                        .child(render_language_badge(&rating.language_badge, theme)),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.text_secondary)
-                        .child(format!("Your answer decides when it comes back. Mastery: {next_pct}%")),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(10.0))
-                .children(Sm2Rating::ALL.into_iter().map(|choice| {
-                    let on_rate = callbacks.on_rate_item.clone();
-                    let hint = rating.interval_hints[choice.index()].clone();
-                    let (bg, border, fg) = match choice {
-                        Sm2Rating::Again => (theme.hl_rose, theme.danger, theme.danger),
-                        Sm2Rating::Hard => (theme.hl_gold, theme.warning, theme.warning),
-                        Sm2Rating::Good => (theme.hl_sage, theme.success, theme.success),
-                        Sm2Rating::Easy => (theme.hl_sky, theme.rubric, theme.rubric),
-                    };
-
-                    div()
-                        .id(SharedString::from(format!("sm2-rate-{}", choice.label())))
-                        .flex_1()
-                        .min_w(px(120.0))
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.88))
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_rate {
-                                cb(choice, window, cx);
-                            }
-                        })
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(fg)
-                                .child(choice.label()),
-                        )
-                        .child(div().text_xs().text_color(theme.text_secondary).child(hint))
-                })),
-        )
+        .font_family(DISPLAY_FONT)
+        .text_size(px(TEXT_SIZE))
+        .line_height(px(LINE_HEIGHT));
+    if !rtl && units.iter().flatten().all(|(_, look)| *look == Look::Plain) {
+        let words: Vec<String> =
+            units.iter().map(|u| u.iter().map(|(text, _)| text.as_str()).collect()).collect();
+        return base.child(words.join(" ")).into_any_element();
+    }
+    let turn = view.turn as usize;
+    let mut number = 0;
+    base.flex()
+        .flex_wrap()
+        .when(rtl, |d| d.flex_row_reverse())
+        .gap_x(px(5.5))
+        .children(units.iter().map(|unit| {
+            div().flex().max_w_full().when(rtl, |d| d.flex_row_reverse()).children(unit.iter().map(
+                |(text, look)| {
+                    number += 1;
+                    render_piece(view, text, *look, turn, number, theme)
+                },
+            ))
+        }))
+        .into_any_element()
 }
 
-fn render_session_complete_card(
-    complete: &SessionCompleteView,
+fn render_piece(
+    view: &MemorizeSessionView,
+    text: &str,
+    look: Look,
+    turn: usize,
+    number: usize,
     theme: Theme,
-    callbacks: &MemorizeSessionCallbacks,
-) -> impl IntoElement {
-    let on_freeplay = callbacks.on_continue_freeplay.clone();
-    let on_dashboard = callbacks.on_return_dashboard.clone();
-    let avg_acc = complete.average_accuracy_pct.clamp(0.0, 100.0).round() as u32;
-    let delta = complete.mastery_delta_pct.round() as i32;
-
-    let heading = if complete.was_daily_session {
-        "Daily Session Complete"
-    } else {
-        "Practice Session Complete"
+) -> AnyElement {
+    let text = text.to_string();
+    // Hidden words keep their place, so that nothing moves when they appear.
+    let line = |color| {
+        div().absolute().left_0().right_0().bottom(px(5.0)).h(px(2.0)).rounded_full().bg(color)
     };
+    let id = SharedString::from(format!("piece-{turn}-{number}"));
+    match look {
+        Look::Plain => div().min_w_0().child(text).into_any_element(),
+        Look::Hidden => div()
+            .relative()
+            .text_color(TRANSPARENT)
+            .child(text)
+            .child(line(theme.text_muted.opacity(0.45)))
+            .into_any_element(),
+        Look::Current => {
+            let slips = view.slips;
+            let word = div()
+                .relative()
+                .rounded(px(5.0))
+                .bg(if slips > 0 { theme.hl_rose } else { theme.rubric_soft })
+                .text_color(TRANSPARENT)
+                .child(text)
+                .child(line(theme.rubric))
+                .child(view.follow.marker(number));
+            if slips == 0 {
+                return word.into_any_element();
+            }
+            word.with_animation(
+                ("slip", slips),
+                Animation::new(Duration::from_millis(260)),
+                |d, t| d.left(px((t * std::f32::consts::TAU * 2.0).sin() * 4.0 * (1.0 - t))),
+            )
+            .into_any_element()
+        }
+        Look::Settled => appear(div().child(text), id, ANSWER, 5.0).into_any_element(),
+        Look::Right => {
+            appear(div().text_color(theme.success).child(text), id, ANSWER, 5.0).into_any_element()
+        }
+        Look::Missed => appear(
+            div()
+                .rounded(px(5.0))
+                .bg(theme.hl_rose)
+                .text_color(theme.danger)
+                .child(text),
+            id,
+            ANSWER,
+            5.0,
+        )
+        .into_any_element(),
+    }
+}
 
-    let subtitle = if complete.was_daily_session {
-        "Every scheduled item for today has been reviewed. Continue in Freeplay whenever you want extra reps."
-    } else {
-        "Great work! Your fluency and mastery have been recorded."
-    };
-
-    div()
+fn render_tray(
+    view: &MemorizeSessionView,
+    exercise: &ExerciseView,
+    result: Option<&ResultView>,
+    theme: Theme,
+    on: &OnPractice,
+) -> AnyElement {
+    let (layout, phone, turn) = (view.layout, view.layout.phone, view.turn as usize);
+    let missed = exercise.missed.is_some();
+    let hint = div()
         .w_full()
-        .p(px(32.0))
-        .rounded(px(16.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
+        .min_h(px(if phone { 44.0 } else { 34.0 }))
         .flex()
-        .flex_col()
         .items_center()
-        .gap(px(20.0))
+        .gap(px(10.0))
+        .text_size(layout.ui_text())
         .child(
             div()
-                .px(px(12.0))
-                .py(px(4.0))
-                .rounded_full()
-                .bg(theme.hl_sage)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.success)
-                .child(format!("{} day streak", complete.streak_days)),
+                .flex_1()
+                .min_w_0()
+                .text_color(if missed { theme.danger } else { theme.text_secondary })
+                .child(exercise.missed.clone().unwrap_or_else(|| exercise.hint.clone())),
         )
-        .child(
-            div()
-                .text_2xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text_primary)
-                .child(heading),
-        )
-        .child(
-            div()
-                .max_w(px(460.0))
-                .text_sm()
-                .line_height(px(22.0))
-                .text_color(theme.text_secondary)
-                .child(subtitle),
-        )
-        .child(
+        .when_some(exercise.counter.clone(), |d, counter| {
+            d.child(div().flex_shrink_0().text_color(theme.text_muted).child(counter))
+        })
+        .when_some(exercise.help, |d, (label, action)| {
+            d.child(
+                div()
+                    .id("practice-help")
+                    .h(layout.target())
+                    .px(px(8.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.0))
+                    .text_color(theme.text_primary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(theme.rubric))
+                    .on_click(on_click(on, action))
+                    .child(label),
+            )
+        });
+    let next = |label: &'static str| {
+        primary_button("practice-next", label, layout, theme).on_click(on_click(on, PracticeAction::Next))
+    };
+
+    let options = |options: &[OptionView], lines: bool, step: usize| {
+        appear(
             div()
                 .w_full()
                 .flex()
-                .flex_row()
                 .flex_wrap()
-                .gap(px(12.0))
-                .child(render_summary_stat(
-                    "Reviewed",
-                    format!("{} items", complete.items_reviewed),
-                    theme,
-                ))
-                .child(render_summary_stat(
-                    "Avg Accuracy",
-                    format!("{avg_acc}%"),
-                    theme,
-                ))
-                .child(render_summary_stat(
-                    "Mastery Delta",
-                    format!("{}{}%", if delta >= 0 { "+" } else { "" }, delta),
-                    theme,
-                )),
+                .gap(px(8.0))
+                .children(options.iter().enumerate().map(|(i, option)| {
+                    render_option(option, i, options.len(), lines, layout, theme, on)
+                })),
+            SharedString::from(format!("options-{turn}-{step}")),
+            ANSWER,
+            6.0,
         )
+    };
+
+    let column = div().w_full().flex().flex_col().gap(px(8.0));
+    let Some(result) = result else {
+        return match &exercise.tray {
+            Tray::Next => column
+                .flex_row()
+                .items_center()
+                .child(hint)
+                .child(next("Next")),
+            Tray::Options { options: list, lines, step } => {
+                column.child(hint).child(options(list, *lines, *step))
+            }
+            Tray::Letters { keys, always } => column
+                .child(hint)
+                .when(phone || *always, |d| d.child(render_keys(keys, phone, theme, on))),
+        }
+        .into_any_element();
+    };
+
+    let summary = div()
+        .w_full()
+        .min_h(px(if phone { 60.0 } else { 48.0 }))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
         .child(
             div()
-                .pt(px(8.0))
+                .size(px(32.0))
+                .flex_shrink_0()
+                .rounded_full()
                 .flex()
                 .items_center()
-                .flex_wrap()
-                .gap(px(10.0))
+                .justify_center()
+                .bg(if result.all_right { theme.hl_sage } else { theme.hl_rose })
+                .child(if result.all_right {
+                    icon(Icon::Check, 18.0, theme.success).into_any_element()
+                } else {
+                    icon(Icon::Refresh, 17.0, theme.danger).into_any_element()
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
                 .child(
                     div()
-                        .id("session-complete-freeplay-btn")
-                        .px(px(18.0))
-                        .py(px(10.0))
-                        .rounded(px(8.0))
-                        .text_size(px(15.0))
-                        .quiet_look(theme)
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_freeplay {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Go on to free practice"),
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(18.0))
+                        .child(result.title.clone()),
                 )
                 .child(
                     div()
-                        .id("session-complete-dashboard-btn")
-                        .px(px(16.0))
-                        .py(px(10.0))
-                        .rounded(px(8.0))
-                        .text_size(px(15.0))
-                        .primary_look(theme)
-                        .on_click(move |_event, window, cx| {
-                            if let Some(cb) = &on_dashboard {
-                                cb(window, cx);
-                            }
-                        })
-                        .child("Back to Dashboard"),
+                        .text_size(layout.small_text())
+                        .text_color(theme.text_secondary)
+                        .child(result.detail.clone()),
                 ),
         )
+        .when(!result.all_right, |d| d.child(next("Next")));
+    column
+        // The right answer of a quiz is among the answers offered.
+        .map(|d| match &exercise.tray {
+            Tray::Options { options: list, lines, step } => d.child(options(list, *lines, *step)),
+            _ => d,
+        })
+        .child(appear(summary, ("practice-result", turn), ANSWER, 8.0))
+        .into_any_element()
 }
 
-fn render_summary_stat(label: &'static str, value: String, theme: Theme) -> impl IntoElement {
+fn render_option(
+    option: &OptionView,
+    index: usize,
+    count: usize,
+    lines: bool,
+    layout: Layout,
+    theme: Theme,
+    on: &OnPractice,
+) -> impl IntoElement {
+    let phone = layout.phone;
+    let answered = option.verdict.is_some();
+    // Two to a row for words on a phone, and for lines on a desktop.
+    let width = match (phone, lines) {
+        (true, true) => px(300.0),
+        (true, false) => px(140.0),
+        (false, true) => px(250.0),
+        (false, false) => px(130.0),
+    };
     div()
+        .id(("practice-option", index))
         .flex_1()
-        .min_w(px(140.0))
-        .p(px(14.0))
+        .flex_basis(width)
+        .min_w(width)
+        .min_h(px(if phone { 48.0 } else { 44.0 }))
+        .px(px(12.0))
+        .py(px(6.0))
         .rounded(px(10.0))
-        .bg(theme.bg_app)
-        .border_1()
-        .border_color(theme.border)
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(if lines { 16.0 } else { 18.0 }))
+        .line_height(px(21.0))
+        .map(|d| match option.verdict {
+            None => d.quiet_look(theme).on_click(on_click(on, PracticeAction::Choose(index))),
+            Some(right) => d
+                .font_family(DISPLAY_FONT)
+                .font_weight(FontWeight::MEDIUM)
+                .border_1()
+                .bg(if right { theme.hl_sage } else { theme.hl_rose })
+                .border_color(if right { theme.success } else { theme.danger })
+                .text_color(if right { theme.success } else { theme.danger }),
+        })
+        .when(!phone && !answered && count > 1, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child((index + 1).to_string()),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(!lines, |d| d.text_center())
+                .when(lines && is_rtl(&option.label), |d| d.text_right())
+                .child(option.label.clone()),
+        )
+        .when(option.verdict == Some(true), |d| d.child(icon(Icon::Check, 16.0, theme.success)))
+        .when(option.verdict == Some(false), |d| d.child(icon(Icon::Close, 15.0, theme.danger)))
+}
+
+/// Letter keys for screens without a keyboard, or with another alphabet.
+fn render_keys(keys: &[Vec<char>], phone: bool, theme: Theme, on: &OnPractice) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .children(keys.iter().map(|row| {
+            div().w_full().flex().justify_center().gap(px(4.0)).children(row.iter().map(|&letter| {
+                div()
+                    .id(("letter", letter as usize))
+                    .flex_1()
+                    .max_w(px(if phone { 36.0 } else { 44.0 }))
+                    .h(px(46.0))
+                    .rounded(px(7.0))
+                    .bg(theme.bg_surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(19.0))
+                    .text_color(theme.text_primary)
+                    .cursor_pointer()
+                    .active(move |s| s.bg(theme.rubric_soft))
+                    .on_click(on_click(on, PracticeAction::Letter(letter)))
+                    .child(letter.to_string())
+            }))
+        }))
+}
+
+fn render_complete(
+    was_daily: bool,
+    items: usize,
+    right_pct: Option<u32>,
+    streak_days: u32,
+    layout: Layout,
+    theme: Theme,
+    on: &OnPractice,
+) -> impl IntoElement {
+    let passages = if items == 1 { "1 passage".to_string() } else { format!("{items} passages") };
+    let summary = match right_pct {
+        Some(pct) => format!("{passages}, {pct}% right"),
+        None => passages,
+    };
+    div()
+        .w_full()
+        .pt(px(if layout.phone { 96.0 } else { 130.0 }))
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(4.0))
-        .child(div().text_xs().text_color(theme.text_muted).child(label))
+        .text_center()
+        .gap(px(12.0))
         .child(
             div()
-                .text_lg()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text_primary)
-                .child(value),
+                .size(px(56.0))
+                .mb(px(8.0))
+                .rounded_full()
+                .bg(theme.rubric_soft)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::Check, 28.0, theme.rubric)),
+        )
+        .child(heading(if was_daily { "Done for today" } else { "Practice finished" }, 30.0, theme))
+        .child(div().text_size(px(16.0)).text_color(theme.text_secondary).child(summary))
+        .when(was_daily && streak_days > 1, |d| {
+            d.child(
+                div()
+                    .text_size(layout.ui_text())
+                    .text_color(theme.text_muted)
+                    .child(format!("{streak_days} days in a row")),
+            )
+        })
+        .child(
+            div()
+                .pt(px(18.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    quiet_button("practice-more", "Keep practising", layout, theme)
+                        .h(px(if layout.phone { 50.0 } else { 40.0 }))
+                        .on_click(on_click(on, PracticeAction::KeepGoing)),
+                )
+                .child(
+                    primary_button("practice-done", "Done", layout, theme)
+                        .on_click(on_click(on, PracticeAction::Exit)),
+                ),
         )
 }
 
@@ -1743,47 +805,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn practice_mode_labels() {
-        let daily = PracticeMode::DailyInterleaved {
-            current_index: 3,
-            total_items: 8,
-        };
-        assert_eq!(daily.pill_label(), "3 of 8");
-        assert_eq!(PracticeMode::Freeplay.pill_label(), "Free practice");
-    }
-
-    #[test]
     fn practice_stages_ordered() {
-        assert_eq!(PracticeStage::ALL.len(), 5);
         for (i, stage) in PracticeStage::ALL.iter().enumerate() {
             assert_eq!(stage.index(), i);
-        }
-        assert_eq!(PracticeStage::FirstLetter.short_label(), "Letters");
-        assert_eq!(PracticeStage::ReferenceQuiz.short_label(), "Quiz");
-    }
-
-    #[test]
-    fn sm2_ratings_ordered() {
-        assert_eq!(Sm2Rating::ALL.len(), 4);
-        assert_eq!(Sm2Rating::Again.label(), "Again");
-        assert_eq!(Sm2Rating::Hard.label(), "Hard");
-        assert_eq!(Sm2Rating::Good.label(), "Good");
-        assert_eq!(Sm2Rating::Easy.label(), "Easy");
-    }
-
-    #[test]
-    fn sample_first_letter_session_structure() {
-        let session = MemorizeSessionView::sample_first_letter();
-        assert_eq!(session.language_badge, "LA");
-        assert_eq!(session.active_stage, PracticeStage::FirstLetter);
-        match session.content {
-            SessionContentView::FirstLetter(fl) => {
-                assert_eq!(fl.words.len(), 6);
-                assert!(fl.words[2].is_current);
-                assert!(fl.words[0].is_revealed);
-                assert!(!fl.words[3].is_revealed);
-            }
-            _ => panic!("expected FirstLetter content"),
         }
     }
 }

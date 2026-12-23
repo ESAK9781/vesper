@@ -1,10 +1,16 @@
 //! Progressive learning stage exercises: cloze, phrase ordering, first-letter
-//! recall and reference quizzes. All randomness is seeded from the text so an
-//! exercise looks the same every time it is rebuilt (stable UI, testable).
+//! recall and reference quizzes. All randomness is seeded from the text and the
+//! number of earlier reviews, so an exercise looks the same every time it is
+//! rebuilt but asks for something else the next time.
+//!
+//! Every question can be answered once. Exercises count what was right without
+//! help; anything shown counts as not known.
 
 use super::{LearningStage, MemoryItem, MemoryKind, SeededRng, prayers, stable_hash};
 use crate::models::LanguageCode;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use unicode_normalization::char::is_combining_mark;
 
 // ---------------------------------------------------------------------------
 // Tokenization
@@ -31,12 +37,8 @@ impl Token {
     }
 }
 
-fn is_combining_mark(c: char) -> bool {
-    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF)
-}
-
 fn is_word_joiner(c: char) -> bool {
-    matches!(c, '\'' | '’' | '-' | '‐')
+    matches!(c, '\'' | '’' | '-' | '‐' | '\u{05be}')
 }
 
 /// Split text into words, punctuation runs and whitespace runs. Apostrophes
@@ -105,7 +107,15 @@ pub fn fold_char(c: char) -> char {
         'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
         'ý' | 'ÿ' | 'ȳ' => 'y',
         'ž' | 'ź' | 'ż' => 'z',
-        other => other,
+        // Korean syllables would come apart into letters.
+        '\u{ac00}'..='\u{d7a3}' => lower,
+        other => {
+            let mut base = None;
+            unicode_normalization::char::decompose_canonical(other, |c| {
+                base.get_or_insert(c);
+            });
+            base.unwrap_or(other)
+        }
     }
 }
 
@@ -165,81 +175,72 @@ fn is_stopword(word: &str) -> bool {
 // Cloze
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClozeBlank {
-    /// Index into the exercise's tokens.
-    pub token_index: usize,
-    pub answer: String,
-    pub revealed: bool,
-    /// `Some(true)` once answered correctly, `Some(false)` after a wrong guess.
-    pub correct: Option<bool>,
-    pub attempts: u32,
+/// How many questions were answered right without help, and how many there were.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub right: usize,
+    pub total: usize,
 }
 
-impl ClozeBlank {
-    pub fn is_resolved(&self) -> bool {
-        self.revealed || self.correct == Some(true)
+impl Tally {
+    fn of(known: impl Iterator<Item = Option<bool>>) -> Self {
+        known.fold(Self::default(), |t, k| Self {
+            right: t.right + usize::from(k == Some(true)),
+            total: t.total + 1,
+        })
+    }
+
+    pub fn accuracy(self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.right as f32 / self.total as f32 }
+    }
+
+    pub fn all_right(self) -> bool {
+        self.right == self.total
     }
 }
 
-/// A rendering segment of a cloze exercise.
+/// How many answers are offered at a time.
+pub const CHOICES: usize = 4;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClozeSegment {
-    Text(String),
-    Blank {
-        blank_index: usize,
-        /// The answer once revealed or solved; `None` while still hidden.
-        shown: Option<String>,
-        /// Character count of the hidden word, for sizing the pill.
-        len: usize,
-    },
+pub struct ClozeBlank {
+    /// Index into the exercise's tokens.
+    pub token_index: usize,
+    /// The hidden word among others.
+    pub options: Vec<String>,
+    /// `None` until answered; `Some(false)` after a wrong choice or if shown.
+    pub known: Option<bool>,
 }
 
 /// Fill-in-the-blank exercise hiding ~30% (`ClozeLight`) or ~60%
 /// (`ClozeHeavy`) of the words, preferring meaningful words over articles
-/// and prepositions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// and prepositions. The learner picks each word from a few.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClozeExercise {
     pub tokens: Vec<Token>,
     pub blanks: Vec<ClozeBlank>,
 }
 
 impl ClozeExercise {
-    pub fn for_stage(text: &str, stage: LearningStage) -> Self {
-        let ratio = match stage {
-            LearningStage::ClozeHeavy => 0.6,
-            _ => 0.3,
+    /// Long texts are asked in part, a different part each `round`.
+    pub fn for_stage(text: &str, language: &LanguageCode, stage: LearningStage, round: u32) -> Self {
+        let (ratio, most) = match stage {
+            LearningStage::ClozeHeavy => (0.6, 18),
+            _ => (0.3, 10),
         };
-        Self::with_ratio(text, ratio)
+        Self::with_ratio(text, language, ratio, most, round)
     }
 
-    pub fn light(text: &str) -> Self {
-        Self::with_ratio(text, 0.3)
-    }
-
-    pub fn heavy(text: &str) -> Self {
-        Self::with_ratio(text, 0.6)
-    }
-
-    pub fn with_ratio(text: &str, ratio: f32) -> Self {
+    fn with_ratio(text: &str, language: &LanguageCode, ratio: f32, most: usize, round: u32) -> Self {
         let tokens = tokenize(text);
-        let word_indices: Vec<usize> = tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.is_word())
-            .map(|(i, _)| i)
-            .collect();
-        if word_indices.is_empty() {
-            return Self {
-                tokens,
-                blanks: Vec::new(),
-            };
+        let words: Vec<usize> = (0..tokens.len()).filter(|&i| tokens[i].is_word()).collect();
+        if words.is_empty() {
+            return Self { tokens, blanks: Vec::new() };
         }
-        let target = ((word_indices.len() as f32 * ratio.clamp(0.0, 1.0)).round() as usize)
-            .clamp(1, word_indices.len());
-
-        let mut rng = SeededRng::new(stable_hash(text) ^ (ratio * 1000.0) as u64);
-        let mut ranked: Vec<(bool, u64, usize)> = word_indices
+        let target = ((words.len() as f32 * ratio).round() as usize).clamp(1, most.min(words.len()));
+        let seed = stable_hash(text) ^ (ratio * 1000.0) as u64;
+        let mut rng = SeededRng::new(seed.wrapping_add(u64::from(round) << 32));
+        let mut ranked: Vec<(bool, u64, usize)> = words
             .iter()
             .map(|&i| (is_stopword(&tokens[i].text), rng.next_u64(), i))
             .collect();
@@ -248,125 +249,87 @@ impl ClozeExercise {
         let mut chosen: Vec<usize> = ranked.into_iter().take(target).map(|r| r.2).collect();
         chosen.sort_unstable();
 
+        // Other words to choose from: those of the text itself, then of the
+        // prayers in its language, then whatever there is.
+        let language = super::normalize_language(language).0;
+        let mut pool: Vec<(u8, String)> =
+            words.iter().map(|&i| (0, tokens[i].text.clone())).collect();
+        for prayer in prayers::builtin_prayers() {
+            let source = if prayer.language == language { 0 } else { 1 };
+            pool.extend(
+                tokenize(prayer.text).into_iter().filter(Token::is_word).map(|t| (source, t.text)),
+            );
+        }
         let blanks = chosen
             .into_iter()
-            .map(|i| ClozeBlank {
-                token_index: i,
-                answer: tokens[i].text.clone(),
-                revealed: false,
-                correct: None,
-                attempts: 0,
+            .map(|token_index| {
+                let answer = &tokens[token_index].text;
+                ClozeBlank {
+                    token_index,
+                    options: word_options(answer, &pool, &mut rng),
+                    known: None,
+                }
             })
             .collect();
         Self { tokens, blanks }
     }
 
-    pub fn word_count(&self) -> usize {
-        self.tokens.iter().filter(|t| t.is_word()).count()
+    pub fn answer(&self, blank: usize) -> &str {
+        &self.tokens[self.blanks[blank].token_index].text
     }
 
-    pub fn blank_count(&self) -> usize {
-        self.blanks.len()
+    /// The blank to fill next.
+    pub fn current(&self) -> Option<usize> {
+        self.blanks.iter().position(|b| b.known.is_none())
     }
 
-    /// Reveal a blank without credit.
-    pub fn reveal(&mut self, blank_index: usize) {
-        if let Some(b) = self.blanks.get_mut(blank_index) {
-            b.revealed = true;
+    /// Fills the current blank with one of its options.
+    pub fn choose(&mut self, option: usize) -> Option<bool> {
+        let current = self.current()?;
+        let right = self.blanks[current].options.get(option)? == self.answer(current);
+        self.blanks[current].known = Some(right);
+        Some(right)
+    }
+
+    /// Fills in what is left; it counts as not known.
+    pub fn show_rest(&mut self) {
+        for blank in &mut self.blanks {
+            blank.known.get_or_insert(false);
         }
     }
 
-    pub fn reveal_all(&mut self) {
-        for b in &mut self.blanks {
-            b.revealed = true;
+    pub fn tally(&self) -> Tally {
+        Tally::of(self.blanks.iter().map(|b| b.known))
+    }
+}
+
+/// `answer` among other words of its kind, so that it does not stand out.
+fn word_options(answer: &str, pool: &[(u8, String)], rng: &mut SeededRng) -> Vec<String> {
+    let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+    let mut ranked: Vec<_> = pool
+        .iter()
+        .map(|(source, word)| {
+            (
+                *source,
+                is_stopword(word) != is_stopword(answer),
+                capital(word) != capital(answer),
+                rng.next_u64(),
+                word,
+            )
+        })
+        .collect();
+    ranked.sort();
+    let mut options = vec![answer.to_string()];
+    for (.., word) in ranked {
+        if options.len() == CHOICES {
+            break;
+        }
+        if options.iter().all(|o| fold_word(o) != fold_word(word)) {
+            options.push(word.clone());
         }
     }
-
-    /// Check a guess (case-, diacritic- and punctuation-insensitive).
-    pub fn check(&mut self, blank_index: usize, guess: &str) -> bool {
-        let Some(b) = self.blanks.get_mut(blank_index) else {
-            return false;
-        };
-        if b.is_resolved() {
-            return b.correct == Some(true);
-        }
-        let clean = |s: &str| {
-            fold_word(s.trim())
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect::<String>()
-        };
-        let ok = !guess.trim().is_empty() && clean(guess) == clean(&b.answer);
-        b.attempts += 1;
-        b.correct = Some(ok);
-        ok
-    }
-
-    /// Next unresolved blank, for keyboard-driven flows.
-    pub fn next_unresolved(&self) -> Option<usize> {
-        self.blanks.iter().position(|b| !b.is_resolved())
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.blanks.iter().all(ClozeBlank::is_resolved)
-    }
-
-    /// Fraction of blanks solved without revealing (wrong attempts cost half).
-    pub fn score(&self) -> f32 {
-        if self.blanks.is_empty() {
-            return 1.0;
-        }
-        let total: f32 = self
-            .blanks
-            .iter()
-            .map(|b| match (b.correct, b.revealed) {
-                (Some(true), _) if b.attempts <= 1 => 1.0,
-                (Some(true), _) => 0.5,
-                _ => 0.0,
-            })
-            .sum();
-        total / self.blanks.len() as f32
-    }
-
-    pub fn segments(&self) -> Vec<ClozeSegment> {
-        let mut out = Vec::new();
-        let mut buf = String::new();
-        let mut blank_iter = self.blanks.iter().enumerate().peekable();
-        for (i, tok) in self.tokens.iter().enumerate() {
-            match blank_iter.peek() {
-                Some((bi, b)) if b.token_index == i => {
-                    if !buf.is_empty() {
-                        out.push(ClozeSegment::Text(std::mem::take(&mut buf)));
-                    }
-                    out.push(ClozeSegment::Blank {
-                        blank_index: *bi,
-                        shown: b.is_resolved().then(|| b.answer.clone()),
-                        len: b.answer.chars().count(),
-                    });
-                    blank_iter.next();
-                }
-                _ => buf.push_str(&tok.text),
-            }
-        }
-        if !buf.is_empty() {
-            out.push(ClozeSegment::Text(buf));
-        }
-        out
-    }
-
-    /// Plain-text rendering with `____` for hidden words.
-    pub fn masked_text(&self) -> String {
-        self.segments()
-            .into_iter()
-            .map(|s| match s {
-                ClozeSegment::Text(t) => t,
-                ClozeSegment::Blank {
-                    shown: Some(w), ..
-                } => w,
-                ClozeSegment::Blank { len, .. } => "_".repeat(len.max(3)),
-            })
-            .collect()
-    }
+    rng.shuffle(&mut options);
+    options
 }
 
 // ---------------------------------------------------------------------------
@@ -374,7 +337,7 @@ impl ClozeExercise {
 // ---------------------------------------------------------------------------
 
 /// Split text into natural phrases of 3–6 words, breaking at punctuation
-/// where possible. Texts shorter than three words form a single chunk.
+/// where possible. A text of a single phrase is split into its words.
 pub fn split_phrases(text: &str) -> Vec<String> {
     const MIN: usize = 3;
     const MAX: usize = 6;
@@ -425,6 +388,11 @@ pub fn split_phrases(text: &str) -> Vec<String> {
         }
     }
 
+    // Too short to cut into phrases: word by word.
+    if let [only] = chunks.as_slice() {
+        chunks = only.iter().map(|unit| vec![unit.clone()]).collect();
+    }
+
     chunks
         .into_iter()
         .map(|c| c.concat().trim().to_string())
@@ -432,110 +400,74 @@ pub fn split_phrases(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Outcome of validating a phrase-order attempt.
+/// Put a passage together again: which phrase comes next? A wrong pick counts
+/// against the phrase that belonged there, which then takes its place, so one
+/// slip does not spoil the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhraseValidation {
-    /// Per selected slot: is this phrase in the right place?
-    pub slots: Vec<bool>,
-    pub is_complete: bool,
-    pub is_correct: bool,
-}
-
-/// Re-assemble shuffled phrase chips in the right order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhraseOrderExercise {
     /// Phrases in their correct order.
     pub phrases: Vec<String>,
-    /// Presentation order: indices into `phrases`.
-    pub shuffled: Vec<usize>,
-    /// The learner's picks so far: indices into `phrases`.
-    pub selected: Vec<usize>,
-    pub mistakes: u32,
+    /// For each phrase in place, whether it was picked. `None` if there was
+    /// nothing to choose.
+    pub placed: Vec<Option<bool>>,
 }
 
 impl PhraseOrderExercise {
     pub fn new(text: &str) -> Self {
-        let phrases = split_phrases(text);
-        let mut shuffled: Vec<usize> = (0..phrases.len()).collect();
-        let mut rng = SeededRng::new(stable_hash(text).rotate_left(17));
-        rng.shuffle(&mut shuffled);
-        if shuffled.len() > 1 && shuffled.windows(2).all(|w| w[0] < w[1]) {
-            shuffled.rotate_left(1);
+        let mut exercise = Self {
+            phrases: split_phrases(text),
+            placed: Vec::new(),
+        };
+        exercise.place_obvious();
+        exercise
+    }
+
+    /// The next few phrases, shuffled: indices into `phrases`.
+    pub fn options(&self) -> Vec<usize> {
+        let mut options: Vec<usize> = Vec::new();
+        for i in self.placed.len()..self.phrases.len() {
+            if options.len() < CHOICES && options.iter().all(|&o| self.phrases[o] != self.phrases[i]) {
+                options.push(i);
+            }
         }
-        Self {
-            phrases,
-            shuffled,
-            selected: Vec::new(),
-            mistakes: 0,
+        if let Some(&next) = options.first() {
+            SeededRng::new(stable_hash(&self.phrases[next]) ^ next as u64).shuffle(&mut options);
         }
+        options
     }
 
-    /// Chips in presentation order with whether each is already used.
-    pub fn chips(&self) -> Vec<(usize, &str, bool)> {
-        self.shuffled
-            .iter()
-            .map(|&i| (i, self.phrases[i].as_str(), self.selected.contains(&i)))
-            .collect()
+    /// Picks from [`Self::options`]. Returns whether it was the next phrase.
+    pub fn choose(&mut self, option: usize) -> Option<bool> {
+        let next = self.placed.len();
+        let right = *self.options().get(option)? == next;
+        self.placed.push(Some(right));
+        self.place_obvious();
+        Some(right)
     }
 
-    /// Pick a phrase by its index in `phrases`. Returns `false` if it is
-    /// unknown or already used.
-    pub fn select(&mut self, phrase_index: usize) -> bool {
-        if phrase_index >= self.phrases.len() || self.selected.contains(&phrase_index) {
-            return false;
+    fn place_obvious(&mut self) {
+        while self.options().len() == 1 {
+            self.placed.push(None);
         }
-        self.selected.push(phrase_index);
-        true
-    }
-
-    /// Pick the chip at a position in the shuffled presentation order.
-    pub fn select_chip(&mut self, chip_position: usize) -> bool {
-        match self.shuffled.get(chip_position) {
-            Some(&i) => self.select(i),
-            None => false,
-        }
-    }
-
-    pub fn undo(&mut self) -> Option<usize> {
-        self.selected.pop()
-    }
-
-    pub fn reset(&mut self) {
-        self.selected.clear();
     }
 
     pub fn is_complete(&self) -> bool {
-        self.selected.len() == self.phrases.len()
+        self.placed.len() == self.phrases.len()
     }
 
-    /// Validate the current selection. Phrases are compared by text, so a
-    /// repeated phrase may be used in either of its positions. A completed
-    /// but incorrect attempt counts as a mistake.
-    pub fn validate(&mut self) -> PhraseValidation {
-        let slots: Vec<bool> = self
-            .selected
-            .iter()
-            .enumerate()
-            .map(|(pos, &i)| self.phrases[i] == self.phrases[pos])
-            .collect();
-        let is_complete = self.is_complete();
-        let is_correct = is_complete && slots.iter().all(|ok| *ok);
-        if is_complete && !is_correct {
-            self.mistakes += 1;
-        }
-        PhraseValidation {
-            slots,
-            is_complete,
-            is_correct,
+    /// Puts the rest in place; it counts as not known.
+    pub fn show_rest(&mut self) {
+        while !self.is_complete() {
+            self.placed.push(Some(false));
+            self.place_obvious();
         }
     }
 
-    pub fn assembled_text(&self) -> String {
-        self.selected
-            .iter()
-            .map(|&i| self.phrases[i].as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+    pub fn tally(&self) -> Tally {
+        // Including the questions still to come.
+        let mut whole = self.clone();
+        whole.show_rest();
+        Tally::of(whole.placed.into_iter().filter(Option::is_some))
     }
 }
 
@@ -550,56 +482,39 @@ pub enum FirstLetterOutcome {
     Matched,
     /// Wrong letter; the current word stays hidden.
     Missed,
+    /// Wrong once too often: the word was revealed; more words remain.
+    Shown,
     /// The last word was revealed (also returned for input after completion).
     Completed,
     /// Whitespace/punctuation/control input that is neither right nor wrong.
     Ignored,
 }
 
-/// Rendering segment for the first-letter exercise.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FirstLetterSegment {
-    pub text: String,
-    pub kind: TokenKind,
-    pub revealed: bool,
-    pub is_current: bool,
-}
+/// Wrong letters allowed for one word before it is shown.
+const MISSES_PER_WORD: u32 = 2;
 
 /// Type only the first letter of each word; correct letters reveal the word.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirstLetterExercise {
     pub tokens: Vec<Token>,
     /// Token indices of words, in order.
     pub word_indices: Vec<usize>,
-    pub revealed: Vec<bool>,
-    /// Index into `word_indices` of the word to type next.
-    pub current: usize,
-    pub mistakes: u32,
-    pub hints_used: u32,
-    pub correct: u32,
-    hinted: Vec<bool>,
+    /// For each word so far, whether its letter came at the first try.
+    pub known: Vec<bool>,
+    /// Wrong letters for the current word.
+    misses: u32,
     latin_equivalences: bool,
 }
 
 impl FirstLetterExercise {
     pub fn new(text: &str) -> Self {
         let tokens = tokenize(text);
-        let word_indices: Vec<usize> = tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.is_word())
-            .map(|(i, _)| i)
-            .collect();
-        let n = word_indices.len();
+        let word_indices = (0..tokens.len()).filter(|&i| tokens[i].is_word()).collect();
         Self {
             tokens,
             word_indices,
-            revealed: vec![false; n],
-            current: 0,
-            mistakes: 0,
-            hints_used: 0,
-            correct: 0,
-            hinted: vec![false; n],
+            known: Vec::new(),
+            misses: 0,
             latin_equivalences: false,
         }
     }
@@ -617,12 +532,12 @@ impl FirstLetterExercise {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.current >= self.word_indices.len()
+        self.known.len() >= self.word_indices.len()
     }
 
     pub fn current_word(&self) -> Option<&str> {
         self.word_indices
-            .get(self.current)
+            .get(self.known.len())
             .map(|&i| self.tokens[i].text.as_str())
     }
 
@@ -658,98 +573,57 @@ impl FirstLetterExercise {
         let Some(expected) = self.current_word().and_then(|w| w.chars().next()) else {
             return FirstLetterOutcome::Completed;
         };
-        if self.letters_match(ch, expected) {
-            self.revealed[self.current] = true;
-            if !self.hinted[self.current] {
-                self.correct += 1;
+        let right = self.letters_match(ch, expected);
+        if !right {
+            self.misses += 1;
+            if self.misses < MISSES_PER_WORD {
+                return FirstLetterOutcome::Missed;
             }
-            self.current += 1;
-            if self.is_complete() {
-                FirstLetterOutcome::Completed
-            } else {
-                FirstLetterOutcome::Matched
-            }
-        } else {
-            self.mistakes += 1;
-            FirstLetterOutcome::Missed
+        }
+        self.known.push(self.misses == 0);
+        self.misses = 0;
+        match (self.is_complete(), right) {
+            (true, _) => FirstLetterOutcome::Completed,
+            (false, true) => FirstLetterOutcome::Matched,
+            (false, false) => FirstLetterOutcome::Shown,
         }
     }
 
-    /// Feed a whole string (useful for paste / tests); returns the last outcome.
-    pub fn handle_str(&mut self, s: &str) -> FirstLetterOutcome {
-        let mut last = FirstLetterOutcome::Ignored;
-        for c in s.chars() {
-            last = self.handle_char(c);
-        }
-        last
-    }
-
-    /// Hint: show the current word (counted once per word).
-    pub fn peek_current_word(&mut self) -> Option<String> {
-        let word = self.current_word()?.to_string();
-        if !self.hinted[self.current] {
-            self.hinted[self.current] = true;
-            self.hints_used += 1;
-        }
-        Some(word)
-    }
-
-    /// Correct first-try words over all attempts and hints. `1.0` before any input.
-    pub fn accuracy(&self) -> f32 {
-        let denom = self.correct + self.mistakes + self.hints_used;
-        if denom == 0 {
-            1.0
-        } else {
-            self.correct as f32 / denom as f32
+    /// Shows the current word, which then counts as not known.
+    pub fn peek(&mut self) {
+        if !self.is_complete() {
+            self.known.push(false);
+            self.misses = 0;
         }
     }
 
-    pub fn progress(&self) -> f32 {
-        if self.word_indices.is_empty() {
-            1.0
-        } else {
-            self.current.min(self.word_indices.len()) as f32 / self.word_indices.len() as f32
+    /// Shows all that is left; it counts as not known.
+    pub fn show_rest(&mut self) {
+        self.known.resize(self.word_indices.len(), false);
+    }
+
+    pub fn tally(&self) -> Tally {
+        Tally {
+            right: self.known.iter().filter(|k| **k).count(),
+            total: self.word_indices.len(),
         }
     }
 
-    pub fn segments(&self) -> Vec<FirstLetterSegment> {
-        let mut word_pos = 0;
-        self.tokens
+    /// Rows of on-screen keys with every letter this text needs.
+    pub fn keys(&self) -> Vec<Vec<char>> {
+        let first: BTreeSet<char> = self
+            .word_indices
             .iter()
-            .map(|tok| {
-                if tok.is_word() {
-                    let seg = FirstLetterSegment {
-                        text: tok.text.clone(),
-                        kind: tok.kind,
-                        revealed: self.revealed[word_pos],
-                        is_current: word_pos == self.current,
-                    };
-                    word_pos += 1;
-                    seg
-                } else {
-                    FirstLetterSegment {
-                        text: tok.text.clone(),
-                        kind: tok.kind,
-                        revealed: true,
-                        is_current: false,
-                    }
-                }
-            })
-            .collect()
-    }
-
-    /// Text with hidden words replaced by underscores of the same length.
-    pub fn display_text(&self) -> String {
-        self.segments()
-            .into_iter()
-            .map(|s| {
-                if s.revealed {
-                    s.text
-                } else {
-                    "_".repeat(s.text.chars().count())
-                }
-            })
-            .collect()
+            .filter_map(|&i| self.tokens[i].text.chars().next())
+            .map(fold_char)
+            .collect();
+        let (latin, other): (Vec<char>, Vec<char>) =
+            first.into_iter().partition(char::is_ascii_lowercase);
+        let mut rows: Vec<Vec<char>> = other.chunks(9).map(<[char]>::to_vec).collect();
+        if !latin.is_empty() {
+            rows.extend(["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(|row| row.chars().collect()));
+        }
+        rows
     }
 }
 
@@ -772,6 +646,8 @@ pub struct QuizQuestion {
     pub choices: Vec<String>,
     pub correct_index: usize,
     pub answered: Option<usize>,
+    /// The answer was given away.
+    pub shown: bool,
 }
 
 impl QuizQuestion {
@@ -831,87 +707,79 @@ fn nearby_references(title: &str) -> Vec<String> {
     out
 }
 
-/// Multiple-choice quiz: text → reference/title and reference/title → opening line.
+/// One multiple-choice question: which passage is this, or how does it begin?
+/// The two take turns, since either would give the other away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReferenceQuizExercise {
-    pub questions: Vec<QuizQuestion>,
-    pub current: usize,
+    pub question: QuizQuestion,
 }
 
 impl ReferenceQuizExercise {
-    pub const CHOICES: usize = 4;
-
-    pub fn new(target: &MemoryItem, deck: &[MemoryItem]) -> Self {
+    pub fn new(target: &MemoryItem, deck: &[MemoryItem], round: u32) -> Self {
+        // The same passage in another translation or language would be right too.
         let others: Vec<&MemoryItem> = deck
             .iter()
-            .filter(|i| i.key != target.key && i.title != target.title)
+            .filter(|i| i.key.canonical_id != target.key.canonical_id && i.title != target.title)
             .collect();
-        let seed = stable_hash(&target.key.storage_id());
-
-        // Text -> reference/title.
-        let mut title_pool: Vec<String> = Vec::new();
-        let mut same_kind: Vec<&&MemoryItem> =
-            others.iter().filter(|i| i.key.kind == target.key.kind).collect();
-        same_kind.sort_by_key(|i| (i.key.language != target.key.language, i.title.clone()));
-        title_pool.extend(same_kind.iter().map(|i| i.title.clone()));
-        match target.key.kind {
-            MemoryKind::Verse => {
-                title_pool.extend(nearby_references(&target.title));
-                title_pool.extend(FAMOUS_REFERENCES.iter().map(|s| s.to_string()));
-            }
-            MemoryKind::Prayer => {
-                title_pool.extend(
-                    prayers::builtin_prayers()
-                        .iter()
-                        .filter(|p| p.language == target.key.language.0)
-                        .map(|p| p.title.to_string()),
-                );
-                title_pool.extend(prayers::builtin_prayers().iter().map(|p| p.title.to_string()));
-            }
-        }
-        title_pool.extend(others.iter().map(|i| i.title.clone()));
-        let q1 = Self::build_question(
-            QuizDirection::TextToReference,
-            target.text.clone(),
-            target.title.clone(),
-            title_pool,
-            seed,
-        );
-
-        // Reference/title -> opening line.
-        let answer = target.opening_line();
-        let mut opening_pool: Vec<String> = Vec::new();
-        let mut same_lang: Vec<&&MemoryItem> = others
-            .iter()
-            .filter(|i| i.key.language == target.key.language)
-            .collect();
-        same_lang.sort_by_key(|i| i.title.clone());
-        opening_pool.extend(same_lang.iter().map(|i| i.opening_line()));
-        opening_pool.extend(
+        let library = || {
             prayers::builtin_prayers()
                 .iter()
-                .filter(|p| p.language == target.key.language.0)
-                .map(|p| opening_line(p.text, 6)),
-        );
-        opening_pool.extend(others.iter().map(|i| i.opening_line()));
-        opening_pool.extend(FAMOUS_OPENINGS_ENG.iter().map(|s| s.to_string()));
-        let prompt = if target.subtitle.is_empty() {
-            target.title.clone()
-        } else {
-            format!("{} ({})", target.title, target.subtitle)
+                .filter(|p| p.id != target.key.canonical_id)
         };
-        let q2 = Self::build_question(
-            QuizDirection::ReferenceToOpening,
-            prompt,
-            answer,
-            opening_pool,
-            seed.rotate_left(29),
-        );
+        let own_language = || library().filter(|p| p.language == target.key.language.0);
+        let seed = stable_hash(&target.key.storage_id()).wrapping_add(u64::from(round) << 32);
 
-        Self {
-            questions: vec![q1, q2],
-            current: 0,
-        }
+        let question = if round % 2 == 0 {
+            let mut pool: Vec<String> = Vec::new();
+            // Another language would give itself away.
+            let mut same_kind: Vec<&&MemoryItem> = others
+                .iter()
+                .filter(|i| i.key.kind == target.key.kind && i.key.language == target.key.language)
+                .collect();
+            same_kind.sort_by_key(|i| i.title.clone());
+            pool.extend(same_kind.iter().map(|i| i.title.clone()));
+            match target.key.kind {
+                MemoryKind::Verse => {
+                    pool.extend(nearby_references(&target.title));
+                    pool.extend(FAMOUS_REFERENCES.iter().map(|s| s.to_string()));
+                }
+                MemoryKind::Prayer => {
+                    pool.extend(own_language().map(|p| p.title.to_string()));
+                    pool.extend(library().map(|p| p.title.to_string()));
+                }
+            }
+            Self::build_question(
+                QuizDirection::TextToReference,
+                target.text.clone(),
+                target.title.clone(),
+                pool,
+                seed,
+            )
+        } else {
+            let mut same_language: Vec<&&MemoryItem> = others
+                .iter()
+                .filter(|i| i.key.language == target.key.language)
+                .collect();
+            same_language.sort_by_key(|i| i.title.clone());
+            let mut pool: Vec<String> = same_language.iter().map(|i| i.opening_line()).collect();
+            pool.extend(own_language().map(|p| opening_line(p.text, 6)));
+            // Later lines of the passage itself, whatever its language.
+            pool.extend(split_phrases(&target.text).iter().skip(1).map(|p| opening_line(p, 6)));
+            pool.extend(FAMOUS_OPENINGS_ENG.iter().map(|s| s.to_string()));
+            let prompt = if target.subtitle.is_empty() {
+                target.title.clone()
+            } else {
+                format!("{} · {}", target.title, target.subtitle)
+            };
+            Self::build_question(
+                QuizDirection::ReferenceToOpening,
+                prompt,
+                target.opening_line(),
+                pool,
+                seed,
+            )
+        };
+        Self { question }
     }
 
     fn build_question(
@@ -924,7 +792,7 @@ impl ReferenceQuizExercise {
         let norm = |s: &str| fold_word(s.trim());
         let mut choices = vec![answer.clone()];
         for candidate in pool {
-            if choices.len() == Self::CHOICES {
+            if choices.len() == CHOICES {
                 break;
             }
             if candidate.trim().is_empty() || choices.iter().any(|c| norm(c) == norm(&candidate))
@@ -932,11 +800,6 @@ impl ReferenceQuizExercise {
                 continue;
             }
             choices.push(candidate);
-        }
-        let mut filler = 1;
-        while choices.len() < Self::CHOICES {
-            choices.push(format!("{answer} ({filler})"));
-            filler += 1;
         }
         let mut order: Vec<usize> = (0..choices.len()).collect();
         SeededRng::new(seed).shuffle(&mut order);
@@ -948,34 +811,30 @@ impl ReferenceQuizExercise {
             choices: shuffled,
             correct_index,
             answered: None,
+            shown: false,
         }
     }
 
-    pub fn current_question(&self) -> Option<&QuizQuestion> {
-        self.questions.get(self.current)
+    /// Only the first answer counts.
+    pub fn choose(&mut self, choice: usize) -> Option<bool> {
+        if self.question.answered.is_some() || choice >= self.question.choices.len() {
+            return None;
+        }
+        self.question.answered = Some(choice);
+        Some(self.question.is_correct())
     }
 
-    /// Answer the current question and advance. Returns whether it was correct.
-    pub fn answer(&mut self, choice: usize) -> bool {
-        let Some(q) = self.questions.get_mut(self.current) else {
-            return false;
-        };
-        q.answered = Some(choice);
-        let ok = q.is_correct();
-        self.current += 1;
-        ok
+    /// Gives the answer; the question counts as not known.
+    pub fn show_rest(&mut self) {
+        self.question.shown |= self.question.answered.is_none();
     }
 
     pub fn is_complete(&self) -> bool {
-        self.current >= self.questions.len()
+        self.question.shown || self.question.answered.is_some()
     }
 
-    pub fn score(&self) -> f32 {
-        if self.questions.is_empty() {
-            return 1.0;
-        }
-        self.questions.iter().filter(|q| q.is_correct()).count() as f32
-            / self.questions.len() as f32
+    pub fn tally(&self) -> Tally {
+        Tally::of([Some(self.question.is_correct())].into_iter())
     }
 }
 
@@ -1009,53 +868,57 @@ mod tests {
         assert_eq!(fold_word(&words[0]), "grun");
     }
 
+    fn cloze(text: &str, stage: LearningStage, round: u32) -> ClozeExercise {
+        ClozeExercise::for_stage(text, &LanguageCode::english(), stage, round)
+    }
+
     #[test]
-    fn cloze_light_and_heavy_ratios_and_determinism() {
-        let light = ClozeExercise::light(JOHN_3_16);
-        let heavy = ClozeExercise::heavy(JOHN_3_16);
-        let words = light.word_count();
-        assert_eq!(words, 27);
-        assert_eq!(light.blank_count(), (words as f32 * 0.3).round() as usize);
-        assert_eq!(heavy.blank_count(), (words as f32 * 0.6).round() as usize);
-        assert_eq!(light, ClozeExercise::light(JOHN_3_16));
-        assert_eq!(
-            ClozeExercise::for_stage(JOHN_3_16, LearningStage::ClozeHeavy),
-            heavy
-        );
+    fn cloze_hides_more_as_it_gets_harder() {
+        let light = cloze(JOHN_3_16, LearningStage::ClozeLight, 0);
+        let heavy = cloze(JOHN_3_16, LearningStage::ClozeHeavy, 0);
+        assert_eq!((light.blanks.len(), heavy.blanks.len()), (8, 16));
+        assert_eq!(light, cloze(JOHN_3_16, LearningStage::ClozeLight, 0));
+        assert_ne!(light, cloze(JOHN_3_16, LearningStage::ClozeLight, 1), "asks for others next time");
         // Light cloze prefers content words: none of its blanks are stopwords.
-        assert!(light.blanks.iter().all(|b| !is_stopword(&b.answer)), "{:?}", light.blanks);
-        // Blanks are ordered by position.
+        assert!((0..8).all(|i| !is_stopword(light.answer(i))), "{:?}", light.blanks);
         assert!(light.blanks.windows(2).all(|w| w[0].token_index < w[1].token_index));
+        // Long texts do not go on for ever.
+        let long = prayers::find_prayer("lords-prayer", &LanguageCode::english()).unwrap().text;
+        assert_eq!(cloze(long, LearningStage::ClozeLight, 0).blanks.len(), 10);
+        assert_eq!(cloze(long, LearningStage::ClozeHeavy, 0).blanks.len(), 18);
     }
 
     #[test]
-    fn cloze_check_reveal_and_completion() {
-        let mut c = ClozeExercise::light("Ehre sei dem Vater und dem Sohne und dem Heiligen Geiste.");
-        assert!(!c.is_complete());
-        assert!(c.masked_text().contains("___"));
-        let n = c.blank_count();
-        let first_answer = c.blanks[0].answer.clone();
-        assert!(!c.check(0, "zzz"));
-        assert_eq!(c.blanks[0].correct, Some(false));
-        assert!(c.check(0, &first_answer.to_uppercase()));
-        for i in 1..n {
-            c.reveal(i);
+    fn cloze_options_hold_the_answer_once() {
+        for text in [JOHN_3_16, "Jesus wept.", "Amen", "Dios es amor"] {
+            let c = cloze(text, LearningStage::ClozeHeavy, 0);
+            for (i, blank) in c.blanks.iter().enumerate() {
+                let folded: BTreeSet<_> = blank.options.iter().map(|o| fold_word(o)).collect();
+                assert_eq!(folded.len(), CHOICES, "{:?}", blank.options);
+                assert_eq!(blank.options.iter().filter(|o| *o == c.answer(i)).count(), 1);
+            }
         }
-        assert!(c.is_complete());
-        assert!(c.next_unresolved().is_none());
-        assert!((c.score() - 0.5 / n as f32).abs() < 1e-6);
-        assert_eq!(
-            c.masked_text(),
-            "Ehre sei dem Vater und dem Sohne und dem Heiligen Geiste."
-        );
     }
 
     #[test]
-    fn cloze_check_is_diacritic_insensitive() {
-        let mut c = ClozeExercise::with_ratio("Führe uns", 1.0);
-        let idx = c.blanks.iter().position(|b| b.answer == "Führe").unwrap();
-        assert!(c.check(idx, "fuhre"));
+    fn cloze_counts_only_right_first_choices() {
+        let mut c = cloze(JOHN_3_16, LearningStage::ClozeLight, 0);
+        let pick = |c: &ClozeExercise, right: bool| {
+            let i = c.current().unwrap();
+            c.blanks[i].options.iter().position(|o| (o == c.answer(i)) == right).unwrap()
+        };
+        for right in [true, false, true] {
+            let option = pick(&c, right);
+            assert_eq!(c.choose(option), Some(right));
+        }
+        assert_eq!(c.choose(9), None, "no such option");
+        assert_eq!(c.current(), Some(3), "a wrong word is not asked again");
+        c.show_rest();
+        assert_eq!(c.current(), None);
+        assert_eq!(c.choose(0), None);
+        assert_eq!(c.tally(), Tally { right: 2, total: 8 });
     }
+
 
     #[test]
     fn phrase_split_sizes_and_order() {
@@ -1066,8 +929,8 @@ mod tests {
             assert!((3..=6).contains(&n), "bad chunk {p:?} ({n} words)");
         }
         assert_eq!(phrases.join(" "), JOHN_3_16);
-        // Short text: single chunk.
-        assert_eq!(split_phrases("Jesus wept."), vec!["Jesus wept.".to_string()]);
+        // Short text: word by word.
+        assert_eq!(split_phrases("Jesus wept."), ["Jesus", "wept."]);
         // Trailing short chunk is rebalanced.
         for p in split_phrases("one two three four five six seven") {
             let n = p.split_whitespace().count();
@@ -1076,65 +939,74 @@ mod tests {
     }
 
     #[test]
-    fn phrase_order_select_undo_reset_validate() {
+    fn phrase_order_counts_misplaced_phrases() {
         let mut ex = PhraseOrderExercise::new(JOHN_3_16);
         let n = ex.phrases.len();
-        assert_ne!(ex.shuffled, (0..n).collect::<Vec<_>>(), "must be shuffled");
-        assert_eq!(ex, PhraseOrderExercise::new(JOHN_3_16), "deterministic");
-
-        // Wrong order first.
-        assert!(ex.select(1));
-        assert!(!ex.select(1), "cannot reuse a chip");
-        let v = ex.validate();
-        assert_eq!(v.slots, vec![false]);
-        assert!(!v.is_complete);
-        assert_eq!(ex.undo(), Some(1));
-
-        for i in (0..n).rev() {
-            ex.select(i);
+        assert_eq!(ex.tally(), Tally { right: 0, total: n - 1 });
+        let pick = |ex: &PhraseOrderExercise, right: bool| {
+            let next = ex.placed.len();
+            ex.options().iter().position(|&i| (i == next) == right).unwrap()
+        };
+        let wrong = pick(&ex, false);
+        assert_eq!(ex.choose(wrong), Some(false));
+        assert_eq!(ex.placed, [Some(false)], "the right phrase takes its place");
+        while !ex.is_complete() {
+            let right = pick(&ex, true);
+            assert_eq!(ex.choose(right), Some(true));
         }
-        let v = ex.validate();
-        assert!(v.is_complete && !v.is_correct);
-        assert_eq!(ex.mistakes, 1);
+        // The last phrase is not a question.
+        assert_eq!(ex.tally(), Tally { right: n - 2, total: n - 1 });
+        assert_eq!(ex.choose(0), None);
 
-        ex.reset();
-        assert!(ex.selected.is_empty());
-        for i in 0..n {
-            ex.select(i);
-        }
-        let v = ex.validate();
-        assert!(v.is_correct);
-        assert_eq!(ex.assembled_text(), JOHN_3_16);
-
-        // Selecting via chip positions works too.
-        let mut ex2 = PhraseOrderExercise::new(JOHN_3_16);
-        let pos = ex2.shuffled.iter().position(|&i| i == 0).unwrap();
-        assert!(ex2.select_chip(pos));
-        assert_eq!(ex2.selected, vec![0]);
-        assert!(ex2.chips()[pos].2);
+        let mut given_up = PhraseOrderExercise::new(JOHN_3_16);
+        given_up.show_rest();
+        assert_eq!(given_up.tally(), Tally { right: 0, total: n - 1 });
+        // A single word leaves nothing to ask.
+        assert_eq!(PhraseOrderExercise::new("Amen.").tally().total, 0);
+        assert!(PhraseOrderExercise::new("Holy, holy, holy").options().len() != 1);
     }
 
     #[test]
-    fn first_letter_basic_flow_with_punctuation() {
-        let mut ex = FirstLetterExercise::new("Jesus wept. \"Amen!\"");
-        assert_eq!(ex.word_count(), 3);
-        assert_eq!(ex.display_text(), "_____ ____. \"____!\"");
+    fn first_letters_count_misses_and_peeks() {
+        let mut ex = FirstLetterExercise::new("Jesus wept. \"Amen, amen, amen!\"");
+        assert_eq!(ex.word_count(), 5);
         assert_eq!(ex.handle_char('j'), FirstLetterOutcome::Matched);
-        assert_eq!(ex.display_text(), "Jesus ____. \"____!\"");
         assert_eq!(ex.handle_char(' '), FirstLetterOutcome::Ignored);
         assert_eq!(ex.handle_char('x'), FirstLetterOutcome::Missed);
+        assert_eq!(ex.current_word(), Some("wept"));
         assert_eq!(ex.handle_char('W'), FirstLetterOutcome::Matched);
-        assert_eq!(ex.peek_current_word().as_deref(), Some("Amen"));
-        assert_eq!(ex.peek_current_word().as_deref(), Some("Amen"));
-        assert_eq!(ex.hints_used, 1);
+        ex.peek();
+        assert_eq!(ex.handle_char('x'), FirstLetterOutcome::Missed);
+        assert_eq!(ex.handle_char('x'), FirstLetterOutcome::Shown);
         assert_eq!(ex.handle_char('a'), FirstLetterOutcome::Completed);
         assert_eq!(ex.handle_char('z'), FirstLetterOutcome::Completed);
-        assert!(ex.is_complete());
-        assert_eq!(ex.display_text(), "Jesus wept. \"Amen!\"");
-        assert_eq!(ex.mistakes, 1);
-        // 2 correct first-try, 1 mistake, 1 hint.
-        assert!((ex.accuracy() - 0.5).abs() < 1e-6);
-        assert!((ex.progress() - 1.0).abs() < 1e-6);
+        assert_eq!(ex.known, [true, false, false, false, true]);
+        assert_eq!(ex.tally(), Tally { right: 2, total: 5 });
+
+        let mut given_up = FirstLetterExercise::new("Jesus wept.");
+        given_up.handle_char('j');
+        given_up.show_rest();
+        assert_eq!(given_up.tally(), Tally { right: 1, total: 2 });
+    }
+
+    #[test]
+    fn keys_cover_every_script() {
+        let keys = |text| FirstLetterExercise::new(text).keys();
+        assert_eq!(keys("Jesus wept").len(), 3);
+        assert_eq!(keys("Über 40 Tage")[0], ['4']);
+        for text in ["Ἐν ἀρχῇ ἦν ὁ λόγος", "בראשית ברא אלהים", "起初，神創造天地。"] {
+            let mut ex = FirstLetterExercise::new(text);
+            let keys = ex.keys().concat();
+            while let Some(first) = ex.current_word().and_then(|w| w.chars().next()) {
+                assert!(keys.contains(&fold_char(first)), "{first} is missing");
+                assert_ne!(ex.handle_char(fold_char(first)), FirstLetterOutcome::Missed);
+            }
+            assert!(ex.tally().all_right());
+        }
+    }
+
+    fn type_all(ex: &mut FirstLetterExercise, letters: &str) -> FirstLetterOutcome {
+        letters.chars().map(|c| ex.handle_char(c)).last().unwrap()
     }
 
     #[test]
@@ -1142,9 +1014,9 @@ mod tests {
         let text = "Führe uns nicht in Versuchung, sondern erlöse uns von dem Übel. Ärger, Öl, ßx";
         // Base vowels match umlauts.
         let mut ex = FirstLetterExercise::new(text);
-        let outcome = ex.handle_str("FunivseuvdUAOs");
+        let outcome = type_all(&mut ex, "FunivseuvdUAOs");
         assert_eq!(outcome, FirstLetterOutcome::Completed);
-        assert_eq!(ex.mistakes, 0);
+        assert!(ex.tally().all_right());
 
         // Exact umlauts match too (and are case-insensitive).
         let mut ex = FirstLetterExercise::new("Übel Ärger öl");
@@ -1160,8 +1032,8 @@ mod tests {
     #[test]
     fn first_letter_latin_diacritics_and_ij_uv() {
         let mut ex = FirstLetterExercise::new("Āve Ēgo īnsula Ōra Ūnus");
-        assert_eq!(ex.handle_str("aeiou"), FirstLetterOutcome::Completed);
-        assert_eq!(ex.mistakes, 0);
+        assert_eq!(type_all(&mut ex, "aeiou"), FirstLetterOutcome::Completed);
+        assert!(ex.tally().all_right());
 
         let mut ex = FirstLetterExercise::with_language("Iesum Virgine", &LanguageCode::latin());
         assert_eq!(ex.handle_char('j'), FirstLetterOutcome::Matched);
@@ -1203,13 +1075,12 @@ mod tests {
         deck
     }
 
-    fn check_question(q: &QuizQuestion, answer: &str) {
+    fn check_question(quiz: &ReferenceQuizExercise, answer: &str) {
+        let q = &quiz.question;
         assert_eq!(q.choices.len(), 4);
         assert_eq!(q.choices[q.correct_index], answer);
-        let mut uniq = q.choices.clone();
-        uniq.sort();
-        uniq.dedup();
-        assert_eq!(uniq.len(), 4, "choices must be unique: {:?}", q.choices);
+        let unique: BTreeSet<_> = q.choices.iter().collect();
+        assert_eq!(unique.len(), 4, "choices must be unique: {:?}", q.choices);
     }
 
     #[test]
@@ -1217,23 +1088,26 @@ mod tests {
         let deck = quiz_deck();
         let key = MemoryItemKey::verse(&PassageRef::verse("JHN", 3, 16), LanguageCode::english());
         let target = deck.get(&key).unwrap();
-        let mut quiz = ReferenceQuizExercise::new(target, &deck.items);
-        assert_eq!(quiz.questions.len(), 2);
-        let q1 = &quiz.questions[0];
-        assert_eq!(q1.direction, QuizDirection::TextToReference);
-        assert_eq!(q1.prompt, JOHN_3_16);
-        check_question(q1, "John 3:16");
-        let q2 = &quiz.questions[1];
-        assert_eq!(q2.direction, QuizDirection::ReferenceToOpening);
-        check_question(q2, &target.opening_line());
-        assert_eq!(quiz, ReferenceQuizExercise::new(target, &deck.items));
+        let mut quiz = ReferenceQuizExercise::new(target, &deck.items, 0);
+        assert_eq!(quiz.question.direction, QuizDirection::TextToReference);
+        assert_eq!(quiz.question.prompt, JOHN_3_16);
+        check_question(&quiz, "John 3:16");
+        assert_eq!(quiz, ReferenceQuizExercise::new(target, &deck.items, 0));
+        assert_eq!(quiz.choose(quiz.question.correct_index), Some(true));
+        assert_eq!(quiz.tally(), Tally { right: 1, total: 1 });
 
-        let c1 = quiz.questions[0].correct_index;
-        let wrong = (quiz.questions[1].correct_index + 1) % 4;
-        assert!(quiz.answer(c1));
-        assert!(!quiz.answer(wrong));
-        assert!(quiz.is_complete());
-        assert!((quiz.score() - 0.5).abs() < 1e-6);
+        let mut opening = ReferenceQuizExercise::new(target, &deck.items, 1);
+        assert_eq!(opening.question.direction, QuizDirection::ReferenceToOpening);
+        check_question(&opening, &target.opening_line());
+        let mut shown = opening.clone();
+        let right = opening.question.correct_index;
+        assert_eq!(opening.choose((right + 1) % 4), Some(false));
+        assert_eq!(opening.choose(right), None, "only the first answer counts");
+        shown.show_rest();
+        for quiz in [opening, shown] {
+            assert!(quiz.is_complete());
+            assert_eq!(quiz.tally(), Tally { right: 0, total: 1 });
+        }
     }
 
     #[test]
@@ -1241,36 +1115,42 @@ mod tests {
         let deck = quiz_deck();
         let key = MemoryItemKey::prayer("lords-prayer", LanguageCode::latin());
         let target = deck.get(&key).unwrap();
-        let quiz = ReferenceQuizExercise::new(target, &deck.items);
-        check_question(&quiz.questions[0], "Pater Noster");
-        assert!(quiz.questions[0].choices.contains(&"Gloria Patri".to_string()));
-        check_question(&quiz.questions[1], &target.opening_line());
+        let quiz = ReferenceQuizExercise::new(target, &deck.items, 0);
+        check_question(&quiz, "Pater Noster");
+        assert!(quiz.question.choices.contains(&"Gloria Patri".to_string()));
+        assert!(!quiz.question.choices.contains(&"The Lord's Prayer".to_string()));
+        let quiz = ReferenceQuizExercise::new(target, &deck.items, 1);
+        check_question(&quiz, &target.opening_line());
         // Opening-line distractors come from Latin texts first.
         let latin_openings: Vec<String> = prayers::builtin_prayers()
             .iter()
             .filter(|p| p.language == "lat")
             .map(|p| opening_line(p.text, 6))
             .collect();
-        assert!(quiz.questions[1].choices.iter().all(|c| latin_openings.contains(c)));
+        assert!(quiz.question.choices.iter().all(|c| latin_openings.contains(c)));
     }
 
     #[test]
-    fn reference_quiz_with_single_item_deck_still_has_four_choices() {
+    fn reference_quiz_with_one_or_two_items_still_has_four_choices() {
         let now = Utc.with_ymd_and_hms(2026, 12, 22, 8, 0, 0).unwrap();
         let mut deck = Deck::new();
-        add_verse_to_deck(
-            &mut deck,
-            &PassageRef::verse("JHN", 11, 35),
-            "John 11:35",
-            "KJV",
-            &LanguageCode::english(),
-            "Jesus wept.",
-            now,
-        )
-        .unwrap();
-        let quiz = ReferenceQuizExercise::new(&deck.items[0], &deck.items);
-        check_question(&quiz.questions[0], "John 11:35");
-        assert!(quiz.questions[0].choices.contains(&"John 11:36".to_string()));
-        check_question(&quiz.questions[1], "Jesus wept.");
+        for (verse, language) in [(35, "eng"), (36, "spa")] {
+            add_verse_to_deck(
+                &mut deck,
+                &PassageRef::verse("JHN", 11, verse),
+                format!("John 11:{verse}"),
+                "",
+                &LanguageCode(language.into()),
+                "Jesus wept.",
+                now,
+            )
+            .unwrap();
+            for item in &deck.items {
+                let quiz = ReferenceQuizExercise::new(item, &deck.items, 0);
+                check_question(&quiz, &item.title);
+                let quiz = ReferenceQuizExercise::new(item, &deck.items, 1);
+                check_question(&quiz, "Jesus wept.");
+            }
+        }
     }
 }
