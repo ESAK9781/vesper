@@ -8,23 +8,16 @@ use gpui::{
 use std::sync::{Arc, OnceLock};
 
 const ORNAMENT_DIVIDER_PNG: &[u8] = include_bytes!("../../assets/ornament-divider.png");
-const ORNAMENT_CORNER_PNG: &[u8] = include_bytes!("../../assets/ornament-corner.png");
 
 static DIVIDER_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
-static CORNER_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
 
-/// Decodes the embedded gold-leaf foliate divider and corner rinceaux PNGs once
+/// Decodes the embedded gold-leaf foliate divider once
 /// so every subsequent frame renders synchronously with zero async flicker.
 pub fn init_png_ornaments(svg_renderer: SvgRenderer) {
     let _ = DIVIDER_IMAGE.get_or_init(|| {
         Image::from_bytes(ImageFormat::Png, ORNAMENT_DIVIDER_PNG.to_vec())
-            .to_image_data(svg_renderer.clone())
-            .expect("decode embedded ornament-divider.png")
-    });
-    let _ = CORNER_IMAGE.get_or_init(|| {
-        Image::from_bytes(ImageFormat::Png, ORNAMENT_CORNER_PNG.to_vec())
             .to_image_data(svg_renderer)
-            .expect("decode embedded ornament-corner.png")
+            .expect("decode embedded ornament-divider.png")
     });
 }
 
@@ -42,18 +35,6 @@ pub fn render_foliate_divider(width_px: f32) -> impl IntoElement {
         .justify_center()
         .when_some(maybe_img, |d, image| {
             d.child(img(image).w(px(width_px)).h(px(height_px)))
-        })
-}
-
-/// Renders the delicate illuminated corner rinceaux at `size_px × size_px`.
-pub fn render_corner_rinceaux(size_px: f32) -> impl IntoElement {
-    let maybe_img = CORNER_IMAGE.get().cloned();
-    div()
-        .w(px(size_px))
-        .h(px(size_px))
-        .flex_shrink_0()
-        .when_some(maybe_img, |d, image| {
-            d.child(img(image).w(px(size_px)).h(px(size_px)))
         })
 }
 

@@ -502,12 +502,12 @@ impl<'a> PageSheet<'a> {
         let (theme, chapter) = (self.theme, self.chapter);
         let phone = self.layout.phone;
         let font = self.ty.font;
-        let spaced: String = chapter
-            .book_name
-            .to_uppercase()
-            .chars()
-            .flat_map(|c| [c, '\u{2009}'])
-            .collect();
+        // Only scripts with capitals are letterspaced; Arabic or Hindi would
+        // come apart.
+        let mut spaced = chapter.book_name.to_uppercase();
+        if spaced.chars().any(char::is_uppercase) {
+            spaced = spaced.chars().flat_map(|c| [c, '\u{2009}']).collect();
+        }
         let translation = self.state.current_translation();
         let edition = format!("{} · {}", translation.name, language_name(translation));
         let small = |text: String, color| {

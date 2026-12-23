@@ -813,7 +813,7 @@ impl Render for BibleApp {
             && self.state.commentary_open
             && self.state.active_tab != AppTab::Memorize)
             .then(|| self.render_commentary(layout.width, layout, cx));
-        let overlay = self.render_overlay(layout, cx);
+        let overlay = self.render_overlay(layout, window, cx);
         let toast = self.state.toast_message.clone();
         // With the tab bar hidden, content must clear the keyboard by itself.
         let keyboard = if show_tabs || in_office { px(0.0) } else { layout.insets.bottom };

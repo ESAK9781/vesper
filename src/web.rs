@@ -50,6 +50,7 @@ pub fn start() {
             if let Err(err) = cx.text_system().add_fonts(first) {
                 log::error!("could not install fonts: {err:#}");
             }
+            crate::script_fonts::install(cx);
             crate::window::open(cx);
             announce_ready();
 

@@ -1,6 +1,6 @@
 use crate::ui::kit::ButtonLook;
 use crate::theme::Theme;
-use crate::ui::ornaments::{render_corner_rinceaux, render_foliate_divider};
+use crate::ui::ornaments::{render_foliate_divider};
 use gpui::{
     App, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px, relative,
@@ -431,14 +431,6 @@ fn render_daily_hero_card(
         .gap(px(16.0))
         .child(
             div()
-                .absolute()
-                .top(px(4.0))
-                .left(px(4.0))
-                .opacity(0.65)
-                .child(render_corner_rinceaux(54.0)),
-        )
-        .child(
-            div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
@@ -592,6 +584,7 @@ fn render_freeplay_card(
                 .child(
                     div()
                         .text_xl()
+                        .font_family(crate::theme::DISPLAY_FONT)
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("Free practice"),
@@ -662,6 +655,7 @@ fn render_deck_section(
                         .child(
                             div()
                                 .text_xl()
+                                .font_family(crate::theme::DISPLAY_FONT)
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("My Deck"),
@@ -1269,7 +1263,7 @@ fn render_prayer_catalog_row(
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.success)
-                .child("In Deck ✓")
+                .child("In your deck")
                 .into_any_element()
         } else {
             div()

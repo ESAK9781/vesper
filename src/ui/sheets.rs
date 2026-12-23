@@ -7,6 +7,7 @@ use crate::state::{Overlay, SidebarTab};
 use crate::study::parse_reference;
 use crate::theme::{ReaderFont, ReadingStyle, ThemeMode};
 use crate::ui::BibleApp;
+use crate::ui::flow::{Type, is_rtl, rtl_wrapped};
 use crate::ui::kit::{
     Icon, Layout, Sheet, contained, heading, icon, icon_button, quiet_button, section_label,
     segmented, switch,
@@ -33,12 +34,12 @@ pub struct SearchState {
 const MAX_HITS: usize = 200;
 
 impl BibleApp {
-    pub fn render_overlay(&mut self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_overlay(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         Some(match self.state.overlay? {
             Overlay::Passages => self.render_passages(layout, cx),
             Overlay::Translations => self.render_translations(layout, cx),
             Overlay::Appearance => self.render_appearance(layout, cx),
-            Overlay::Search => self.render_search(layout, cx),
+            Overlay::Search => self.render_search(layout, window, cx),
             Overlay::Saved => self.render_saved(layout, cx),
             Overlay::VespersSettings => self.render_vespers_settings(layout, cx),
         })
@@ -654,7 +655,7 @@ impl BibleApp {
         }
     }
 
-    fn render_search(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
+    fn render_search(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         let query = self.search_input.read(cx).text().trim().to_string();
         let reference = parse_reference(&query);
@@ -729,6 +730,13 @@ impl BibleApp {
                 format!("{count} verses")
             }));
         }
+        let ty = Type {
+            font: self.state.typography.font.family_name(),
+            size: 16.0,
+            line_height: 23.0,
+            color: theme.text_primary,
+        };
+        let room = if layout.phone { layout.width - 40.0 } else { 556.0 };
         let hits = std::mem::take(&mut self.search.hits);
         if query.chars().count() >= 2 {
             results = results.children(hits.iter().enumerate().map(|(i, hit)| {
@@ -736,11 +744,12 @@ impl BibleApp {
                     .child(title(format!("{} {}:{}", hit.book_name, hit.chapter, hit.verse)))
                     .child(
                         div()
-                            .font_family(self.state.typography.font.family_name())
-                            .text_size(px(16.0))
-                            .line_height(px(23.0))
+                            .font_family(ty.font)
+                            .text_size(px(ty.size))
+                            .line_height(px(ty.line_height))
+                            .when(is_rtl(&hit.text), |d| d.text_right())
                             .line_clamp(3)
-                            .child(hit.text.clone()),
+                            .children(rtl_wrapped(&hit.text, room, ty, window).into_iter().take(3)),
                     )
                     .on_click(open_result(PassageRef::verse(hit.book_id.clone(), hit.chapter, hit.verse), cx))
             }));

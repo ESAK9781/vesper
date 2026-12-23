@@ -47,6 +47,9 @@ pub struct Block {
     pub text: String,
     /// 0 for prose, otherwise the depth of a line of poetry.
     pub level: u8,
+    /// Space before every line, for the rest of a line of poetry that began
+    /// beside the initial.
+    inset: f32,
     verses: Vec<(Range<usize>, u16)>,
     styles: Vec<(Range<usize>, HighlightStyle)>,
 }
@@ -87,6 +90,7 @@ impl Block {
         let part = |from: usize, to: usize| Block {
             text: self.text[from..to].to_string(),
             level: self.level,
+            inset: self.inset,
             verses: cut(&self.verses, from, to),
             styles: cut(&self.styles, from, to),
         };
@@ -341,6 +345,18 @@ impl Column<'_> {
                         beside.push(block);
                     }
                 }
+            } else if let Some(at) =
+                line_start(&block.text, room, beside_width, self.ty, window)
+            {
+                // Hanging this line would leave a hole under the initial, so
+                // it runs beside it and only the rest hangs.
+                let (_, hang) = poetry_indents(block.level, self.ty);
+                let (mut head, mut tail) = block.split_at(at);
+                (head.level, tail.level) = (0, 0);
+                tail.inset = hang;
+                beside.push(head);
+                below.push(tail);
+                used = CAP_LINES;
             } else {
                 let (indent, _) = poetry_indents(block.level, self.ty);
                 used += line_count(&block.text, beside_width - indent, self.ty, window);
@@ -379,10 +395,14 @@ impl Column<'_> {
                 let id = |part: usize| {
                     ElementId::from(SharedString::from(format!("{}-{}-{part}", self.id, from + i)))
                 };
+                if is_rtl(&block.text) {
+                    return self.rtl_lines(block, width, id, window);
+                }
                 if block.level == 0 {
                     return div()
                         .w_full()
                         .min_w_0()
+                        .pl(px(block.inset))
                         .child(block.element(id(0), self.on_verse))
                         .into_any_element();
                 }
@@ -411,6 +431,98 @@ impl Column<'_> {
             })
             .collect()
     }
+}
+
+impl Column<'_> {
+    /// Hebrew, Arabic and other scripts written from the right. GPUI wraps by
+    /// position from the left, which would put the end of a sentence on the
+    /// first line, so the lines are divided here.
+    fn rtl_lines(
+        &self,
+        block: Block,
+        width: f32,
+        id: impl Fn(usize) -> ElementId,
+        window: &Window,
+    ) -> AnyElement {
+        let (first, hang) = match block.level {
+            0 => (0.0, 0.0),
+            level => poetry_indents(level, self.ty),
+        };
+        let mut lines = Vec::new();
+        let mut rest = Some(block);
+        while let Some(block) = rest.take() {
+            let indent = if lines.is_empty() { first } else { hang };
+            let line = match logical_break(&block.text, width - indent, self.ty, window) {
+                Some(at) => {
+                    let (head, tail) = block.split_at(at);
+                    rest = Some(tail);
+                    head
+                }
+                None => block,
+            };
+            lines.push(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pr(px(indent))
+                    .flex()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .child(line.element(id(lines.len()), self.on_verse)),
+            );
+        }
+        div().w_full().min_w_0().flex().flex_col().children(lines).into_any_element()
+    }
+}
+
+/// Whether text runs from right to left, judged by its first letter.
+pub fn is_rtl(text: &str) -> bool {
+    text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| {
+        matches!(u32::from(c), 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+    })
+}
+
+/// Where the first line of a text ends, in reading order.
+fn logical_break(text: &str, width: f32, ty: Type, window: &Window) -> Option<usize> {
+    let measure = |part: &str| {
+        let run = TextRun {
+            len: part.len(),
+            font: gpui::font(ty.font),
+            color: ty.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let part = SharedString::from(part.to_string());
+        f32::from(window.text_system().shape_line(part, px(ty.size), &[run], None).width)
+    };
+    let space = measure(" ");
+    let mut used = 0.0;
+    let mut at = 0;
+    for word in text.split_inclusive(' ') {
+        let wide = measure(word.trim_end_matches(' '));
+        if at > 0 && used + wide > width {
+            return Some(at);
+        }
+        used += wide + space;
+        at += word.len();
+    }
+    None
+}
+
+/// Divides text from the right into lines, in reading order. Other text comes
+/// back whole, for GPUI to wrap.
+pub fn rtl_wrapped(text: &str, width: f32, ty: Type, window: &Window) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    if is_rtl(text) {
+        while let Some(at) = logical_break(rest, width, ty, window) {
+            lines.push(rest[..at].trim_end().to_string());
+            rest = &rest[at..];
+        }
+    }
+    lines.push(rest.to_string());
+    lines
 }
 
 fn indent_first_line(block: &mut Block) {
@@ -561,6 +673,14 @@ mod tests {
 
         assert_eq!(take_initial(&mut plain(&[verse(1, "בראשית ברא")])), None);
         assert_eq!(take_initial(&mut []), None);
+    }
+
+    #[test]
+    fn direction_follows_the_first_letter() {
+        assert!(is_rtl("¹\u{a0}בְּרֵאשִׁית"));
+        assert!(is_rtl("«فِي ٱلْبَدْءِ"));
+        assert!(!is_rtl("¹\u{a0}In principio"));
+        assert!(!is_rtl("起初"));
     }
 
     #[test]

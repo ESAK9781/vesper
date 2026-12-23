@@ -86,7 +86,7 @@ pub fn render_bookmarks_list(props: BookmarksListProps<'_>) -> impl IntoElement 
                 } else {
                     bm.label.clone()
                 };
-                let subtitle = bm.created_at.format("%b %d, %Y").to_string();
+                let subtitle = bm.created_at.with_timezone(&chrono::Local).format("%b %d, %Y").to_string();
                 let row_id = SharedString::from(format!("bookmark-row-{}", bm.id));
                 let del_id = SharedString::from(format!("bookmark-del-{}", bm.id));
                 let select_cb = on_select.clone();
@@ -211,7 +211,7 @@ pub fn render_notes_list(props: NotesListProps<'_>) -> impl IntoElement {
                 let passage = note.passage.clone();
                 let note_id = note.id.clone();
                 let ref_label = format_passage_ref(&note.passage, Some(&note.book_name));
-                let updated = note.updated_at.format("%b %d, %Y").to_string();
+                let updated = note.updated_at.with_timezone(&chrono::Local).format("%b %d, %Y").to_string();
                 let body_preview = truncate_preview(&note.body, 140);
                 let card_id = SharedString::from(format!("note-card-{}", note.id));
                 let del_id = SharedString::from(format!("note-del-{}", note.id));

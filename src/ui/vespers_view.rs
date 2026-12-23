@@ -7,7 +7,7 @@ use crate::parallel::{align, counterpart_chapters};
 use crate::state::{ActiveExercise, OfficePlace, Overlay};
 use crate::theme::{DISPLAY_FONT, Theme};
 use crate::ui::BibleApp;
-use crate::ui::flow::{Column, Type, VerseInk, blocks};
+use crate::ui::flow::{Column, Type, VerseInk, blocks, rtl_wrapped};
 use crate::ui::kit::{
     Icon, Layout, Sheet, heading, icon, icon_button, quiet_button, section_label,
     segmented, stepper, switch,
@@ -269,7 +269,7 @@ impl BibleApp {
         .render(blocks([(&verse, VerseInk::default())]), window)
     }
 
-    fn verse_on_painting(&self, daily: &DailyText, layout: Layout) -> Div {
+    fn verse_on_painting(&self, daily: &DailyText, layout: Layout, window: &Window) -> Div {
         let typo = self.state.typography;
         let long = daily.text.chars().count() > 180;
         // Long verses are set smaller, so that they still fit the screen.
@@ -281,6 +281,13 @@ impl BibleApp {
                 (false, true) => 1.55,
             };
         let size = size.min(if layout.phone { 32.0 } else { 46.0 });
+        let room = (layout.width - if layout.phone { 48.0 } else { 96.0 }).min(size * 23.0);
+        let ty = Type {
+            font: typo.font.family_name(),
+            size,
+            line_height: (size * 1.42).round(),
+            color: on_painting(),
+        };
         div()
             .relative()
             .w_full()
@@ -294,10 +301,10 @@ impl BibleApp {
             .child(
                 div()
                     .w_full()
-                    .font_family(typo.font.family_name())
-                    .text_size(px(size))
-                    .line_height(px((size * 1.42).round()))
-                    .child(daily.text.clone()),
+                    .font_family(ty.font)
+                    .text_size(px(ty.size))
+                    .line_height(px(ty.line_height))
+                    .children(rtl_wrapped(&daily.text, room, ty, window)),
             )
             .child(div().font_family(DISPLAY_FONT).text_size(px(19.0)).child(daily.label.clone()))
             .when(self.state.vespers.settings.verse_translation.is_some(), |d| {
@@ -412,7 +419,7 @@ impl BibleApp {
                     }),
             )
             .children(self.daily.as_ref().map(|daily| {
-                self.verse_on_painting(daily, layout).child(
+                self.verse_on_painting(daily, layout, window).child(
                     div()
                         .mt(px(12.0))
                         .flex()
@@ -754,7 +761,7 @@ impl BibleApp {
                         .gap(px(24.0))
                         .child(div())
                         .children(self.daily.as_ref().map(|d| {
-                            self.verse_on_painting(d, layout).child(self.office_onward(on_painting(), cx))
+                            self.verse_on_painting(d, layout, window).child(self.office_onward(on_painting(), cx))
                         }))
                         .child(self.painting_credit()),
                 )

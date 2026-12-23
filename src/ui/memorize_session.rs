@@ -1,4 +1,4 @@
-use crate::ui::kit::ButtonLook;
+use crate::ui::kit::{ButtonLook, Icon, icon};
 use crate::theme::DISPLAY_FONT;
 use crate::theme::Theme;
 use crate::ui::memorize_view::{render_language_badge};
@@ -649,11 +649,13 @@ fn render_stage_indicator_bar(
                                 cb(stage, window, cx);
                             }
                         })
-                        .child(if is_done && !is_active {
-                            format!("✓ {}", stage.short_label())
-                        } else {
-                            stage.short_label().to_string()
-                        }),
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .when(is_done && !is_active, |d| {
+                            d.child(icon(Icon::Check, 13.0, theme.success))
+                        })
+                        .child(stage.short_label()),
                 )
                 .when(!view.phone && idx + 1 < PracticeStage::ALL.len(), |d| {
                     d.child(div().text_xs().text_color(theme.text_muted).child("→"))
@@ -939,7 +941,7 @@ fn render_phrase_order_stage(
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if ok { theme.success } else { theme.danger })
-                            .child(if ok { "Order Correct ✓" } else { "Check Order" }),
+                            .child(if ok { "In order" } else { "Check the order" }),
                     )
                 }),
         )
@@ -1386,7 +1388,7 @@ fn render_reference_quiz_stage(
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if ok { theme.success } else { theme.danger })
-                            .child(if ok { "Correct ✓" } else { "Not quite" }),
+                            .child(if ok { "Correct" } else { "Not quite" }),
                     )
                 }),
         )
@@ -1486,7 +1488,7 @@ fn render_reference_quiz_stage(
                                     cb(window, cx);
                                 }
                             })
-                            .child("Rate Recall →"),
+                            .child("Next"),
                     ),
             )
         })
@@ -1497,9 +1499,7 @@ fn render_rating_card(
     theme: Theme,
     callbacks: &MemorizeSessionCallbacks,
 ) -> impl IntoElement {
-    let prev_pct = (rating.previous_mastery.clamp(0.0, 1.0) * 100.0).round() as i32;
     let next_pct = (rating.new_mastery.clamp(0.0, 1.0) * 100.0).round() as i32;
-    let delta = next_pct - prev_pct;
 
     div()
         .w_full()
@@ -1521,7 +1521,7 @@ fn render_rating_card(
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.rubric)
-                        .child("SPACED REPETITION RATING"),
+                        .child("How well did you know it?"),
                 )
                 .child(
                     div()
@@ -1541,11 +1541,7 @@ fn render_rating_card(
                     div()
                         .text_sm()
                         .text_color(theme.text_secondary)
-                        .child(format!(
-                            "How effortless was your recall? Mastery {next_pct}% ({}{}%) ",
-                            if delta >= 0 { "+" } else { "" },
-                            delta
-                        )),
+                        .child(format!("Your answer decides when it comes back. Mastery: {next_pct}%")),
                 ),
         )
         .child(
@@ -1699,7 +1695,7 @@ fn render_session_complete_card(
                                 cb(window, cx);
                             }
                         })
-                        .child("Continue to Freeplay →"),
+                        .child("Go on to free practice"),
                 )
                 .child(
                     div()
