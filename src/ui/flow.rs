@@ -5,8 +5,8 @@ use crate::models::Verse;
 use crate::theme::Theme;
 use crate::ui::ornaments::drop_cap_ornaments;
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveText, IntoElement,
-    ParentElement, Pixels, SharedString, Styled, StyledText, TextRun, Window, div, px,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, HighlightStyle, Hsla, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, StyledText, TextRun, Window, div, prelude::*, px,
     svg,
 };
 use std::ops::Range;
@@ -98,9 +98,22 @@ impl Block {
         let Some(on_verse) = on_verse.cloned() else {
             return text.into_any_element();
         };
-        let (ranges, numbers): (Vec<_>, Vec<_>) = self.verses.into_iter().unzip();
-        InteractiveText::new(id, text)
-            .on_click(ranges, move |i, window, cx| on_verse(numbers[i], window, cx))
+        // GPUI's InteractiveText misses taps: it needs a redraw between press
+        // and release, and a finger delivers both at once.
+        let layout = text.layout().clone();
+        let verses = self.verses;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let Ok(at) = layout.index_for_position(event.position()) else {
+                    return;
+                };
+                if let Some((_, verse)) = verses.iter().find(|(range, _)| range.contains(&at)) {
+                    on_verse(*verse, window, cx);
+                }
+            })
+            .child(text)
             .into_any_element()
     }
 }

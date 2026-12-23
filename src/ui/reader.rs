@@ -11,8 +11,8 @@ use crate::ui::kit::{Icon, Layout, icon, icon_button, quiet_button};
 use crate::ui::ornaments::render_foliate_divider;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ListAlignment, ListOffset,
-    ListState, ParentElement, ScrollEvent, SharedString, Styled, TouchPhase, Window, div, list,
-    prelude::*, px,
+    ListState, ParentElement, PlatformInput, Point, ScrollEvent, SharedString, Styled, TouchEvent,
+    TouchId, TouchPhase, Window, div, list, prelude::*, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -56,7 +56,8 @@ pub struct ReaderPage {
     list: ListState,
     items: Vec<Item>,
     key: Option<PageKey>,
-    swipe: (f32, f32),
+    /// How far the finger now on the page has moved.
+    swipe: Option<(f32, f32)>,
 }
 
 impl Default for ReaderPage {
@@ -65,7 +66,7 @@ impl Default for ReaderPage {
             list: ListState::new(0, ListAlignment::Top, px(400.0)),
             items: Vec::new(),
             key: None,
-            swipe: (0.0, 0.0),
+            swipe: None,
         }
     }
 }
@@ -195,21 +196,29 @@ impl BibleApp {
         }
     }
 
-    /// Turns the page when a finger moves clearly sideways.
+    /// Turns the page when a finger moves clearly sideways. What follows the
+    /// finger's release is only the glide, which must not turn another page.
     fn on_swipe(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(window.line_height());
-        match event.touch_phase {
-            TouchPhase::Started => self.page.swipe = (0.0, 0.0),
-            TouchPhase::Cancelled => self.page.swipe = (0.0, 0.0),
-            _ => {}
+        if event.touch_phase == TouchPhase::Started {
+            self.page.swipe = Some((0.0, 0.0));
         }
-        self.page.swipe.0 += f32::from(delta.x);
-        self.page.swipe.1 += f32::from(delta.y);
-        if event.touch_phase == TouchPhase::Ended {
-            let (x, y) = std::mem::take(&mut self.page.swipe);
-            if x.abs() > 60.0 && x.abs() > 2.0 * y.abs() {
-                self.turn_chapter(if x < 0.0 { 1 } else { -1 }, cx);
+        let Some((x, y)) = &mut self.page.swipe else {
+            return;
+        };
+        let delta = event.delta.pixel_delta(window.line_height());
+        *x += f32::from(delta.x);
+        *y += f32::from(delta.y);
+        let (x, y) = (*x, *y);
+        match event.touch_phase {
+            TouchPhase::Cancelled => self.page.swipe = None,
+            TouchPhase::Ended => {
+                self.page.swipe = None;
+                if x.abs() > 60.0 && x.abs() > 2.0 * y.abs() {
+                    self.turn_chapter(if x < 0.0 { 1 } else { -1 }, cx);
+                    window.defer(cx, stop_glide);
+                }
             }
+            _ => {}
         }
     }
 
@@ -817,4 +826,19 @@ fn to_roman(mut n: u16) -> String {
         }
     }
     out
+}
+
+/// Ends the glide after a swipe. While it runs, the next tap would only stop it
+/// instead of reaching the new page.
+fn stop_glide(window: &mut Window, cx: &mut App) {
+    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+        let touch = TouchEvent {
+            id: TouchId(u64::MAX),
+            phase,
+            position: Point::default(),
+            predicted_position: None,
+            force: None,
+        };
+        window.dispatch_event(PlatformInput::Touch(touch), cx);
+    }
 }
