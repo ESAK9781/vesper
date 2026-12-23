@@ -61,9 +61,13 @@ jobs:
     name: Desktop
     uses: ./.github/workflows/desktop.yml
 
+  android:
+    name: Android and web
+    uses: ./.github/workflows/android.yml
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [test, package, desktop]
+    needs: [test, package, desktop, android]
     # Mac runners can be scarce, and nothing here needs one.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -85,7 +89,7 @@ jobs:
       - name: Gather the files
         run: |
           mkdir files
-          find . -type f \( -name 'Vesper*.dmg' -o -name 'Vesper*.tar.gz' -o -name 'Vesper*.exe' -o -name 'Vesper*.AppImage' \) \
+          find . -type f \( -name 'Vesper*.dmg' -o -name 'Vesper*.tar.gz' -o -name 'Vesper*.exe' -o -name 'Vesper*.AppImage' -o -name 'Vesper*.apk' \) \
             -not -path './files/*' -not -path './signer/*' -exec mv {} files/ \;
           ls -l files
       - name: Sign the updates
@@ -110,6 +114,31 @@ jobs:
           sign windows-x64 Vesper-windows-x64-update.exe latest-windows-x64.json
           sign linux-x86_64 Vesper-linux-x86_64.AppImage latest-linux-x86_64.json
           sign linux-aarch64 Vesper-linux-aarch64.AppImage latest-linux-aarch64.json
+      # The key was made for this and nothing else; phones only install updates
+      # signed with it. scripts/sign_android.sh refuses any other.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          sparse-checkout: |
+            scripts/sign_android.sh
+            android/signing-certificate.sha256
+          sparse-checkout-cone-mode: false
+      - name: Sign the Android app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets are not both set"
+            exit 1
+          fi
+          umask 077
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/android.jks" ANDROID_KEYSTORE_PASSWORD_FILE="$RUNNER_TEMP/android.password"
+          trap 'rm -f "$ANDROID_KEYSTORE" "$ANDROID_KEYSTORE_PASSWORD_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE"
+          printf '%s' "$ANDROID_KEYSTORE_PASSWORD" > "$ANDROID_KEYSTORE_PASSWORD_FILE"
+          source/scripts/sign_android.sh "$PWD/files/Vesper-unsigned.apk" "$PWD/files/Vesper.apk"
+          chmod 644 files/Vesper.apk
       # Drafts are invisible to /releases/latest, so nobody meets a release
       # with files missing.
       - name: Publish
@@ -124,7 +153,7 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           gh release create "$TAG" --draft --verify-tag --title "Vesper ${TAG#v}" --generate-notes \
-            files/Vesper.dmg files/Vesper-windows-x64-setup.exe \
+            files/Vesper.dmg files/Vesper-windows-x64-setup.exe files/Vesper.apk \
             files/Vesper-linux-x86_64.AppImage files/Vesper-linux-aarch64.AppImage \
             files/Vesper-macos.tar.gz files/Vesper-windows-x64-update.exe files/latest*.json
           gh release edit "$TAG" --draft=false --latest

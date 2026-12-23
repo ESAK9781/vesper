@@ -12,7 +12,7 @@
 
     <string name="update_available">Vesper %1$s is available</string>
     <string name="update_downloading">Downloading… %1$d%%</string>
-    <string name="update_failed">The update could not be downloaded</string>
+    <string name="update_failed">The update didn’t work</string>
     <string name="update">Update</string>
     <string name="later">Later</string>
 </resources>
