@@ -429,22 +429,20 @@ body::after {
   position: relative;
   z-index: 1;
   width: 100%;
-  /* 46% semi-axis guarantees alpha reaches 0.0 completely inside the 50% box boundary */
-  -webkit-mask-image: radial-gradient(ellipse 46% 46% at 50% 49%, #000 38%, rgba(0, 0, 0, 0.52) 70%, transparent 100%);
-  mask-image: radial-gradient(ellipse 46% 46% at 50% 49%, #000 38%, rgba(0, 0, 0, 0.52) 70%, transparent 100%);
   transition: transform 420ms var(--ease-out);
 }
 
 .hero-icon-plate:hover .icon-blend-wrap {
-  transform: scale(1.025);
+  transform: translateY(-4px) scale(1.02);
 }
 
 .hero-icon-img {
   width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  mix-blend-mode: lighten;
-  filter: contrast(1.06) brightness(1.02);
+  height: auto;
+  display: block;
+  filter:
+    drop-shadow(0 20px 36px rgba(0, 0, 0, 0.75))
+    drop-shadow(0 0 30px rgba(217, 172, 98, 0.26));
 }
 
 .hero-icon-caption {
