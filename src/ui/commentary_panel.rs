@@ -16,19 +16,11 @@ pub fn panel_width_animation(open: bool) -> AnimatedValue {
     })
 }
 
-/// View-model for a selectable commentary source.
+/// A commentary the reader has added in Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentarySourceItem {
     pub id: String,
-    pub name: String,
     pub short_name: String,
-    pub enabled: bool,
-    pub is_custom: bool,
-    pub url_template: Option<String>,
-    /// Concise theological tradition label (e.g. `"Reformed · Puritan (1706)"`).
-    pub tradition: String,
-    /// Balanced summary of theological leanings shown when clicking `i`.
-    pub theological_summary: String,
 }
 
 /// View-model for a single editorial commentary card.
@@ -42,7 +34,7 @@ pub struct CommentaryCardView {
 }
 
 /// Standalone view-model for the right-hand commentary side panel.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CommentaryPanelView {
     /// Current animated width in pixels (`0.0` when closed, `360.0` when open).
     pub width_px: f32,
@@ -50,12 +42,8 @@ pub struct CommentaryPanelView {
     pub focused_reference: Option<String>,
     /// Currently active commentary source ID.
     pub active_source_id: String,
-    /// All configured commentary sources.
+    /// The commentaries to choose from: those added in Settings.
     pub sources: Vec<CommentarySourceItem>,
-    /// Whether the inline source settings drawer is expanded.
-    pub settings_open: bool,
-    /// Source ID whose `i` theological-leanings card is currently expanded.
-    pub expanded_info_source_id: Option<String>,
     /// Whether commentary for the focused passage is currently loading.
     pub is_loading: bool,
     /// Whether the panel is currently in an offline state.
@@ -64,93 +52,14 @@ pub struct CommentaryPanelView {
     pub status_message: Option<String>,
     /// Commentary cards to display for the focused passage.
     pub cards: Vec<CommentaryCardView>,
-    /// Optional user-configured custom URL template displayed in settings.
-    pub custom_url_template: Option<String>,
-}
-
-impl CommentaryPanelView {
-    /// Returns the built-in commentary sources described in `DESIGN.md`.
-    pub fn default_sources() -> Vec<CommentarySourceItem> {
-        vec![
-            CommentarySourceItem {
-                id: "enduring-word".into(),
-                name: "David Guzik — Enduring Word".into(),
-                short_name: "David Guzik".into(),
-                enabled: false,
-                is_custom: false,
-                url_template: Some(
-                    "https://enduringword.com/bible-commentary/{book}-{chapter}/".into(),
-                ),
-                tradition: "Calvary Chapel · Evangelical".into(),
-                theological_summary: "Contemporary conservative evangelical exposition emphasizing practical application, literal interpretation, and premillennial eschatology.".into(),
-            },
-            CommentarySourceItem {
-                id: "matthew-henry".into(),
-                name: "Matthew Henry".into(),
-                short_name: "Matthew Henry".into(),
-                enabled: false,
-                is_custom: false,
-                url_template: None,
-                tradition: "Reformed · Puritan (1706)".into(),
-                theological_summary: "Classic 18th-century Presbyterian / Puritan devotional commentary with Reformed covenantal theology and warm pastoral insight.".into(),
-            },
-            CommentarySourceItem {
-                id: "adam-clarke".into(),
-                name: "Adam Clarke".into(),
-                short_name: "Adam Clarke".into(),
-                enabled: false,
-                is_custom: false,
-                url_template: None,
-                tradition: "Arminian · Wesleyan (1832)".into(),
-                theological_summary: "19th-century Methodist scholar rich in Hebrew and Greek analysis, reflecting Wesleyan-Arminian soteriology.".into(),
-            },
-            CommentarySourceItem {
-                id: "catena".into(),
-                name: "Catena Aurea".into(),
-                short_name: "Catena Aurea".into(),
-                enabled: false,
-                is_custom: false,
-                url_template: None,
-                tradition: "Catholic · Patristic & Medieval (1260s)".into(),
-                theological_summary: "St. Thomas Aquinas's woven anthology of early Church Fathers on the Four Gospels.".into(),
-            },
-        ]
-    }
-
-    /// Returns only the enabled commentary sources for the top selector pills.
-    pub fn enabled_sources(&self) -> Vec<&CommentarySourceItem> {
-        self.sources.iter().filter(|s| s.enabled).collect()
-    }
-}
-
-impl Default for CommentaryPanelView {
-    fn default() -> Self {
-        Self {
-            width_px: 0.0,
-            focused_reference: None,
-            active_source_id: "guzik".into(),
-            sources: Self::default_sources(),
-            settings_open: false,
-            expanded_info_source_id: None,
-            is_loading: false,
-            is_offline: false,
-            status_message: None,
-            cards: Vec::new(),
-            custom_url_template: Some(
-                "https://enduringword.com/bible-commentary/{book}-{chapter}/".into(),
-            ),
-        }
-    }
 }
 
 /// Optional UI action callbacks wired by `BibleApp` (or tests).
 #[derive(Default, Clone)]
 pub struct CommentaryPanelCallbacks {
     pub on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    pub on_toggle_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_open_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     pub on_select_source: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
-    pub on_toggle_source_enabled: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
-    pub on_toggle_source_info: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
     pub on_retry: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
@@ -179,9 +88,6 @@ pub fn render_commentary_panel(
         .flex_col()
         .bg(theme.bg_sidebar)
         .child(render_panel_header(view, theme, callbacks))
-        .when(view.settings_open, |d| {
-            d.child(render_settings_drawer(view, theme, callbacks))
-        })
         .child(render_panel_body(view, theme, callbacks));
 
     div()
@@ -207,11 +113,10 @@ fn render_panel_header(
         .unwrap_or_else(|| "No Verse Selected".into());
     let has_reference = view.focused_reference.is_some();
 
-    let on_toggle_settings = callbacks.on_toggle_settings.clone();
+    let on_open_settings = callbacks.on_open_settings.clone();
     let on_close = callbacks.on_close.clone();
 
-    let enabled_sources: Vec<CommentarySourceItem> =
-        view.enabled_sources().into_iter().cloned().collect();
+    let sources = view.sources.clone();
     let active_source_id = view.active_source_id.clone();
 
     div()
@@ -280,31 +185,20 @@ fn render_panel_header(
                         .child({
                             let mut btn = div()
                                 .id("commentary-settings-btn")
+                                .aria_label("Commentary settings")
                                 .px(px(8.0))
                                 .py(px(4.0))
                                 .rounded(px(6.0))
                                 .border_1()
-                                .border_color(if view.settings_open {
-                                    theme.rubric
-                                } else {
-                                    theme.border
-                                })
-                                .bg(if view.settings_open {
-                                    theme.rubric_soft
-                                } else {
-                                    theme.bg_surface
-                                })
+                                .border_color(theme.border)
+                                .bg(theme.bg_surface)
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(if view.settings_open {
-                                    theme.rubric
-                                } else {
-                                    theme.text_secondary
-                                })
+                                .text_color(theme.text_secondary)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
                                 .child(icon(Icon::Settings, 18.0, theme.text_secondary));
-                            if let Some(cb) = on_toggle_settings {
+                            if let Some(cb) = on_open_settings {
                                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
                             }
                             btn
@@ -331,15 +225,15 @@ fn render_panel_header(
                         }),
                 ),
         )
-        .when(!enabled_sources.is_empty(), |d| {
+        .when(!sources.is_empty(), |d| {
             d.child(
-                // Commentary Source selector chips/pills (ONLY opted-in sources)
+                // One pill for each commentary the reader has added
                 div()
                     .w_full()
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .children(enabled_sources.into_iter().map(|source| {
+                    .children(sources.into_iter().map(|source| {
                         let is_active = source.id == active_source_id;
                         let source_id = source.id.clone();
                         let elem_id = SharedString::from(format!("commentary-source-{}", source.id));
@@ -387,246 +281,6 @@ fn render_panel_header(
                     })),
             )
         })
-}
-
-fn render_settings_drawer(
-    view: &CommentaryPanelView,
-    theme: Theme,
-    callbacks: &CommentaryPanelCallbacks,
-) -> impl IntoElement {
-    let custom_template = view
-        .custom_url_template
-        .clone()
-        .unwrap_or_else(|| "https://example.org/commentary/{book}/{chapter}/{verse}".into());
-
-    div()
-        .w_full()
-        .px(px(14.0))
-        .py(px(12.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .bg(theme.bg_surface)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child("Manage Commentary Sources"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(view.sources.iter().map(|source| {
-                    let source_id = source.id.clone();
-                    let info_id = source.id.clone();
-                    let enabled = source.enabled;
-                    let info_expanded = view
-                        .expanded_info_source_id
-                        .as_deref()
-                        .is_some_and(|id| id == source.id);
-                    let elem_id =
-                        SharedString::from(format!("commentary-toggle-source-{}", source.id));
-                    let info_btn_id =
-                        SharedString::from(format!("commentary-info-source-{}", source.id));
-                    let on_toggle = callbacks.on_toggle_source_enabled.clone();
-                    let on_info = callbacks.on_toggle_source_info.clone();
-
-                    let mut info_btn = div()
-                        .id(info_btn_id)
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .rounded(px(999.0))
-                        .bg(if info_expanded {
-                            theme.rubric_soft
-                        } else {
-                            theme.bg_surface
-                        })
-                        .border_1()
-                        .border_color(if info_expanded {
-                            theme.rubric
-                        } else {
-                            theme.border
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if info_expanded {
-                            theme.rubric
-                        } else {
-                            theme.text_muted
-                        })
-                        .cursor_pointer()
-                        .hover(move |s| {
-                            s.bg(theme.bg_surface_hover)
-                                .text_color(theme.text_primary)
-                        })
-                        .child("i");
-
-                    if let Some(cb) = on_info {
-                        info_btn = info_btn.on_click(move |_event, window, cx| {
-                            cx.stop_propagation();
-                            cb(info_id.clone(), window, cx);
-                        });
-                    }
-
-                    let mut toggle_pill = div()
-                        .id(elem_id)
-                        .px(px(8.0))
-                        .py(px(2.0))
-                        .rounded(px(999.0))
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(if enabled {
-                            theme.success
-                        } else {
-                            theme.border
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if enabled {
-                            theme.success
-                        } else {
-                            theme.text_muted
-                        })
-                        .cursor_pointer()
-                        .child(if enabled { "On" } else { "Off" });
-
-                    if let Some(cb) = on_toggle {
-                        toggle_pill = toggle_pill.on_click(move |_event, window, cx| {
-                            cb(source_id.clone(), window, cx);
-                        });
-                    }
-
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .px(px(8.0))
-                                .py(px(6.0))
-                                .rounded(px(6.0))
-                                .bg(theme.bg_sidebar)
-                                .border_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(if enabled {
-                                                    theme.text_primary
-                                                } else {
-                                                    theme.text_muted
-                                                })
-                                                .child(source.name.clone()),
-                                        )
-                                        .when(!source.tradition.is_empty(), |d| {
-                                            d.child(
-                                                div()
-                                                    .text_size(px(10.0))
-                                                    .text_color(theme.text_muted)
-                                                    .child(source.tradition.clone()),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(info_btn)
-                                        .child(toggle_pill),
-                                ),
-                        )
-                        .when(info_expanded && !source.theological_summary.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .px(px(10.0))
-                                    .py(px(8.0))
-                                    .rounded(px(6.0))
-                                    .bg(theme.bg_app)
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.rubric)
-                                            .child(format!(
-                                                "Theological Leaning · {}",
-                                                source.tradition
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .line_height(px(18.0))
-                                            .text_color(theme.text_secondary)
-                                            .child(source.theological_summary.clone()),
-                                    ),
-                            )
-                        })
-                })),
-        )
-        .child(
-            // Custom URL template display
-            div()
-                .pt(px(6.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_secondary)
-                        .child("Custom URL Template"),
-                )
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(6.0))
-                        .bg(theme.bg_sidebar)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child(custom_template),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child("Placeholders: {book}, {chapter}, {verse}"),
-                ),
-        )
 }
 
 fn render_panel_body(
@@ -711,9 +365,9 @@ fn render_offline_or_empty_state(
     theme: Theme,
     callbacks: &CommentaryPanelCallbacks,
 ) -> impl IntoElement {
-    let no_opt_in = view.enabled_sources().is_empty();
-    let title = if no_opt_in {
-        "Choose Your Commentaries"
+    let none_added = view.sources.is_empty();
+    let title = if none_added {
+        "Choose your commentaries"
     } else if view.is_offline {
         "Commentary Offline"
     } else if view.focused_reference.is_none() {
@@ -722,8 +376,8 @@ fn render_offline_or_empty_state(
         "No Commentary Entries"
     };
 
-    let detail = if no_opt_in {
-        "Commentaries are opt-in so you decide which theological voices accompany Scripture. Open settings to inspect each commentator's tradition (i) and enable the ones you want.".into()
+    let detail = if none_added {
+        "Every commentator writes from a tradition. Read about each one in Settings and add those you want here.".into()
     } else {
         view.status_message.clone().unwrap_or_else(|| {
             if view.is_offline {
@@ -738,7 +392,7 @@ fn render_offline_or_empty_state(
     };
 
     let on_retry = callbacks.on_retry.clone();
-    let on_open_settings = callbacks.on_toggle_settings.clone();
+    let on_open_settings = callbacks.on_open_settings.clone();
 
     div()
         .w_full()
@@ -777,7 +431,7 @@ fn render_offline_or_empty_state(
                 .text_color(theme.text_muted)
                 .child(detail),
         )
-        .when(no_opt_in && !view.settings_open, |d| {
+        .when(none_added, |d| {
             let mut btn = div()
                 .id("commentary-open-settings-cta")
                 .mt(px(4.0))
@@ -786,13 +440,13 @@ fn render_offline_or_empty_state(
                 .rounded(px(6.0))
                 .text_size(px(15.0))
                 .primary_look(theme)
-                .child("Browse & Enable Commentaries");
+                .child("Add commentaries");
             if let Some(cb) = on_open_settings {
                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
             }
             d.child(btn)
         })
-        .when(!no_opt_in && view.is_offline && on_retry.is_some(), |d| {
+        .when(!none_added && view.is_offline && on_retry.is_some(), |d| {
             let cb = on_retry.unwrap();
             d.child(
                 div()
@@ -913,30 +567,6 @@ fn render_commentary_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn default_commentary_view_has_expected_sources() {
-        let view = CommentaryPanelView::default();
-        assert_eq!(view.width_px, 0.0);
-        assert_eq!(view.sources.len(), 4);
-        assert!(view.enabled_sources().is_empty());
-        assert!(view.sources.iter().all(|s| !s.tradition.is_empty() && !s.theological_summary.is_empty()));
-        assert!(view.sources.iter().any(|s| s.name.contains("David Guzik")));
-        assert!(view.sources.iter().any(|s| s.name.contains("Matthew Henry")));
-        assert!(view.sources.iter().any(|s| s.name.contains("Adam Clarke")));
-        assert!(view.sources.iter().any(|s| s.name.contains("Catena Aurea")));
-    }
-
-    #[test]
-    fn enabled_sources_filters_disabled_entries() {
-        let mut view = CommentaryPanelView::default();
-        view.sources[0].enabled = true;
-        view.sources[2].enabled = true;
-        let enabled = view.enabled_sources();
-        assert_eq!(enabled.len(), 2);
-        assert_eq!(enabled[0].id, "enduring-word");
-        assert_eq!(enabled[1].id, "adam-clarke");
-    }
 
     #[test]
     fn panel_width_animation_initializes_open_or_closed() {

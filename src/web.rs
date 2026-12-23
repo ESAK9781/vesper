@@ -4,6 +4,7 @@ use crate::platform::http::fetch_bytes;
 use futures::future::join_all;
 use std::borrow::Cow;
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
 /// Faces needed for the first frame.
 const FIRST_FONTS: &[&str] = &[
@@ -82,4 +83,29 @@ pub fn remember_paper(dark: bool) {
     if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
         let _ = storage.set_item("vesper-paper", if dark { "dark" } else { "light" });
     }
+}
+
+/// Removes what is kept outside the file tree, which is the paper colour and
+/// the texts saved by `sw.js`, then loads the page afresh. The app itself stays
+/// saved, so this works offline as well.
+pub async fn start_over() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Ok(caches) = window.caches()
+        && let Ok(names) = JsFuture::from(caches.keys()).await
+    {
+        for name in js_sys::Array::from(&names).iter().filter_map(|n| n.as_string()) {
+            if name.starts_with("vesper-texts-") {
+                let _ = JsFuture::from(caches.delete(&name)).await;
+            }
+        }
+    }
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = storage.remove_item("vesper-paper");
+        // Other open tabs hear of this change and reload; see `index.html`.
+        let _ = storage.set_item("vesper-erased", "");
+        let _ = storage.remove_item("vesper-erased");
+    }
+    let _ = window.location().reload();
 }

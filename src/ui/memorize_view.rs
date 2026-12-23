@@ -2,7 +2,7 @@ use crate::ui::kit::ButtonLook;
 use crate::theme::Theme;
 use crate::ui::ornaments::{render_foliate_divider};
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px, relative,
 };
 use std::rc::Rc;
@@ -69,18 +69,7 @@ pub struct DeckCardView {
     pub is_due: bool,
 }
 
-/// View model for a built-in prayer entry in the Common Prayers Picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrayerCatalogItemView {
-    pub id: String,
-    pub title: String,
-    /// Distinct short language badge, e.g. `"EN"`, `"DE"`, `"LA"`.
-    pub language_badge: String,
-    pub preview: String,
-    pub already_in_deck: bool,
-}
-
-/// Decoupled view model for the Memorize tab dashboard and Common Prayers Picker.
+/// Decoupled view model for the Memorize tab dashboard.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemorizeDashboardView {
     pub phone: bool,
@@ -91,10 +80,6 @@ pub struct MemorizeDashboardView {
     pub overall_mastery: f32,
     pub deck_items: Vec<DeckCardView>,
     pub active_filter: MemorizeFilter,
-    pub prayer_catalog: Vec<PrayerCatalogItemView>,
-    pub prayer_picker_open: bool,
-    /// Optional language filter inside the Common Prayers Picker (`None` = All, `Some("EN")` / `"DE"` / `"LA"`).
-    pub prayer_picker_language: Option<String>,
 }
 
 impl Default for MemorizeDashboardView {
@@ -107,9 +92,6 @@ impl Default for MemorizeDashboardView {
             overall_mastery: 0.0,
             deck_items: Vec::new(),
             active_filter: MemorizeFilter::All,
-            prayer_catalog: Vec::new(),
-            prayer_picker_open: false,
-            prayer_picker_language: None,
         }
     }
 }
@@ -121,18 +103,6 @@ impl MemorizeDashboardView {
             .iter()
             .filter(|card| self.active_filter.matches(card))
             .collect()
-    }
-
-    /// Returns prayers matching the picker's optional language filter.
-    pub fn filtered_prayers(&self) -> Vec<&PrayerCatalogItemView> {
-        match &self.prayer_picker_language {
-            None => self.prayer_catalog.iter().collect(),
-            Some(lang) => self
-                .prayer_catalog
-                .iter()
-                .filter(|p| p.language_badge.eq_ignore_ascii_case(lang))
-                .collect(),
-        }
     }
 
     /// True when no items remain due today and at least one item was completed.
@@ -159,8 +129,6 @@ impl MemorizeDashboardView {
             streak_days: 12,
             overall_mastery: 0.68,
             active_filter: MemorizeFilter::All,
-            prayer_picker_open: false,
-            prayer_picker_language: None,
             deck_items: vec![
                 DeckCardView {
                     id: "verse-jhn-3-16-en".into(),
@@ -194,36 +162,6 @@ impl MemorizeDashboardView {
                     is_due: false,
                 },
             ],
-            prayer_catalog: vec![
-                PrayerCatalogItemView {
-                    id: "lords-prayer-en".into(),
-                    title: "The Lord's Prayer".into(),
-                    language_badge: "EN".into(),
-                    preview: "Our Father in heaven, hallowed be your name...".into(),
-                    already_in_deck: false,
-                },
-                PrayerCatalogItemView {
-                    id: "vaterunser-de".into(),
-                    title: "Vaterunser".into(),
-                    language_badge: "DE".into(),
-                    preview: "Vater unser im Himmel, geheiligt werde dein Name...".into(),
-                    already_in_deck: true,
-                },
-                PrayerCatalogItemView {
-                    id: "pater-noster-la".into(),
-                    title: "Pater Noster".into(),
-                    language_badge: "LA".into(),
-                    preview: "Pater noster, qui es in caelis, sanctificetur nomen tuum...".into(),
-                    already_in_deck: true,
-                },
-                PrayerCatalogItemView {
-                    id: "gloria-patri-la".into(),
-                    title: "Gloria Patri".into(),
-                    language_badge: "LA".into(),
-                    preview: "Gloria Patri, et Filio, et Spiritui Sancto...".into(),
-                    already_in_deck: false,
-                },
-            ],
         }
     }
 }
@@ -236,10 +174,7 @@ pub struct MemorizeDashboardCallbacks {
     pub on_select_filter: Option<Rc<dyn Fn(MemorizeFilter, &mut Window, &mut App)>>,
     pub on_practice_item: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
     pub on_remove_item: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
-    pub on_toggle_prayer_picker: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
-    pub on_filter_prayer_language: Option<Rc<dyn Fn(Option<String>, &mut Window, &mut App)>>,
-    pub on_add_prayer: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
-    pub on_new_custom_prayer: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_open_prayers: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl MemorizeDashboardCallbacks {
@@ -275,34 +210,13 @@ impl MemorizeDashboardCallbacks {
         self
     }
 
-    pub fn on_toggle_prayer_picker(
-        mut self,
-        f: impl Fn(bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_toggle_prayer_picker = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_filter_prayer_language(
-        mut self,
-        f: impl Fn(Option<String>, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_filter_prayer_language = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_add_prayer(mut self, f: impl Fn(String, &mut Window, &mut App) + 'static) -> Self {
-        self.on_add_prayer = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_new_custom_prayer(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_new_custom_prayer = Some(Rc::new(f));
+    pub fn on_open_prayers(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_open_prayers = Some(Rc::new(f));
         self
     }
 }
 
-/// Renders the Memorize tab dashboard, My Deck list, and optional Common Prayers Picker modal.
+/// Renders the Memorize tab dashboard and My Deck list.
 pub fn render_memorize_dashboard(
     view: &MemorizeDashboardView,
     theme: Theme,
@@ -344,9 +258,6 @@ pub fn render_memorize_dashboard(
                         .child(render_deck_section(view, &filtered_items, theme, callbacks)),
                 ),
         )
-        .when(view.prayer_picker_open, |d| {
-            d.child(render_prayer_picker_modal(view, theme, callbacks))
-        })
 }
 
 fn render_top_cards(
@@ -397,7 +308,7 @@ fn render_daily_hero_card(
     } else if is_complete {
         "Every review is finished. You can still practise anything you like."
     } else {
-        "Tap a verse while reading and choose Memorize, or add a prayer below."
+        "Tap a verse while reading and choose Memorize, or choose prayers in Settings."
     };
 
     let cta_label = if has_due {
@@ -632,8 +543,7 @@ fn render_deck_section(
     theme: Theme,
     callbacks: &MemorizeDashboardCallbacks,
 ) -> impl IntoElement {
-    let on_open_picker = callbacks.on_toggle_prayer_picker.clone();
-    let on_new_custom = callbacks.on_new_custom_prayer.clone();
+    let on_open_prayers = callbacks.on_open_prayers.clone();
 
     div()
         .w_full()
@@ -678,42 +588,26 @@ fn render_deck_section(
                                 )),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .id("memorize-open-prayer-picker-btn")
-                                .px(px(12.0))
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_open_picker {
-                                        cb(true, window, cx);
-                                    }
-                                })
-                                .child("+ Common Prayers"),
-                        )
-                        .child(
-                            div()
-                                .id("memorize-new-custom-prayer-btn")
-                                .px(px(12.0))
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_new_custom {
-                                        cb(window, cx);
-                                    }
-                                })
-                                .child("+ Custom"),
-                        ),
-                ),
+                // An empty deck has its own button for this.
+                .when(!view.deck_items.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("memorize-prayers")
+                            .h(px(if view.phone { 44.0 } else { 34.0 }))
+                            .px(px(14.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(8.0))
+                            .text_size(px(15.0))
+                            .quiet_look(theme)
+                            .on_click(move |_event, window, cx| {
+                                if let Some(cb) = &on_open_prayers {
+                                    cb(window, cx);
+                                }
+                            })
+                            .child("Choose prayers"),
+                    )
+                }),
         )
         .child(render_filter_bar(view.active_filter, theme, callbacks))
         .child(if filtered_items.is_empty() {
@@ -948,11 +842,14 @@ fn render_empty_deck_state(
     theme: Theme,
     callbacks: &MemorizeDashboardCallbacks,
 ) -> impl IntoElement {
-    let on_open_picker = callbacks.on_toggle_prayer_picker.clone();
-    let message = if view.deck_items.is_empty() {
-        "Your memorization deck is empty. Save verses from the Read view or add a common prayer in English, German, or Latin."
+    let on_open_prayers = callbacks.on_open_prayers.clone();
+    let (title, message) = if view.deck_items.is_empty() {
+        (
+            "Nothing to learn yet",
+            "While reading, tap a verse and choose Memorize. Prayers are in Settings, where you can read each one and choose its languages.",
+        )
     } else {
-        "No items match this filter yet. Try switching filters or adding a prayer in this language."
+        ("Nothing of this kind", "Choose another filter above, or add a verse or prayer.")
     };
 
     div()
@@ -971,316 +868,34 @@ fn render_empty_deck_state(
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
-                .child("Nothing to show here yet"),
+                .child(title),
         )
         .child(
             div()
                 .max_w(px(460.0))
                 .text_sm()
+                .text_center()
                 .text_color(theme.text_secondary)
                 .child(message),
         )
         .child(
             div()
-                .id("memorize-empty-open-prayers-btn")
+                .id("memorize-empty-prayers")
                 .mt(px(4.0))
-                .px(px(14.0))
-                .py(px(8.0))
+                .h(px(if view.phone { 44.0 } else { 36.0 }))
+                .px(px(16.0))
+                .flex()
+                .items_center()
                 .rounded(px(8.0))
                 .text_size(px(15.0))
                 .primary_look(theme)
                 .on_click(move |_event, window, cx| {
-                    if let Some(cb) = &on_open_picker {
-                        cb(true, window, cx);
+                    if let Some(cb) = &on_open_prayers {
+                        cb(window, cx);
                     }
                 })
-                .child("Browse Common Prayers"),
+                .child("Choose prayers"),
         )
-}
-
-fn render_prayer_picker_modal(
-    view: &MemorizeDashboardView,
-    theme: Theme,
-    callbacks: &MemorizeDashboardCallbacks,
-) -> impl IntoElement {
-    let on_close_backdrop = callbacks.on_toggle_prayer_picker.clone();
-    let on_close_btn = callbacks.on_toggle_prayer_picker.clone();
-    let on_new_custom = callbacks.on_new_custom_prayer.clone();
-    let prayers = view.filtered_prayers();
-
-    let backdrop_color = Hsla {
-        h: 0.0,
-        s: 0.0,
-        l: 0.0,
-        a: 0.45,
-    };
-
-    let lang_tabs: [(&'static str, Option<&'static str>); 4] = [
-        ("All", None),
-        ("EN · English", Some("EN")),
-        ("DE · Deutsch", Some("DE")),
-        ("LA · Latina", Some("LA")),
-    ];
-
-    div()
-        .id("prayer-picker-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(backdrop_color)
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(if view.phone { 12.0 } else { 24.0 }))
-        .on_click(move |_event, window, cx| {
-            if let Some(cb) = &on_close_backdrop {
-                cb(false, window, cx);
-            }
-        })
-        .child(
-            div()
-                .id("prayer-picker-modal")
-                .w_full()
-                .max_w(px(620.0))
-                .max_h(px(640.0))
-                .rounded(px(14.0))
-                .bg(theme.bg_surface)
-                .border_1()
-                .border_color(theme.border)
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .on_click(|_event, _window, cx| {
-                    cx.stop_propagation();
-                })
-                .child(
-                    div()
-                        .px(px(20.0))
-                        .py(px(16.0))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .rounded_t(px(13.0))
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("Common Prayers"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child("In English, German and Latin. Each is learned separately."),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("prayer-picker-close-btn")
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .rounded(px(6.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_base()
-                                .text_color(theme.text_muted)
-                                .cursor_pointer()
-                                .hover(move |s| {
-                                    s.bg(theme.bg_surface_hover).text_color(theme.text_primary)
-                                })
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_close_btn {
-                                        cb(false, window, cx);
-                                    }
-                                })
-                                .child("×"),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(20.0))
-                        .py(px(12.0))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .children(lang_tabs.into_iter().map(|(label, lang_code)| {
-                            let is_active = match (&view.prayer_picker_language, lang_code) {
-                                (None, None) => true,
-                                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-                                _ => false,
-                            };
-                            let on_filter = callbacks.on_filter_prayer_language.clone();
-                            let next_val = lang_code.map(str::to_string);
-                            let elem_id =
-                                SharedString::from(format!("prayer-picker-lang-{label}"));
-
-                            div()
-                                .id(elem_id)
-                                .px(px(11.0))
-                                .py(px(5.0))
-                                .rounded_full()
-                                .border_1()
-                                .text_xs()
-                                .cursor_pointer()
-                                .when(is_active, |d| {
-                                    d.bg(theme.rubric_soft)
-                                        .border_color(theme.rubric)
-                                        .text_color(theme.rubric)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                })
-                                .when(!is_active, |d| {
-                                    d.bg(theme.bg_app)
-                                        .border_color(theme.border)
-                                        .text_color(theme.text_secondary)
-                                        .hover(move |s| s.bg(theme.bg_surface_hover))
-                                })
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_filter {
-                                        cb(next_val.clone(), window, cx);
-                                    }
-                                })
-                                .child(label)
-                        })),
-                )
-                .child(
-                    div()
-                        .id("prayer-picker-list")
-                        .flex_1()
-                        .min_h(px(160.0))
-                        .overflow_y_scroll()
-                        .p(px(16.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .children(prayers.into_iter().map(|prayer| {
-                            render_prayer_catalog_row(prayer, theme, callbacks)
-                        })),
-                )
-                .child(
-                    div()
-                        .px(px(20.0))
-                        .py(px(12.0))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .gap(px(10.0))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .min_w_0()
-                                .child("Another prayer or creed?"),
-                        )
-                        .child(
-                            div()
-                                .id("prayer-picker-custom-btn")
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded(px(6.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_new_custom {
-                                        cb(window, cx);
-                                    }
-                                })
-                                .child("Write your own"),
-                        ),
-                ),
-        )
-}
-
-fn render_prayer_catalog_row(
-    prayer: &PrayerCatalogItemView,
-    theme: Theme,
-    callbacks: &MemorizeDashboardCallbacks,
-) -> impl IntoElement {
-    let prayer_id = prayer.id.clone();
-    let on_add = callbacks.on_add_prayer.clone();
-
-    div()
-        .w_full()
-        .p(px(14.0))
-        .rounded(px(10.0))
-        .bg(theme.bg_app)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(14.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(prayer.title.clone()),
-                        )
-                        .child(render_language_badge(&prayer.language_badge, theme)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .line_height(px(18.0))
-                        .text_color(theme.text_secondary)
-                        .child(prayer.preview.clone()),
-                ),
-        )
-        .child(if prayer.already_in_deck {
-            div()
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(6.0))
-                .bg(theme.hl_sage)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.success)
-                .child("In your deck")
-                .into_any_element()
-        } else {
-            div()
-                .id(SharedString::from(format!("prayer-add-{}", prayer.id)))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(6.0))
-                .text_size(px(15.0))
-                .primary_look(theme)
-                .on_click(move |_event, window, cx| {
-                    if let Some(cb) = &on_add {
-                        cb(prayer_id.clone(), window, cx);
-                    }
-                })
-                .child("+ Add")
-                .into_any_element()
-        })
 }
 
 /// Shared distinct language badge (`EN` / `DE` / `LA`) styled with cohesive theme tokens.
@@ -1339,16 +954,5 @@ mod tests {
         view.daily_due_count = 0;
         assert!(view.is_daily_complete());
         assert!((view.daily_progress() - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn prayer_picker_language_filter() {
-        let mut view = MemorizeDashboardView::sample();
-        assert_eq!(view.filtered_prayers().len(), 4);
-
-        view.prayer_picker_language = Some("LA".into());
-        let latin = view.filtered_prayers();
-        assert_eq!(latin.len(), 2);
-        assert!(latin.iter().all(|p| p.language_badge == "LA"));
     }
 }

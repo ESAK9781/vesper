@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use super::catalog::{CatalogEntry, Extent};
 use crate::models::{Book, Chapter, Testament, TranslationInfo, Verse};
 
 /// Public HelloAO API root.
@@ -212,6 +213,23 @@ struct RawTranslation {
     language_name: Option<String>,
     #[serde(default)]
     language_english_name: Option<String>,
+    #[serde(default)]
+    number_of_books: u32,
+    #[serde(default)]
+    total_number_of_verses: u32,
+}
+
+impl From<RawTranslation> for CatalogEntry {
+    fn from(raw: RawTranslation) -> Self {
+        let extent = Extent::of(raw.number_of_books, raw.total_number_of_verses);
+        let english = raw.language_english_name.clone().filter(|s| !s.trim().is_empty());
+        let info = TranslationInfo::from(raw);
+        CatalogEntry {
+            language: english.unwrap_or_else(|| info.language_name.clone()),
+            info,
+            extent,
+        }
+    }
 }
 
 impl From<RawTranslation> for TranslationInfo {
@@ -249,7 +267,7 @@ struct RawTranslationList {
 }
 
 /// Parses `available_translations.json`.
-pub fn parse_translations(json: &str) -> Result<Vec<TranslationInfo>> {
+pub fn parse_catalog(json: &str) -> Result<Vec<CatalogEntry>> {
     let list: RawTranslationList =
         serde_json::from_str(json).context("invalid available_translations.json")?;
     Ok(list.translations.into_iter().map(Into::into).collect())
@@ -801,8 +819,8 @@ impl HelloAoClient {
     }
 
     /// `available_translations.json` -> all (1,500+) translations.
-    pub fn available_translations(&self) -> Result<Vec<TranslationInfo>> {
-        parse_translations(&self.fetch_raw(&translations_path())?)
+    pub fn catalog(&self) -> Result<Vec<CatalogEntry>> {
+        parse_catalog(&self.fetch_raw(&translations_path())?)
     }
 
     /// `{translation}/books.json`.
@@ -867,7 +885,8 @@ mod tests {
             {"id":"lat_clv","name":"Bibbia Vulgata Clementina","englishName":"Clementine Vulgate 1598","shortName":"CLV","language":"lat"},
             {"id":"xyz_min","language":"xyz"}
         ]}"#;
-        let list = parse_translations(json).unwrap();
+        let list: Vec<TranslationInfo> =
+            parse_catalog(json).unwrap().into_iter().map(|e| e.info).collect();
         let embedded = parse_embedded_translation(
             r#"{"translation":{"id":"deu_l12","shortName":"L12","englishName":"Lutherbibel 1912","language":"deu","languageName":"Deutsch"},"books":[]}"#,
         )

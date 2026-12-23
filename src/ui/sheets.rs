@@ -3,7 +3,7 @@
 use crate::bible_api::SearchHit;
 use crate::models::{PassageRef, Testament, TranslationInfo};
 use crate::parallel::ParallelMode;
-use crate::state::{Overlay, SidebarTab};
+use crate::state::{Overlay, SettingsTab, SidebarTab};
 use crate::study::parse_reference;
 use crate::theme::{ReaderFont, ReadingStyle, ThemeMode};
 use crate::ui::BibleApp;
@@ -15,8 +15,8 @@ use crate::ui::kit::{
 use crate::ui::reader::{language_name, max_sides, parallel_mode};
 use crate::ui::study_panels::format_passage_ref;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, Window, div, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement,
+    SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
 use std::time::Duration;
 
@@ -41,11 +41,11 @@ impl BibleApp {
             Overlay::Appearance => self.render_appearance(layout, cx),
             Overlay::Search => self.render_search(layout, window, cx),
             Overlay::Saved => self.render_saved(layout, cx),
-            Overlay::Settings(_) => self.render_vespers_settings(layout, cx),
+            Overlay::Settings(tab) => self.render_settings(tab, layout, cx),
         })
     }
 
-    fn input_box(&self, input: &Entity<crate::ui::text_input::TextInput>, layout: Layout) -> Div {
+    pub(super) fn input_box(&self, input: &Entity<crate::ui::text_input::TextInput>, layout: Layout) -> Div {
         let theme = self.state.theme;
         div()
             .w_full()
@@ -187,52 +187,8 @@ impl BibleApp {
 
     // ------------------------------------------------------------- Translations
 
-    /// Translations matching the search: those at hand first, then the rest
-    /// by language.
-    fn matching_translations(&self, cx: &gpui::App) -> Vec<TranslationInfo> {
-        let query = crate::bible_api::fold(self.translation_input.read(cx).text().trim());
-        let words: Vec<&str> = query.split_whitespace().collect();
-        let state = &self.state;
-        let reading = &state.current_translation().id;
-        let rank = |t: &TranslationInfo| {
-            if t.id == *reading {
-                0
-            } else if state.parallels.iter().any(|p| p.id == t.id) {
-                1
-            } else if crate::bible_api::bundled::bundled_translation(&t.id).is_some() {
-                2
-            } else {
-                3
-            }
-        };
-        let mut found: Vec<TranslationInfo> = state
-            .catalog_translations
-            .iter()
-            .filter(|t| {
-                if words.is_empty() {
-                    return true;
-                }
-                let text = crate::bible_api::fold(&format!(
-                    "{} {} {} {}",
-                    t.name,
-                    t.code,
-                    language_name(t),
-                    t.language
-                ));
-                words.iter().all(|w| text.contains(w))
-            })
-            .cloned()
-            .collect();
-        found.sort_by_cached_key(|t| {
-            // Most people here read English; the rest follow alphabetically.
-            (rank(t), t.language != "eng", language_name(t).to_lowercase(), t.name.to_lowercase())
-        });
-        found
-    }
-
     fn render_translations(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
-        let found = self.matching_translations(cx);
         let state = &self.state;
         let parallel = state.is_parallel();
 
@@ -298,34 +254,9 @@ impl BibleApp {
                         ),
                 );
             }
-            let modes = ParallelMode::ALL.map(|m| (m, SharedString::from(m.label())));
-            panel = panel.child(segmented(
-                "parallel-mode",
-                &modes,
-                parallel_mode(state, layout),
-                layout,
-                theme,
-                cx,
-                |app, mode, cx| {
-                    app.state.parallel_mode = Some(mode);
-                    app.save_prefs();
-                    cx.notify();
-                },
-            ));
+            panel = panel.child(self.parallel_mode_choice(layout, cx));
         }
 
-        let status = if state.library_refreshing {
-            "Getting the full list…".to_string()
-        } else if let Some(problem) = &state.library_status {
-            problem.clone()
-        } else {
-            let use_ = if self.picking_daily {
-                "Choose one for the verse of the day."
-            } else {
-                "Choose one to read, or + to put it alongside."
-            };
-            format!("{} translations. {use_}", found.len())
-        };
         let picking = self.picking_daily;
         let favourite = state.vespers.settings.verse_translation.as_ref();
         let reading = if picking {
@@ -338,68 +269,83 @@ impl BibleApp {
         } else {
             Vec::new()
         };
-        let count = found.len();
-        let rows = uniform_list(
-            "translation-list",
-            count,
-            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|i| {
-                        let info = &found[i];
-                        let active = info.id == reading;
-                        let alongside = beside.contains(&info.id);
-                        translation_row(info, i, active, alongside, picking, layout, theme, cx)
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .flex_1()
-        .min_h_0();
+        let rows: Vec<_> = state
+            .library
+            .iter()
+            .enumerate()
+            .map(|(i, info)| {
+                let active = info.id == reading;
+                let alongside = beside.contains(&info.id);
+                translation_row(info, i, active, alongside, picking, layout, theme, cx)
+            })
+            .collect();
 
+        let margin = px(if layout.phone { 16.0 } else { 22.0 });
         let body = div()
+            .id("translations-body")
             .flex_1()
             .min_h_0()
+            .overflow_y_scroll()
+            .pb(px(18.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .children((!self.picking_daily).then_some(panel))
-            .children(self.picking_daily.then(|| {
-                div().px(px(if layout.phone { 16.0 } else { 22.0 })).flex().child(
+            .gap(px(12.0))
+            .child(if picking {
+                div().mx(margin).flex().child(
                     quiet_button("daily-follow", "Use the translation I’m reading", layout, theme).on_click(
                         cx.listener(|app, _: &ClickEvent, window, cx| {
                             app.choose_daily_translation(None, window, cx);
                         }),
                     ),
                 )
-            }))
+            } else {
+                panel
+            })
+            .child(div().flex_shrink_0().children(rows))
             .child(
-                div()
-                    .px(px(if layout.phone { 16.0 } else { 22.0 }))
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.0))
-                    .child(self.input_box(&self.translation_input, layout))
-                    .child(
-                        div()
-                            .text_size(layout.small_text())
-                            .text_color(theme.text_muted)
-                            .child(status),
-                    ),
-            )
-            .child(rows);
+                div().mx(margin).flex().child(
+                    quiet_button("more-translations", "Add translations", layout, theme).on_click(cx.listener(
+                        |app, _: &ClickEvent, window, cx| app.offer_translations(false, window, cx),
+                    )),
+                ),
+            );
         Sheet {
             id: "translations",
-            title: if self.picking_daily { "Verse of the day" } else { "Translations" }.into(),
-            width: 560.0,
-            tall: true,
-            leading: None,
+            title: if picking { "Verse of the day" } else { "Translations" }.into(),
+            width: 520.0,
+            tall: false,
+            leading: picking.then(|| {
+                icon_button("back-to-vespers", Icon::ChevronLeft, "Back", false, layout, theme)
+                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                        app.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
+                    }))
+                    .into_any_element()
+            }),
         }
         .render(body, layout, theme, cx)
     }
 
+    /// How two translations are set together.
+    pub(super) fn parallel_mode_choice(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
+        segmented(
+            "parallel-mode",
+            &ParallelMode::ALL.map(|m| (m, m.label().into())),
+            parallel_mode(&self.state, layout),
+            layout,
+            self.state.theme,
+            cx,
+            |app, mode, cx| {
+                app.state.parallel_mode = Some(mode);
+                app.save_prefs();
+                cx.notify();
+            },
+        )
+    }
+
     // --------------------------------------------------------------- Appearance
 
-    fn render_appearance(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
+    /// Everything about how the text looks, for the small sheet and the settings.
+    pub(super) fn type_and_paper(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
         let typo = self.state.typography;
         let phone = layout.phone;
@@ -450,7 +396,7 @@ impl BibleApp {
         let fonts = group("Typeface").child(div().flex().flex_wrap().gap(px(6.0)).children(
             ReaderFont::ALL.into_iter().map(|font| {
                 option(font.label().into(), typo.font == font)
-                    .h(px(if phone { 42.0 } else { 32.0 }))
+                    .h(px(if phone { 44.0 } else { 32.0 }))
                     .px(px(12.0))
                     .flex()
                     .items_center()
@@ -495,7 +441,7 @@ impl BibleApp {
                 div()
                     .id(mode.label())
                     .aria_label(mode.label())
-                    .size(px(if phone { 38.0 } else { 28.0 }))
+                    .size(px(if phone { 44.0 } else { 28.0 }))
                     .rounded_full()
                     .bg(mode.theme().bg_app)
                     .border_2()
@@ -524,6 +470,18 @@ impl BibleApp {
                 }))
         });
 
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(styles)
+            .child(fonts)
+            .child(div().flex().flex_col().gap(px(4.0)).child(size).child(paper).child(red).children(labels))
+    }
+
+    fn render_appearance(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.state.theme;
+        let phone = layout.phone;
         let body = div()
             .id("appearance-body")
             .flex_1()
@@ -531,19 +489,7 @@ impl BibleApp {
             .overflow_y_scroll()
             .px(px(if phone { 20.0 } else { 16.0 }))
             .pb(px(18.0))
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(styles)
-            .child(fonts)
-            .child(div().flex().flex_col().gap(px(4.0)).child(size).child(paper).child(red)
-            .children(labels))
-            .child(
-                div()
-                    .text_size(layout.small_text())
-                    .text_color(theme.text_muted)
-                    .child(version_note(cx)),
-            );
+            .child(self.type_and_paper(layout, cx));
 
         // The page stays bright behind these settings, to show their effect.
         let card = div()
@@ -921,23 +867,4 @@ fn open_result(
         app.close_overlay(window, cx);
         app.go_to(passage.clone(), cx);
     })
-}
-
-/// The version, and what became of the last update if that needs saying.
-fn version_note(cx: &App) -> String {
-    let version = concat!("Vesper ", env!("CARGO_PKG_VERSION"));
-    #[cfg(not(target_family = "wasm"))]
-    {
-        use crate::update::{MOVE_HINT, UpdateState, state};
-        match state(cx) {
-            UpdateState::NeedsMove => return format!("{version}. {MOVE_HINT}"),
-            UpdateState::Failed(why) => return format!("{version}. {why}"),
-            UpdateState::Ready { version: next } => {
-                return format!("{version}. {next} opens the next time you start Vesper.");
-            }
-            _ => {}
-        }
-    }
-    let _ = cx;
-    version.into()
 }

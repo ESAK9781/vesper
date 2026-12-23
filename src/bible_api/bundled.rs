@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
+use super::catalog::{CatalogEntry, Extent};
 use super::helloao::normalize_book_id;
 use crate::models::{Book, Chapter, TranslationInfo};
 
@@ -60,6 +61,22 @@ pub fn bundled_library() -> &'static [BundledTranslation] {
 /// Metadata of every bundled translation.
 pub fn bundled_translations() -> Vec<TranslationInfo> {
     bundled_library().iter().map(|t| t.info.clone()).collect()
+}
+
+/// The bundled translations as they appear among all the others.
+pub fn bundled_catalog() -> Vec<CatalogEntry> {
+    bundled_translations()
+        .into_iter()
+        .map(|info| CatalogEntry {
+            language: match info.language.as_str() {
+                "deu" => "German".into(),
+                "lat" => "Latin".into(),
+                _ => info.language_name.clone(),
+            },
+            info,
+            extent: Extent::Whole,
+        })
+        .collect()
 }
 
 /// Looks up a bundled translation by id (case-insensitive).

@@ -149,6 +149,11 @@ impl BibleApp {
             }))
     }
 
+    fn render_settings_button(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
+        icon_button("open-settings", Icon::Settings, "Settings", false, layout, self.state.theme)
+            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.open_settings(window, cx)))
+    }
+
     pub fn render_header(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         let reading = self.state.active_tab == AppTab::Read;
@@ -185,11 +190,9 @@ impl BibleApp {
                                         .text_color(theme.text_primary)
                                         .child(self.state.active_tab.label()),
                                 )
-                                .when(self.state.active_tab == AppTab::Vespers, |d| {
-                                    d.child(self.render_vespers_settings_button(layout, cx))
-                                })
                         })
-                        .child(self.render_appearance_button(layout, cx)),
+                        .child(self.render_appearance_button(layout, cx))
+                        .child(self.render_settings_button(layout, cx)),
                 )
                 .into_any_element();
         }
@@ -274,9 +277,6 @@ impl BibleApp {
                     .children(self.render_update_notice(layout, cx))
                     .when(reading, |d| d.child(self.render_parallel_button(layout, cx)))
                     .child(self.render_appearance_button(layout, cx))
-                    .when(self.state.active_tab == AppTab::Vespers, |d| {
-                        d.child(self.render_vespers_settings_button(layout, cx))
-                    })
                     .child(
                         icon_button("open-search", Icon::Search, "Search", false, layout, theme)
                             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
@@ -305,14 +305,15 @@ impl BibleApp {
                             icon_button("next", Icon::ChevronRight, "Next chapter", false, layout, theme)
                                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.turn_chapter(1, cx))),
                         )
-                    }),
+                    })
+                    .child(self.render_settings_button(layout, cx)),
             )
             .into_any_element()
     }
 
     /// Offers a downloaded update. Vesper installs it by itself; restarting
     /// only makes it take effect now.
-    fn render_update_notice(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_update_notice(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(not(target_family = "wasm"))]
         if matches!(crate::update::state(cx), crate::update::UpdateState::Ready { .. }) {
             return Some(
