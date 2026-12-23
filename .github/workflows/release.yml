@@ -36,14 +36,6 @@ jobs:
         with:
           shared-key: macos-test
       - run: cargo test --locked
-      # Built here so that the job holding the key compiles nothing.
-      - run: cargo build --locked --example sign_update
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sign-update
-          path: target/debug/examples/sign_update
-          if-no-files-found: error
-          retention-days: 1
 
   package:
     runs-on: macos-latest
@@ -72,7 +64,8 @@ jobs:
   publish:
     if: github.ref_type == 'tag'
     needs: [test, package, desktop]
-    runs-on: macos-latest
+    # Mac runners can be scarce, and nothing here needs one.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
@@ -82,13 +75,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{mac,sign-update,release-*}"
+          pattern: "{mac,release-*}"
           merge-multiple: true
+      # Built by the test job, so that the job holding the key compiles nothing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: old-linux-x86_64
+          path: signer
       - name: Gather the files
         run: |
           mkdir files
           find . -type f \( -name 'Vesper*.dmg' -o -name 'Vesper*.tar.gz' -o -name 'Vesper*.exe' -o -name 'Vesper*.AppImage' \) \
-            -not -path './files/*' -exec mv {} files/ \;
+            -not -path './files/*' -not -path './signer/*' -exec mv {} files/ \;
           ls -l files
       - name: Sign the updates
         env:
@@ -101,10 +99,10 @@ jobs:
           umask 077
           key="$RUNNER_TEMP/update-signing.key"
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$UPDATE_SIGNING_KEY" | base64 -D > "$key"
-          chmod +x sign_update
+          printf '%s' "$UPDATE_SIGNING_KEY" | base64 -d > "$key"
+          chmod +x signer/sign_update
           sign() { # <platform> <file> <manifest>
-            ./sign_update sign "$key" "$1" "files/$2" "${TAG#v}" \
+            signer/sign_update sign "$key" "$1" "files/$2" "${TAG#v}" \
               "https://github.com/$GH_REPO/releases/download/$TAG/$2" "files/$3"
           }
           # Copies of 0.1.0 read latest.json; the name and form of it stay.
