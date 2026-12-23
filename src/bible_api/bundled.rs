@@ -19,8 +19,8 @@ use crate::models::{Book, Chapter, TranslationInfo};
 
 const STARTER_JSON: &str = include_str!("../../data/bundled/starter.json");
 
-/// Default translation used when nothing else is configured.
-pub const DEFAULT_TRANSLATION_ID: &str = "BSB";
+/// Default translation used when nothing else is configured (King James Version).
+pub const DEFAULT_TRANSLATION_ID: &str = "eng_kjv";
 
 /// One bundled translation: metadata, full book list and starter chapters.
 #[derive(Debug, Clone, Deserialize)]

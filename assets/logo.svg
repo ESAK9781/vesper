@@ -1,40 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="shieldBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#26201B"/>
-      <stop offset="100%" stop-color="#15120F"/>
+    <linearGradient id="bladeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B332A"/>
+      <stop offset="100%" stop-color="#1C1713"/>
     </linearGradient>
-    <linearGradient id="goldHilt" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#E5BF7E"/>
-      <stop offset="50%" stop-color="#BE8F4B"/>
-      <stop offset="100%" stop-color="#8C6229"/>
-    </linearGradient>
-    <linearGradient id="bladeLight" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#F7F2E7"/>
-      <stop offset="50%" stop-color="#E5DAC6"/>
-      <stop offset="100%" stop-color="#C8BAA2"/>
-    </linearGradient>
-    <linearGradient id="rubricRing" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#B03634"/>
-      <stop offset="100%" stop-color="#7E1E1D"/>
+    <linearGradient id="hiltGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4A459"/>
+      <stop offset="100%" stop-color="#8C6226"/>
     </linearGradient>
   </defs>
-  <!-- Dark manuscript squircle seal with double border -->
-  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#shieldBg)" stroke="#8C6229" stroke-width="2.5"/>
-  <rect x="13" y="13" width="102" height="102" rx="20" fill="none" stroke="url(#rubricRing)" stroke-width="1.4" opacity="0.85"/>
-  <!-- Subtle heraldic lozenge behind the crossguard -->
-  <polygon points="64,34 84,54 64,74 44,54" fill="none" stroke="#8C6229" stroke-width="1.2" opacity="0.45"/>
-  <!-- Cruciform Longsword Blade (pointing down, classic Word/Spirit emblem) -->
-  <polygon points="64,108 58,92 59.5,48 68.5,48 70,92" fill="url(#bladeLight)"/>
-  <!-- Central fuller / spine highlight -->
-  <line x1="64" y1="50" x2="64" y2="96" stroke="#8C7E6A" stroke-width="1.6" stroke-linecap="round"/>
-  <!-- Straight medieval crossguard with tapered finials -->
-  <path d="M36 47 L46 44.5 L82 44.5 L92 47 L82 50.5 L46 50.5 Z" fill="url(#goldHilt)"/>
+  <!-- Bold, iconic diagonal medieval sword silhouette (instantly recognizable at 20px) -->
+  <!-- Tapered double-edged blade pointing upper-right -->
+  <polygon points="112,16 102,42 54,90 38,74 86,26" fill="url(#bladeGrad)"/>
+  <!-- Crisp central fuller highlight -->
+  <line x1="103" y1="25" x2="50" y2="78" stroke="#FAF5EA" stroke-width="4" stroke-linecap="round" opacity="0.75"/>
+  <!-- Bold straight medieval crossguard -->
+  <polygon points="28,54 37,45 83,91 74,100" fill="url(#hiltGrad)"/>
   <!-- Grip -->
-  <rect x="61" y="29" width="6" height="16" rx="1.5" fill="#7E1E1D" stroke="#BE8F4B" stroke-width="1.1"/>
-  <!-- Diamond pommel -->
-  <polygon points="64,18 70.5,24.5 64,31 57.5,24.5" fill="url(#goldHilt)"/>
-  <circle cx="64" cy="24.5" r="2.1" fill="#26201B"/>
-  <!-- Tiny rubric center jewel on crossguard -->
-  <polygon points="64,44.8 67,47.5 64,50.2 61,47.5" fill="#9E2A2B"/>
+  <polygon points="44,84 52,92 34,110 26,102" fill="#8F2424"/>
+  <!-- Faceted diamond pommel -->
+  <polygon points="22,106 32,96 36,112 20,116" fill="url(#hiltGrad)"/>
 </svg>

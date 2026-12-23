@@ -644,10 +644,10 @@ mod tests {
     }
 
     #[test]
-    fn starts_on_bundled_bsb_offline() {
+    fn starts_on_bundled_kjv_offline() {
         let tmp = TempDir::new("repo-start");
         let repo = offline_repo(&tmp);
-        assert_eq!(repo.translation().id, "BSB");
+        assert_eq!(repo.translation().id, "eng_kjv");
         assert!(repo.books().len() >= 66);
         assert_eq!(repo.book_by_id("jhn").unwrap().testament, Testament::New);
         let gen1 = repo.chapter("gen", 1).unwrap();
@@ -756,7 +756,7 @@ mod tests {
 
         let hits = repo.search_text("shepherd");
         assert!(hits.iter().any(|h| h.translation_id == "BSB" && h.book_id == "PSA" && h.chapter == 23 && h.verse == 1));
-        assert_eq!(hits[0].translation_id, "BSB", "current translation first");
+        assert_eq!(hits[0].translation_id, "eng_kjv", "current translation first");
 
         let hits = repo.search_text("so loved the world");
         assert!(hits.iter().any(|h| h.translation_id == "eng_kjv" && h.book_id == "JHN" && h.chapter == 3 && h.verse == 16));

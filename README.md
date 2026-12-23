@@ -1,5 +1,5 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/logo.svg" width="64" height="64" alt="Vesper">
 
-# Bible App
+# Vesper
 
-Created in [T3 Code](https://t3.codes).
+A serene, classical-manuscript desktop Bible reading, study, commentary, and spaced-repetition memorization application built with Rust and GPUI.

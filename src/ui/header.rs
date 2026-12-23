@@ -1,10 +1,27 @@
 use crate::models::{AppTab, LanguageCode};
 use crate::state::AppState;
 use crate::ui::BibleApp;
-use crate::ui::ornaments::{SWORD_LOGO_BLADE_SVG, SWORD_LOGO_GOLD_SVG, SWORD_LOGO_RUBRIC_SVG};
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
 
-/// Calm, minimalist, borderless top bar inspired by fine print readers.
+/// Bold, unmistakable diagonal medieval sword silhouette (blade layer).
+/// Fills the 24×24 canvas corner-to-corner so it reads immediately even at small sizes.
+const VESPER_SWORD_BLADE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <polygon points="116,12 104,42 56,90 38,72 86,24" fill="currentColor"/>
+</svg>"##;
+
+/// Bold diagonal medieval sword — antique gold crossguard & diamond pommel.
+const VESPER_SWORD_HILT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <polygon points="24,54 34,44 84,94 74,104" fill="currentColor"/>
+  <polygon points="16,112 28,94 34,100 18,114" fill="currentColor"/>
+  <circle cx="20" cy="108" r="10" fill="currentColor"/>
+</svg>"##;
+
+/// Bold diagonal medieval sword — rubric crimson grip.
+const VESPER_SWORD_GRIP_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <polygon points="44,82 54,92 33,113 23,103" fill="currentColor"/>
+</svg>"##;
+
+/// Calm, minimalist, borderless top bar with mathematically true-centered navigation tabs.
 pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoElement {
     let theme = state.theme;
     let is_read = state.active_tab == AppTab::Read;
@@ -25,22 +42,24 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
         .px(px(18.0))
         .flex()
         .items_center()
-        .justify_between()
         .bg(theme.bg_header)
         .border_b_1()
         .border_color(theme.border)
         .child(
-            // Left: quiet sidebar icon, subtle brand emblem, passage title & translation trigger
+            // Left group: flex_1() so center group sits on the exact horizontal midpoint
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
+                .justify_start()
                 .gap(px(8.0))
                 .when(is_read, |d| {
                     let sb_open = state.sidebar_open;
                     d.child(
                         div()
                             .id("toggle-sidebar-btn")
-                            .w(px(30.0))
+                            .w(px(28.0))
                             .h(px(28.0))
                             .rounded(px(6.0))
                             .flex()
@@ -66,52 +85,49 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                 })
                 .child(render_brand_mark(theme))
                 .when(is_read, |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.border)
-                            .child("·"),
-                    )
-                    .child(
-                        div()
-                            .id("header-passage-title")
-                            .px(px(6.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_primary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
-                            .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.toggle_sidebar(cx);
-                            }))
-                            .child(heading),
-                    )
-                    .child(
-                        div()
-                            .id("open-library-btn")
-                            .px(px(7.0))
-                            .py(px(3.0))
-                            .rounded(px(5.0))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.rubric)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.rubric_soft))
-                            .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.state.typography_popover_open = false;
-                                app.open_library_modal(cx);
-                            }))
-                            .child(trans_badge),
-                    )
+                    d.child(div().text_xs().text_color(theme.border).child("·"))
+                        .child(
+                            div()
+                                .id("header-passage-title")
+                                .px(px(6.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .on_click(cx.listener(|app, _event, _window, cx| {
+                                    app.toggle_sidebar(cx);
+                                }))
+                                .child(heading),
+                        )
+                        .child(
+                            div()
+                                .id("open-library-btn")
+                                .px(px(7.0))
+                                .py(px(3.0))
+                                .rounded(px(5.0))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.rubric)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(theme.rubric_soft))
+                                .on_click(cx.listener(|app, _event, _window, cx| {
+                                    app.state.typography_popover_open = false;
+                                    app.open_library_modal(cx);
+                                }))
+                                .child(trans_badge),
+                        )
                 }),
         )
         .child(
-            // Center: quiet typographic Read | Memorize switcher
+            // Center group: dead-center aligned with the centered chapter title below
             div()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(4.0))
                 .child(render_tab_item(
                     "tab-read",
@@ -131,10 +147,13 @@ pub fn render_header(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoE
                 )),
         )
         .child(
-            // Right: quiet borderless controls (Aa Typesetting/Theme, Search, Commentary, Prev/Next)
+            // Right group: matching flex_1() keeps the center group truly centered
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
+                .justify_end()
                 .gap(px(4.0))
                 .when(is_read, |d| {
                     let typo_open = state.typography_popover_open;
@@ -292,46 +311,42 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(
             div()
                 .relative()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(6.0))
-                .bg(theme.bg_surface)
-                .flex()
-                .items_center()
-                .justify_center()
+                .w(px(22.0))
+                .h(px(22.0))
+                .flex_shrink_0()
                 .child(
                     svg()
-                        .data(SWORD_LOGO_BLADE_SVG)
+                        .data(VESPER_SWORD_BLADE_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(26.0))
-                        .h(px(26.0))
+                        .w(px(22.0))
+                        .h(px(22.0))
                         .text_color(theme.text_primary),
                 )
                 .child(
                     svg()
-                        .data(SWORD_LOGO_GOLD_SVG)
+                        .data(VESPER_SWORD_GRIP_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .text_color(theme.accent),
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .text_color(theme.rubric),
                 )
                 .child(
                     svg()
-                        .data(SWORD_LOGO_RUBRIC_SVG)
+                        .data(VESPER_SWORD_HILT_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .text_color(theme.rubric),
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .text_color(theme.accent),
                 ),
         )
         .child(
@@ -340,7 +355,7 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
-                .child("Verbum"),
+                .child("Vesper"),
         )
 }
 

@@ -329,60 +329,62 @@ fn render_panel_header(
                         }),
                 ),
         )
-        .child(
-            // Commentary Source selector chips/pills
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.0))
-                .children(enabled_sources.into_iter().map(|source| {
-                    let is_active = source.id == active_source_id;
-                    let source_id = source.id.clone();
-                    let elem_id = SharedString::from(format!("commentary-source-{}", source.id));
-                    let on_select = callbacks.on_select_source.clone();
+        .when(!enabled_sources.is_empty(), |d| {
+            d.child(
+                // Commentary Source selector chips/pills (ONLY opted-in sources)
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(enabled_sources.into_iter().map(|source| {
+                        let is_active = source.id == active_source_id;
+                        let source_id = source.id.clone();
+                        let elem_id = SharedString::from(format!("commentary-source-{}", source.id));
+                        let on_select = callbacks.on_select_source.clone();
 
-                    let mut pill = div()
-                        .id(elem_id)
-                        .px(px(9.0))
-                        .py(px(4.0))
-                        .rounded(px(999.0))
-                        .border_1()
-                        .border_color(if is_active {
-                            theme.accent
-                        } else {
-                            theme.border
-                        })
-                        .bg(if is_active {
-                            theme.bg_accent_soft
-                        } else {
-                            theme.bg_surface
-                        })
-                        .text_xs()
-                        .font_weight(if is_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if is_active {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        })
-                        .cursor_pointer()
-                        .when(!is_active, |d| {
-                            d.hover(move |s| s.bg(theme.bg_surface_hover))
-                        })
-                        .child(source.short_name);
+                        let mut pill = div()
+                            .id(elem_id)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded(px(999.0))
+                            .border_1()
+                            .border_color(if is_active {
+                                theme.rubric
+                            } else {
+                                theme.border
+                            })
+                            .bg(if is_active {
+                                theme.rubric_soft
+                            } else {
+                                theme.bg_surface
+                            })
+                            .text_xs()
+                            .font_weight(if is_active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if is_active {
+                                theme.rubric
+                            } else {
+                                theme.text_secondary
+                            })
+                            .cursor_pointer()
+                            .when(!is_active, |d| {
+                                d.hover(move |s| s.bg(theme.bg_surface_hover))
+                            })
+                            .child(source.short_name);
 
-                    if let Some(cb) = on_select {
-                        pill = pill.on_click(move |_event, window, cx| {
-                            cb(source_id.clone(), window, cx);
-                        });
-                    }
-                    pill
-                })),
-        )
+                        if let Some(cb) = on_select {
+                            pill = pill.on_click(move |_event, window, cx| {
+                                cb(source_id.clone(), window, cx);
+                            });
+                        }
+                        pill
+                    })),
+            )
+        })
 }
 
 fn render_settings_drawer(
