@@ -1,135 +1,144 @@
+//! Draws the main screens in a hidden window and saves them as pictures.
+//! Set VESPER_DATA_DIR so that your own notes and progress stay out of it:
+//!
+//!     VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- out [only]
+
 use bible_app::models::{AppTab, PassageRef};
+use bible_app::parallel::ParallelMode;
+use bible_app::state::Overlay;
 use bible_app::theme::ThemeMode;
 use bible_app::ui::BibleApp;
 use bible_app::ui::memorize_session::PracticeStage;
+use bible_app::ui::text_input::InputEvent;
 use gpui::{
-    App, AppContext, Bounds, QuitMode, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, QuitMode, Window, WindowBounds, WindowOptions, px, size,
 };
 use std::path::PathBuf;
+use std::time::Duration;
+
+type Step = (&'static str, fn(&mut BibleApp, &mut Window, &mut Context<BibleApp>));
+
+const STEPS: &[Step] = &[
+    ("read", |_, _, _| {}),
+    ("verse", |app, _, cx| app.tap_verse(3, false, cx)),
+    ("parallel", |app, w, cx| {
+        app.state.select_verse(None, false);
+        app.toggle_parallel(w, cx);
+    }),
+    ("verse-by-verse", |app, _, cx| {
+        app.state.parallel_mode = Some(ParallelMode::VerseByVerse);
+        cx.notify();
+    }),
+    ("on-tap", |app, _, cx| {
+        app.state.parallel_mode = Some(ParallelMode::OnTap);
+        app.tap_verse(2, false, cx);
+    }),
+    ("psalm", |app, _, cx| {
+        app.state.parallel_mode = None;
+        app.go_to(PassageRef::chapter("PSA", 23), cx);
+    }),
+    ("red-letter-dark", |app, w, cx| {
+        app.toggle_parallel(w, cx);
+        app.set_paper(ThemeMode::Dark, cx);
+        app.go_to(PassageRef::chapter("MAT", 6), cx);
+    }),
+    ("passages", |app, w, cx| app.open_overlay(Overlay::Passages, w, cx)),
+    ("translations", |app, w, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        app.open_overlay(Overlay::Translations, w, cx);
+    }),
+    ("appearance", |app, w, cx| app.open_overlay(Overlay::Appearance, w, cx)),
+    ("search", |app, w, cx| {
+        app.open_overlay(Overlay::Search, w, cx);
+        app.search_input.update(cx, |input, cx| {
+            input.set_text("still waters", cx);
+            cx.emit(InputEvent::Changed);
+        });
+    }),
+    ("commentary", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.toggle_commentary_panel(cx);
+        app.snap_animations();
+    }),
+    ("vespers", |app, w, cx| {
+        app.toggle_commentary_panel(cx);
+        app.snap_animations();
+        app.select_tab(AppTab::Vespers, w, cx);
+    }),
+    ("vespers-settings", |app, w, cx| app.open_overlay(Overlay::VespersSettings, w, cx)),
+    ("office-1", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.begin_office(cx);
+    }),
+    ("office-2", |app, _, cx| app.advance_office(cx)),
+    ("office-3", |app, _, cx| app.advance_office(cx)),
+    ("office-4", |app, _, cx| app.advance_office(cx)),
+    ("memorize", |app, w, cx| app.select_tab(AppTab::Memorize, w, cx)),
+    ("prayers", |app, _, cx| {
+        app.state.prayer_picker_open = true;
+        cx.notify();
+    }),
+    ("first-letter", |app, _, cx| {
+        app.state.prayer_picker_open = false;
+        app.state.start_daily_memorize_session();
+        app.state.practice_select_stage(PracticeStage::FirstLetter);
+        for letter in "ofw".chars() {
+            app.state.practice_handle_first_letter_char(letter);
+        }
+        cx.notify();
+    }),
+];
 
 fn main() {
-    let out_dir = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target/visual_verify"));
+    let mut args = std::env::args().skip(1);
+    let out_dir = PathBuf::from(args.next().unwrap_or_else(|| "target/visual_verify".into()));
+    let only = args.next();
     std::fs::create_dir_all(&out_dir).expect("create output dir");
 
     gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                show: false,
-                focus: false,
-                ..Default::default()
-            };
-
-            let opening = cx.open_window(options, |_window, cx| cx.new(BibleApp::new));
             cx.spawn(async move |cx| {
-                let handle = match opening.await {
-                    Ok(h) => h,
-                    Err(err) => {
-                        eprintln!("failed to open hidden window: {err:?}");
-                        let _ = cx.update(|cx| cx.quit());
-                        return;
+                for (name, width, height) in [("desktop", 1280.0, 820.0), ("phone", 390.0, 844.0)] {
+                    if only.as_deref().is_some_and(|o| o != name) {
+                        continue;
                     }
-                };
-
-                // Helper to draw a fresh frame on the hidden window and capture PNG
-                async fn capture(
-                    cx: &mut gpui::AsyncApp,
-                    handle: gpui::WindowHandle<BibleApp>,
-                    path: PathBuf,
-                ) {
-                    let res = cx.update_window(handle.into(), |_, window, cx| {
-                        let _ = window.draw(cx);
-                        window.render_to_image()
+                    let opening = cx.update(|cx| {
+                        let options = WindowOptions {
+                            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                                None,
+                                size(px(width), px(height)),
+                                cx,
+                            ))),
+                            show: false,
+                            focus: false,
+                            ..Default::default()
+                        };
+                        cx.open_window(options, |window, cx| cx.new(|cx| BibleApp::new(window, cx)))
                     });
-                    match res {
-                        Ok(Ok(img)) => {
-                            img.save(&path).expect("save png");
-                            println!("Saved {}", path.display());
+                    let handle = opening.await.expect("open hidden window");
+                    for (i, (step, act)) in STEPS.iter().enumerate() {
+                        handle.update(cx, |app, window, cx| act(app, window, cx)).expect("step");
+                        // Texts arrive in the background; lists measure on the first frame.
+                        let mut image = None;
+                        for wait in [260, 260] {
+                            cx.background_executor().timer(Duration::from_millis(wait)).await;
+                            image = cx
+                                .update_window(handle.into(), |_, window, cx| {
+                                    let _ = window.draw(cx);
+                                    window.render_to_image()
+                                })
+                                .ok();
                         }
-                        Ok(Err(e)) => eprintln!("render_to_image error for {}: {e:?}", path.display()),
-                        Err(e) => eprintln!("window update error for {}: {e:?}", path.display()),
+                        match image {
+                            Some(Ok(image)) => image
+                                .save(out_dir.join(format!("{name}-{i:02}-{step}.png")))
+                                .expect("save picture"),
+                            other => eprintln!("{name} {step}: {:?}", other.map(|r| r.map(|_| ()))),
+                        }
                     }
                 }
-
-                // 1. Default Schuyler Treveris View (Light Parchment, sidebar closed, Genesis 1 BSB)
-                capture(cx, handle, out_dir.join("01_treveris_light.png")).await;
-
-                // 2. Treveris View with Aa Typesetting & Theme Popover open
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.typography_popover_open = true;
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("02_treveris_typography_popover.png")).await;
-
-                // 3. Treveris View with Commentary Settings & Theological Leanings Info (i) expanded
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.typography_popover_open = false;
-                    app.state.select_verse(Some(1), false);
-                    app.state.commentary_open = true;
-                    app.state.commentary_settings_open = true;
-                    app.state.expanded_commentary_info_id = Some("enduring-word".into());
-                    app.snap_animations();
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("03_treveris_commentary.png")).await;
-
-                // 4. Deep Ink Dark Treveris + Latin Vulgate (Iohannem 1) + Sidebar showing Deuterocanon
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.set_theme_mode(ThemeMode::Dark);
-                    app.state.commentary_open = false;
-                    app.state.select_verse(None, false);
-                    app.snap_animations();
-                    let _ = app.state.bible_repo.switch_translation("lat_clv");
-                    let _ = app.state.navigate_to(PassageRef::chapter("JHN", 1));
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("04_treveris_dark_latin.png")).await;
-
-                // 5. Sepia Theme + Red Letter (Matthew 6, BSB)
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.set_theme_mode(ThemeMode::Sepia);
-                    app.state.typography.style = bible_app::theme::ReadingStyle::Treveris;
-                    app.state.typography.red_letter = true;
-                    let _ = app.state.bible_repo.switch_translation("BSB");
-                    let _ = app.state.navigate_to(PassageRef::chapter("MAT", 6));
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("05_sepia_red_letter.png")).await;
-
-                // 6. Memorize Dashboard
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.search_open = false;
-                    app.state.active_tab = AppTab::Memorize;
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("06_memorize_dashboard.png")).await;
-
-                // 7. Common Prayers Picker
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.prayer_picker_open = true;
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("07_prayer_picker.png")).await;
-
-                // 8. Active Memorize Session — First-Letter Recall
-                let _ = handle.update(cx, |app, _w, cx| {
-                    app.state.prayer_picker_open = false;
-                    app.state.start_daily_memorize_session();
-                    app.state.practice_select_stage(PracticeStage::FirstLetter);
-                    // Simulate typing the first 3 letters so we see revealed words + active slot
-                    app.state.practice_handle_first_letter_char('o');
-                    app.state.practice_handle_first_letter_char('f');
-                    app.state.practice_handle_first_letter_char('w');
-                    cx.notify();
-                });
-                capture(cx, handle, out_dir.join("08_memorize_first_letter.png")).await;
-
-                let _ = cx.update(|cx| cx.quit());
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });

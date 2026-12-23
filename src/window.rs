@@ -17,7 +17,7 @@ pub fn open(cx: &mut App) {
     };
 
     let opening = cx.open_window(options, |window, cx| {
-        let app = cx.new(BibleApp::new);
+        let app = cx.new(|cx| BibleApp::new(window, cx));
         let fh = app.read(cx).focus_handle();
         window.focus(&fh, cx);
         app

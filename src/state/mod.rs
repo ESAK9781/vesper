@@ -7,12 +7,14 @@ use crate::memorize::{
     ReferenceQuizExercise, ReviewOutcome, ReviewRating, add_prayer_to_deck, add_verse_to_deck,
     builtin_prayers,
 };
-use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo};
+use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
+use crate::parallel::{ParallelMode, VersePos};
+use crate::prefs::Prefs;
 use crate::study::StudyStore;
 use crate::theme::{Theme, ThemeMode, TypographySettings};
-use crate::ui::library_modal::LanguageFilter;
 use crate::ui::memorize_session::{PracticeStage, Sm2Rating};
 use crate::ui::memorize_view::MemorizeFilter;
+use crate::vespers::Vespers;
 use chrono::Utc;
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +25,59 @@ pub enum SidebarTab {
     Books,
     Bookmarks,
     Notes,
+}
+
+/// A translation shown next to the main one, for the chapter on screen.
+#[derive(Debug, Clone)]
+pub struct Side {
+    pub info: TranslationInfo,
+    pub text: SideText,
+}
+
+#[derive(Debug, Clone)]
+pub enum SideText {
+    Loading,
+    /// The matching chapters, and for each main verse where its counterparts are.
+    Ready {
+        chapters: Vec<Arc<Chapter>>,
+        rows: Vec<Vec<VersePos>>,
+    },
+    /// The translation does not contain this book.
+    Missing,
+    Failed,
+}
+
+impl Side {
+    /// Verses matching the main verse at `index`, with their chapter numbers.
+    pub fn verses(&self, index: usize) -> Vec<(u16, &Verse)> {
+        let SideText::Ready { chapters, rows } = &self.text else {
+            return Vec::new();
+        };
+        rows.get(index)
+            .into_iter()
+            .flatten()
+            .map(|(c, v)| (chapters[*c].number, &chapters[*c].verses[*v]))
+            .collect()
+    }
+}
+
+/// Something laid over the page. Only one is open at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Passages,
+    Translations,
+    Appearance,
+    Search,
+    Saved,
+    VespersSettings,
+}
+
+/// Where the reader is in tonight's office.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfficePlace {
+    pub step: usize,
+    /// Which of the step's chapters or prayers is open.
+    pub page: usize,
 }
 
 /// Active exercise state for the currently practiced memorization item.
@@ -62,8 +117,25 @@ pub struct ActivePracticeState {
 pub struct AppState {
     pub bible_repo: DynamicBibleRepository,
     pub current: PassageRef,
-    pub current_chapter_data: Option<Chapter>,
+    pub current_chapter_data: Option<Arc<Chapter>>,
     pub chapter_loading: bool,
+    /// Set when the chapter could not be loaded.
+    pub chapter_error: Option<String>,
+
+    /// Translations picked to read alongside, and what they say here.
+    pub parallels: Vec<TranslationInfo>,
+    pub parallel_on: bool,
+    /// `None` until chosen, which lets each screen size use its best default.
+    pub parallel_mode: Option<ParallelMode>,
+    pub sides: Vec<Side>,
+
+    pub overlay: Option<Overlay>,
+
+    pub vespers: Vespers,
+    /// Set while the office is being prayed.
+    pub office_place: Option<OfficePlace>,
+    /// Where to return to after the office's readings.
+    pub resume_passage: Option<PassageRef>,
 
     pub active_tab: AppTab,
     pub sidebar_open: bool,
@@ -73,21 +145,12 @@ pub struct AppState {
     pub theme_mode: ThemeMode,
     pub theme: Theme,
     pub typography: TypographySettings,
-    pub typography_popover_open: bool,
 
     // Study tools (highlights, notes, bookmarks, history)
     pub study: StudyStore,
     pub note_editor_open: bool,
-    pub note_draft: String,
 
-    // Quick search modal
-    pub search_open: bool,
-    pub search_query: String,
-
-    // Dynamic translation & material library modal
-    pub library_open: bool,
-    pub library_filter: LanguageFilter,
-    pub library_query: String,
+    // Translation catalog
     pub catalog_translations: Vec<TranslationInfo>,
     pub library_refreshing: bool,
     pub library_status: Option<String>,
@@ -117,14 +180,12 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         let bible_repo = DynamicBibleRepository::new(SourceConfig::default());
-        let first_book = bible_repo
-            .books()
-            .first()
-            .map(|b| b.id.clone())
-            .unwrap_or_else(|| "GEN".into());
-
-        let current = PassageRef::chapter(first_book.clone(), 1);
-        let current_chapter_data = bible_repo.chapter(&current.book_id, current.chapter);
+        let prefs = Prefs::load();
+        let current = prefs
+            .passage
+            .clone()
+            .map(|p| PassageRef::chapter(p.book_id, p.chapter))
+            .unwrap_or_else(|| PassageRef::chapter("GEN", 1));
 
         let catalog_translations = bundled::bundled_library()
             .iter()
@@ -170,25 +231,27 @@ impl AppState {
 
         Self {
             bible_repo,
+            expanded_book_id: Some(current.book_id.clone()),
             current,
-            current_chapter_data,
-            chapter_loading: false,
+            current_chapter_data: None,
+            chapter_loading: true,
+            chapter_error: None,
+            parallels: prefs.parallels,
+            parallel_on: prefs.parallel_on,
+            parallel_mode: prefs.parallel_mode,
+            sides: Vec::new(),
+            overlay: None,
+            vespers: Vespers::load(),
+            office_place: None,
+            resume_passage: None,
             active_tab: AppTab::Read,
             sidebar_open: false,
             sidebar_tab: SidebarTab::Books,
-            expanded_book_id: Some(first_book),
-            theme_mode: ThemeMode::Light,
-            theme: Theme::light(),
-            typography: TypographySettings::default(),
-            typography_popover_open: false,
+            theme_mode: prefs.theme,
+            theme: prefs.theme.theme(),
+            typography: prefs.typography,
             study,
             note_editor_open: false,
-            note_draft: String::new(),
-            search_open: false,
-            search_query: String::new(),
-            library_open: false,
-            library_filter: LanguageFilter::All,
-            library_query: String::new(),
             catalog_translations,
             library_refreshing: false,
             library_status: None,
@@ -219,7 +282,7 @@ impl AppState {
     }
 
     pub fn current_chapter(&self) -> Option<&Chapter> {
-        self.current_chapter_data.as_ref()
+        self.current_chapter_data.as_deref()
     }
 
     pub fn cycle_theme(&mut self) {
@@ -236,63 +299,78 @@ impl AppState {
         self.sidebar_open = !self.sidebar_open;
     }
 
+    /// Points the reader at a passage. Returns whether the chapter changed,
+    /// in which case the caller loads it.
     pub fn navigate_to(&mut self, passage: PassageRef) -> bool {
-        let normalized_book = passage.book_id.trim().to_uppercase();
-        let chapter_num = self
-            .bible_repo
-            .book_by_id(&normalized_book)
-            .map(|b| passage.chapter.clamp(1, b.chapter_count.max(1)))
-            .unwrap_or_else(|| passage.chapter.max(1));
-
-        let target = PassageRef {
-            book_id: normalized_book.clone(),
-            chapter: chapter_num,
-            verse: passage.verse,
-            verse_end: passage.verse_end,
+        let book_id = passage.book_id.trim().to_uppercase();
+        let book = self.bible_repo.book_by_id(&book_id);
+        let chapter = match book {
+            Some(b) => passage.chapter.clamp(1, b.chapter_count.max(1)),
+            None => passage.chapter.max(1),
         };
-
-        let chapter_changed =
-            self.current.book_id != target.book_id || self.current.chapter != target.chapter;
+        let book_name = book.map_or_else(|| book_id.clone(), |b| b.name.clone());
+        let target = PassageRef {
+            book_id: book_id.clone(),
+            chapter,
+            ..passage
+        };
+        let changed = self.current.book_id != target.book_id || self.current.chapter != chapter;
 
         self.current = target.clone();
-        self.expanded_book_id = Some(normalized_book.clone());
+        self.expanded_book_id = Some(book_id);
         self.note_editor_open = false;
-        self.active_tab = AppTab::Read;
-
-        let book_name = self
-            .bible_repo
-            .book_by_id(&normalized_book)
-            .map(|b| b.name.clone())
-            .unwrap_or_else(|| normalized_book.clone());
         self.study.record_history(target, book_name);
         let _ = self.study.save();
-
-        if chapter_changed {
+        if changed {
             self.loaded_commentary = None;
             self.commentary_error = None;
-            // Try local/instant chapter load first
-            let tid = self.bible_repo.translation().id.clone();
-            if let Some(ch) = self.bible_repo.source().load_chapter_local(
-                &tid,
-                &self.current.book_id,
-                self.current.chapter,
-            ) {
-                self.current_chapter_data = Some(ch);
-                self.chapter_loading = false;
-                return false; // no remote fetch needed
-            }
-            self.chapter_loading = true;
-            return true; // caller should fetch chapter on background thread
         }
-        false
+        changed
     }
 
-    pub fn select_book(&mut self, book_id: &str) -> bool {
-        self.navigate_to(PassageRef::chapter(book_id, 1))
+    /// The chapter `step` places away, crossing into neighbouring books.
+    pub fn neighbour(&self, step: i32) -> Option<PassageRef> {
+        let books = self.bible_repo.books();
+        let at = books
+            .iter()
+            .position(|b| b.id.eq_ignore_ascii_case(&self.current.book_id))?;
+        let chapter = self.current.chapter;
+        if step > 0 {
+            if chapter < books[at].chapter_count {
+                return Some(PassageRef::chapter(books[at].id.clone(), chapter + 1));
+            }
+            let next = books.get(at + 1)?;
+            Some(PassageRef::chapter(next.id.clone(), 1))
+        } else {
+            if chapter > 1 {
+                return Some(PassageRef::chapter(books[at].id.clone(), chapter - 1));
+            }
+            let previous = books.get(at.checked_sub(1)?)?;
+            Some(PassageRef::chapter(previous.id.clone(), previous.chapter_count.max(1)))
+        }
     }
 
-    pub fn select_chapter(&mut self, book_id: &str, chapter: u16) -> bool {
-        self.navigate_to(PassageRef::chapter(book_id, chapter))
+    pub fn prefs(&self) -> Prefs {
+        Prefs {
+            theme: self.theme_mode,
+            typography: self.typography,
+            translation: Some(self.current_translation().clone()),
+            parallels: self.parallels.clone(),
+            parallel_on: self.parallel_on,
+            parallel_mode: self.parallel_mode,
+            // Readings of the office are a detour, not the reader's place.
+            passage: Some(self.resume_passage.clone().unwrap_or_else(|| self.current.clone())),
+        }
+    }
+
+    /// Whether a second translation is on screen right now.
+    pub fn is_parallel(&self) -> bool {
+        self.parallel_on && !self.parallels.is_empty()
+    }
+
+    /// Memory items waiting for review.
+    pub fn due_count(&self) -> usize {
+        self.memorize_data.deck.due_count(Utc::now())
     }
 
     pub fn select_verse(&mut self, verse: Option<u16>, extend_range: bool) {
@@ -320,48 +398,6 @@ impl AppState {
                 self.current.verse_end = None;
             }
         }
-    }
-
-    /// Navigate to the next chapter (or first chapter of the next book).
-    /// Returns `Some(needs_network)` if navigation happened.
-    pub fn next_chapter(&mut self) -> Option<bool> {
-        let books = self.bible_repo.books();
-        let idx = books
-            .iter()
-            .position(|b| b.id.eq_ignore_ascii_case(&self.current.book_id))?;
-
-        if self.current.chapter < books[idx].chapter_count {
-            let next_ref = PassageRef::chapter(books[idx].id.clone(), self.current.chapter + 1);
-            return Some(self.navigate_to(next_ref));
-        }
-
-        if idx + 1 < books.len() {
-            let next_ref = PassageRef::chapter(books[idx + 1].id.clone(), 1);
-            return Some(self.navigate_to(next_ref));
-        }
-
-        None
-    }
-
-    /// Navigate to the previous chapter (or last chapter of the previous book).
-    pub fn prev_chapter(&mut self) -> Option<bool> {
-        let books = self.bible_repo.books();
-        let idx = books
-            .iter()
-            .position(|b| b.id.eq_ignore_ascii_case(&self.current.book_id))?;
-
-        if self.current.chapter > 1 {
-            let prev_ref = PassageRef::chapter(books[idx].id.clone(), self.current.chapter - 1);
-            return Some(self.navigate_to(prev_ref));
-        }
-
-        if idx > 0 {
-            let prev_book = &books[idx - 1];
-            let prev_ref = PassageRef::chapter(prev_book.id.clone(), prev_book.chapter_count.max(1));
-            return Some(self.navigate_to(prev_ref));
-        }
-
-        None
     }
 
     /// Collects the text of the currently selected verse or verse range.
@@ -460,7 +496,7 @@ impl AppState {
         self.init_practice_from_session(session);
     }
 
-    fn init_practice_from_session(&mut self, session: ActiveSession) {
+    pub fn init_practice_from_session(&mut self, session: ActiveSession) {
         let stage = session
             .current()
             .and_then(|k| self.memorize_data.deck.get(k))
@@ -756,22 +792,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn navigation_moves_between_books() {
+    fn neighbours_cross_into_other_books() {
         let mut state = AppState::new();
-        assert_eq!(state.current.book_id, "GEN");
-        assert!(state.prev_chapter().is_none());
-
-        assert!(state.next_chapter().is_some());
-        assert_eq!(state.current.chapter, 2);
-
-        assert!(state.prev_chapter().is_some());
-        assert_eq!(state.current.chapter, 1);
+        state.current = PassageRef::chapter("GEN", 1);
+        assert_eq!(state.neighbour(-1), None);
+        assert_eq!(state.neighbour(1), Some(PassageRef::chapter("GEN", 2)));
+        state.current = PassageRef::chapter("GEN", 50);
+        assert_eq!(state.neighbour(1), Some(PassageRef::chapter("EXO", 1)));
+        state.current = PassageRef::chapter("EXO", 1);
+        assert_eq!(state.neighbour(-1), Some(PassageRef::chapter("GEN", 50)));
+        state.current = PassageRef::chapter("REV", 22);
+        assert_eq!(state.neighbour(1), None);
     }
 
     #[test]
     fn theme_cycles_across_light_dark_sepia() {
         let mut state = AppState::new();
-        assert_eq!(state.theme_mode, ThemeMode::Light);
+        state.set_theme_mode(ThemeMode::Light);
         state.cycle_theme();
         assert_eq!(state.theme_mode, ThemeMode::Sepia);
         state.cycle_theme();

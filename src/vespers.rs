@@ -235,6 +235,16 @@ impl Settings {
         }
     }
 
+    /// Adds or removes a prayer; the last one stays.
+    pub fn toggle_prayer(&mut self, id: &str) {
+        if !self.prayers.iter().any(|p| p == id) {
+            self.prayers.push(id.to_string());
+        } else if self.prayers.len() > 1 {
+            self.prayers.retain(|p| p != id);
+        }
+        self.prayers_per_day = self.prayers_per_day.min(self.prayers.len() as u32);
+    }
+
     /// Moves a part one place earlier or later.
     pub fn move_part(&mut self, part: Part, later: bool) {
         let Some(at) = self.parts.iter().position(|p| *p == part) else {

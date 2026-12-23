@@ -20,6 +20,8 @@ if [ "$profile" = web ] && command -v wasm-opt >/dev/null; then
 fi
 
 cp -R web/fonts "$out/fonts"
+mkdir "$out/paintings"
+cp assets/paintings/*.webp "$out/paintings/"
 cp web/manifest.webmanifest web/icon-*.png "$out/"
 cp assets/logo.svg "$out/"
 cp -R docs/. "$out/about/"

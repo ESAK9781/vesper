@@ -22,9 +22,20 @@ impl fmt::Display for Testament {
 /// Top-level application tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum AppTab {
+    Vespers,
     #[default]
     Read,
     Memorize,
+}
+
+impl AppTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            AppTab::Vespers => "Vespers",
+            AppTab::Read => "Read",
+            AppTab::Memorize => "Memorize",
+        }
+    }
 }
 
 /// Canonical ISO 639-3 / short language tag helper for multilingual Bible & memorization.

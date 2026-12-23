@@ -110,7 +110,7 @@ impl ReaderFont {
 
     /// (label, installed family). macOS uses its own book faces. The web build
     /// ships an open counterpart for each, since a page cannot rely on them.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(target_os = "macos")]
     fn face(self) -> (&'static str, &'static str) {
         match self {
             ReaderFont::IowanOldStyle => ("Iowan", "Iowan Old Style"),
@@ -121,7 +121,7 @@ impl ReaderFont {
         }
     }
 
-    #[cfg(target_family = "wasm")]
+    #[cfg(not(target_os = "macos"))]
     fn face(self) -> (&'static str, &'static str) {
         match self {
             ReaderFont::IowanOldStyle => ("Garamond", "EB Garamond"),
@@ -134,7 +134,7 @@ impl ReaderFont {
 }
 
 /// Serif used for the wordmark and headings outside the reader.
-pub const DISPLAY_FONT: &str = if cfg!(target_family = "wasm") {
+pub const DISPLAY_FONT: &str = if cfg!(not(target_os = "macos")) {
     "EB Garamond"
 } else {
     "Iowan Old Style"
@@ -317,6 +317,11 @@ impl Theme {
             hl_rose: rgb(0xEED2D2).into(),
             hl_lavender: rgb(0xDFD4EB).into(),
         }
+    }
+
+    /// Text on a rubric-coloured button.
+    pub fn on_rubric(self) -> Hsla {
+        rgb(0xFBF6EC).into()
     }
 
     pub fn highlight_bg(self, color: HighlightColor) -> Hsla {

@@ -1,3 +1,4 @@
+use crate::ui::kit::{ButtonLook, Icon, icon};
 use crate::theme::Theme;
 use crate::ui::animation::AnimatedValue;
 use gpui::{App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px};
@@ -171,7 +172,8 @@ pub fn render_commentary_panel(
     }
 
     let inner = div()
-        .w(px(COMMENTARY_PANEL_OPEN_WIDTH))
+        // Keeps its width while the panel slides open.
+        .w(px(COMMENTARY_PANEL_OPEN_WIDTH.max(clamped_width)))
         .h_full()
         .flex()
         .flex_col()
@@ -249,20 +251,20 @@ fn render_panel_header(
                                 .py(px(2.0))
                                 .rounded(px(999.0))
                                 .bg(if has_reference {
-                                    theme.bg_accent_soft
+                                    theme.rubric_soft
                                 } else {
                                     theme.bg_surface
                                 })
                                 .border_1()
                                 .border_color(if has_reference {
-                                    theme.accent
+                                    theme.rubric
                                 } else {
                                     theme.border
                                 })
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if has_reference {
-                                    theme.accent
+                                    theme.rubric
                                 } else {
                                     theme.text_muted
                                 })
@@ -283,25 +285,25 @@ fn render_panel_header(
                                 .rounded(px(6.0))
                                 .border_1()
                                 .border_color(if view.settings_open {
-                                    theme.accent
+                                    theme.rubric
                                 } else {
                                     theme.border
                                 })
                                 .bg(if view.settings_open {
-                                    theme.bg_accent_soft
+                                    theme.rubric_soft
                                 } else {
                                     theme.bg_surface
                                 })
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if view.settings_open {
-                                    theme.accent
+                                    theme.rubric
                                 } else {
                                     theme.text_secondary
                                 })
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
-                                .child("⚙");
+                                .child(icon(Icon::Settings, 18.0, theme.text_secondary));
                             if let Some(cb) = on_toggle_settings {
                                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
                             }
@@ -321,7 +323,7 @@ fn render_panel_header(
                                 .text_color(theme.text_secondary)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
-                                .child("×");
+                                .child(icon(Icon::Close, 18.0, theme.text_secondary));
                             if let Some(cb) = on_close {
                                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
                             }
@@ -678,7 +680,7 @@ fn render_loading_state(theme: Theme) -> impl IntoElement {
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.accent)
+                .text_color(theme.rubric)
                 .child("Loading commentary…"),
         )
         .child(
@@ -756,7 +758,7 @@ fn render_offline_or_empty_state(
                 .child(
                     div()
                         .text_sm()
-                        .text_color(theme.accent)
+                        .text_color(theme.rubric)
                         .child("❦"),
                 )
                 .child(
@@ -782,13 +784,8 @@ fn render_offline_or_empty_state(
                 .px(px(12.0))
                 .py(px(6.0))
                 .rounded(px(6.0))
-                .bg(theme.rubric_soft)
-                .border_1()
-                .border_color(theme.rubric)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.rubric)
-                .cursor_pointer()
+                .text_size(px(15.0))
+                .primary_look(theme)
                 .child("Browse & Enable Commentaries");
             if let Some(cb) = on_open_settings {
                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
@@ -806,13 +803,8 @@ fn render_offline_or_empty_state(
                             .px(px(10.0))
                             .py(px(5.0))
                             .rounded(px(6.0))
-                            .bg(theme.bg_accent_soft)
-                            .border_1()
-                            .border_color(theme.accent)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.accent)
-                            .cursor_pointer()
+                            .text_size(px(15.0))
+                            .quiet_look(theme)
                             .on_click(move |_event, window, cx| cb(window, cx))
                             .child("Try Again"),
                     ),
@@ -911,7 +903,7 @@ fn render_commentary_card(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.accent)
+                            .text_color(theme.rubric)
                             .child(link_label),
                     )
                 }),

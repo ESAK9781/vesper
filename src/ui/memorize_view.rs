@@ -1,8 +1,9 @@
-use crate::theme::{Theme, ThemeMode};
+use crate::ui::kit::ButtonLook;
+use crate::theme::Theme;
 use crate::ui::ornaments::{render_corner_rinceaux, render_foliate_divider};
 use gpui::{
     App, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*, px, relative, rgb,
+    prelude::*, px, relative,
 };
 use std::rc::Rc;
 
@@ -82,6 +83,7 @@ pub struct PrayerCatalogItemView {
 /// Decoupled view model for the Memorize tab dashboard and Common Prayers Picker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemorizeDashboardView {
+    pub phone: bool,
     pub daily_due_count: usize,
     pub daily_completed_count: usize,
     pub streak_days: u32,
@@ -98,6 +100,7 @@ pub struct MemorizeDashboardView {
 impl Default for MemorizeDashboardView {
     fn default() -> Self {
         Self {
+            phone: false,
             daily_due_count: 0,
             daily_completed_count: 0,
             streak_days: 0,
@@ -150,6 +153,7 @@ impl MemorizeDashboardView {
     /// Sample dashboard data useful for standalone previews and tests.
     pub fn sample() -> Self {
         Self {
+            phone: false,
             daily_due_count: 3,
             daily_completed_count: 5,
             streak_days: 12,
@@ -322,8 +326,8 @@ pub fn render_memorize_dashboard(
                         .w_full()
                         .max_w(px(860.0))
                         .mx_auto()
-                        .py(px(32.0))
-                        .px(px(28.0))
+                        .py(px(if view.phone { 18.0 } else { 32.0 }))
+                        .px(px(if view.phone { 16.0 } else { 28.0 }))
                         .flex()
                         .flex_col()
                         .gap(px(20.0))
@@ -353,11 +357,10 @@ fn render_top_cards(
     div()
         .w_full()
         .flex()
-        .flex_row()
-        .flex_wrap()
+        .map(|d| if view.phone { d.flex_col() } else { d.flex_row() })
         .gap(px(16.0))
         .child(render_daily_hero_card(view, theme, callbacks))
-        .child(render_freeplay_card(theme, callbacks))
+        .child(render_freeplay_card(view.phone, theme, callbacks))
 }
 
 fn render_daily_hero_card(
@@ -384,27 +387,25 @@ fn render_daily_hero_card(
             format!("{due} items ready for today")
         }
     } else if is_complete {
-        "Daily Goal Complete".to_string()
+        "Done for today".to_string()
     } else {
-        "Start Your Daily Rhythm".to_string()
+        "Learn it by heart".to_string()
     };
 
     let subtitle = if has_due {
-        "Interleaved verses and prayers across languages, scheduled by spaced repetition."
+        "Verses and prayers come back just before you would forget them."
     } else if is_complete {
-        "You finished every scheduled review today. Keep momentum going in Freeplay anytime."
+        "Every review is finished. You can still practise anything you like."
     } else {
-        "Add verses while reading or pick a common prayer below to begin spaced-repetition practice."
+        "Tap a verse while reading and choose Memorize, or add a prayer below."
     };
 
     let cta_label = if has_due {
-        "Start Daily Session"
+        "Start"
     } else {
-        "Daily Complete — Launch Freeplay"
+        "Keep practising"
     };
 
-    let cta_bg = if has_due { theme.accent } else { theme.success };
-    let cta_fg = solid_button_fg(theme);
     let cta_cb = if has_due {
         callbacks.on_start_daily.clone()
     } else {
@@ -418,8 +419,8 @@ fn render_daily_hero_card(
         .relative()
         .overflow_hidden()
         .flex_1()
-        .min_w(px(360.0))
-        .p(px(24.0))
+        .min_w(px(if view.phone { 0.0 } else { 360.0 }))
+        .p(px(if view.phone { 20.0 } else { 24.0 }))
         .rounded(px(10.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -451,24 +452,26 @@ fn render_daily_hero_card(
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
-                                .child("DAILY INTERLEAVED SESSION"),
+                                .text_color(theme.rubric)
+                                .child("Today"),
                         )
-                        .child(
+                        .when(view.streak_days > 0, |d| {
+                            d.child(
                             div()
                                 .px(px(10.0))
                                 .py(px(3.0))
                                 .rounded_full()
-                                .bg(theme.bg_accent_soft)
+                                .bg(theme.rubric_soft)
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
+                                .text_color(theme.rubric)
                                 .child(if view.streak_days == 1 {
                                     "1 day streak".to_string()
                                 } else {
                                     format!("{} day streak", view.streak_days)
                                 }),
-                        ),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -528,7 +531,7 @@ fn render_daily_hero_card(
                                 .bg(if is_complete {
                                     theme.success
                                 } else {
-                                    theme.accent
+                                    theme.rubric
                                 }),
                         ),
                 ),
@@ -544,12 +547,8 @@ fn render_daily_hero_card(
                         .px(px(16.0))
                         .py(px(9.0))
                         .rounded(px(8.0))
-                        .bg(cta_bg)
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cta_fg)
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .primary_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &cta_cb {
                                 cb(window, cx);
@@ -561,13 +560,14 @@ fn render_daily_hero_card(
 }
 
 fn render_freeplay_card(
+    phone: bool,
     theme: Theme,
     callbacks: &MemorizeDashboardCallbacks,
 ) -> impl IntoElement {
     let on_freeplay = callbacks.on_start_freeplay.clone();
 
     div()
-        .w(px(276.0))
+        .map(|d| if phone { d.w_full() } else { d.w(px(276.0)) })
         .p(px(22.0))
         .rounded(px(12.0))
         .bg(theme.bg_surface)
@@ -587,21 +587,21 @@ fn render_freeplay_card(
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
-                        .child("OPEN PRACTICE"),
+                        .child("Any time"),
                 )
                 .child(
                     div()
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
-                        .child("Freeplay"),
+                        .child("Free practice"),
                 )
                 .child(
                     div()
                         .text_sm()
                         .line_height(px(20.0))
                         .text_color(theme.text_secondary)
-                        .child("Drill any verse, prayer, or mixed language queue anytime—no schedule limits."),
+                        .child("Go through your deck in any order, without changing the schedule."),
                 )
                 .child(
                     div()
@@ -619,21 +619,17 @@ fn render_freeplay_card(
                 .id("memorize-start-freeplay-btn")
                 .px(px(14.0))
                 .py(px(9.0))
+                .flex()
+                .justify_center()
                 .rounded(px(8.0))
-                .bg(theme.bg_accent_soft)
-                .border_1()
-                .border_color(theme.border)
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.accent)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .text_size(px(15.0))
+                .quiet_look(theme)
                 .on_click(move |_event, window, cx| {
                     if let Some(cb) = &on_freeplay {
                         cb(window, cx);
                     }
                 })
-                .child("Launch Freeplay →"),
+                .child("Practise freely"),
         )
 }
 
@@ -699,14 +695,8 @@ fn render_deck_section(
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(8.0))
-                                .bg(theme.bg_accent_soft)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_open_picker {
                                         cb(true, window, cx);
@@ -720,14 +710,8 @@ fn render_deck_section(
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(8.0))
-                                .bg(theme.bg_surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_new_custom {
                                         cb(window, cx);
@@ -779,9 +763,9 @@ fn render_filter_bar(
                 .text_xs()
                 .cursor_pointer()
                 .when(is_active, |d| {
-                    d.bg(theme.bg_accent_soft)
-                        .border_color(theme.accent)
-                        .text_color(theme.accent)
+                    d.bg(theme.rubric_soft)
+                        .border_color(theme.rubric)
+                        .text_color(theme.rubric)
                         .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!is_active, |d| {
@@ -871,10 +855,10 @@ fn render_deck_card(
                         .px(px(9.0))
                         .py(px(3.0))
                         .rounded_full()
-                        .bg(theme.bg_accent_soft)
+                        .bg(theme.rubric_soft)
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.accent)
+                        .text_color(theme.rubric)
                         .child(card.stage_label.clone()),
                 ),
         )
@@ -915,7 +899,7 @@ fn render_deck_card(
                                         .bg(if mastery >= 0.85 {
                                             theme.success
                                         } else {
-                                            theme.accent
+                                            theme.rubric
                                         }),
                                 ),
                         )
@@ -937,12 +921,8 @@ fn render_deck_card(
                                 .px(px(12.0))
                                 .py(px(5.0))
                                 .rounded(px(6.0))
-                                .bg(theme.bg_accent_soft)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_practice {
                                         cb(practice_id.clone(), window, cx);
@@ -956,14 +936,8 @@ fn render_deck_card(
                                 .px(px(10.0))
                                 .py(px(5.0))
                                 .rounded(px(6.0))
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .cursor_pointer()
-                                .hover(move |s| {
-                                    s.bg(theme.bg_surface_hover).text_color(theme.danger)
-                                })
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_remove {
                                         cb(remove_id.clone(), window, cx);
@@ -1019,12 +993,8 @@ fn render_empty_deck_state(
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded(px(8.0))
-                .bg(theme.bg_accent_soft)
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.accent)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .text_size(px(15.0))
+                .primary_look(theme)
                 .on_click(move |_event, window, cx| {
                     if let Some(cb) = &on_open_picker {
                         cb(true, window, cx);
@@ -1066,7 +1036,7 @@ fn render_prayer_picker_modal(
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.0))
+        .p(px(if view.phone { 12.0 } else { 24.0 }))
         .on_click(move |_event, window, cx| {
             if let Some(cb) = &on_close_backdrop {
                 cb(false, window, cx);
@@ -1094,13 +1064,15 @@ fn render_prayer_picker_modal(
                         .py(px(16.0))
                         .border_b_1()
                         .border_color(theme.border)
-                        .bg(theme.bg_header)
+                        .rounded_t(px(13.0))
                         .flex()
                         .items_start()
                         .justify_between()
                         .gap(px(12.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.0))
@@ -1115,7 +1087,7 @@ fn render_prayer_picker_modal(
                                     div()
                                         .text_xs()
                                         .text_color(theme.text_secondary)
-                                        .child("Add classic prayers in English, German, or Latin. Each language tracks mastery separately."),
+                                        .child("In English, German and Latin. Each is learned separately."),
                                 ),
                         )
                         .child(
@@ -1171,9 +1143,9 @@ fn render_prayer_picker_modal(
                                 .text_xs()
                                 .cursor_pointer()
                                 .when(is_active, |d| {
-                                    d.bg(theme.bg_accent_soft)
-                                        .border_color(theme.accent)
-                                        .text_color(theme.accent)
+                                    d.bg(theme.rubric_soft)
+                                        .border_color(theme.rubric)
+                                        .text_color(theme.rubric)
                                         .font_weight(FontWeight::SEMIBOLD)
                                 })
                                 .when(!is_active, |d| {
@@ -1210,7 +1182,7 @@ fn render_prayer_picker_modal(
                         .py(px(12.0))
                         .border_t_1()
                         .border_color(theme.border)
-                        .bg(theme.bg_header)
+                        .gap(px(10.0))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -1218,7 +1190,8 @@ fn render_prayer_picker_modal(
                             div()
                                 .text_xs()
                                 .text_color(theme.text_muted)
-                                .child("Looking for another prayer or creed?"),
+                                .min_w_0()
+                                .child("Another prayer or creed?"),
                         )
                         .child(
                             div()
@@ -1226,20 +1199,14 @@ fn render_prayer_picker_modal(
                                 .px(px(12.0))
                                 .py(px(6.0))
                                 .rounded(px(6.0))
-                                .bg(theme.bg_surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_new_custom {
                                         cb(window, cx);
                                     }
                                 })
-                                .child("+ New Custom Prayer"),
+                                .child("Write your own"),
                         ),
                 ),
         )
@@ -1310,12 +1277,8 @@ fn render_prayer_catalog_row(
                 .px(px(12.0))
                 .py(px(6.0))
                 .rounded(px(6.0))
-                .bg(theme.accent)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(solid_button_fg(theme))
-                .cursor_pointer()
-                .hover(move |s| s.opacity(0.9))
+                .text_size(px(15.0))
+                .primary_look(theme)
                 .on_click(move |_event, window, cx| {
                     if let Some(cb) = &on_add {
                         cb(prayer_id.clone(), window, cx);
@@ -1333,7 +1296,7 @@ pub fn render_language_badge(badge: &str, theme: Theme) -> impl IntoElement {
         "EN" => (theme.hl_sky, theme.text_primary),
         "DE" => (theme.hl_gold, theme.text_primary),
         "LA" => (theme.hl_lavender, theme.text_primary),
-        _ => (theme.bg_accent_soft, theme.accent),
+        _ => (theme.rubric_soft, theme.rubric),
     };
 
     div()
@@ -1348,13 +1311,6 @@ pub fn render_language_badge(badge: &str, theme: Theme) -> impl IntoElement {
 }
 
 /// Accessible foreground text color for solid accent/success buttons across all 3 themes.
-pub(crate) fn solid_button_fg(theme: Theme) -> Hsla {
-    match theme.mode {
-        ThemeMode::Dark => rgb(0x161513).into(),
-        ThemeMode::Light | ThemeMode::Sepia => rgb(0xFAF8F5).into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

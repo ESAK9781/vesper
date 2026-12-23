@@ -1,5 +1,7 @@
+use crate::ui::kit::ButtonLook;
+use crate::theme::DISPLAY_FONT;
 use crate::theme::Theme;
-use crate::ui::memorize_view::{render_language_badge, solid_button_fg};
+use crate::ui::memorize_view::{render_language_badge};
 use gpui::{
     App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
     relative,
@@ -23,8 +25,8 @@ impl PracticeMode {
             PracticeMode::DailyInterleaved {
                 current_index,
                 total_items,
-            } => format!("Daily Interleaved · {current_index}/{total_items}"),
-            PracticeMode::Freeplay => "Freeplay".into(),
+            } => format!("{current_index} of {total_items}"),
+            PracticeMode::Freeplay => "Free practice".into(),
         }
     }
 }
@@ -51,10 +53,10 @@ impl PracticeStage {
     pub fn short_label(self) -> &'static str {
         match self {
             PracticeStage::Read => "Read",
-            PracticeStage::Cloze => "Cloze",
+            PracticeStage::Cloze => "Blanks",
             PracticeStage::PhraseOrder => "Phrases",
-            PracticeStage::FirstLetter => "1st Letters",
-            PracticeStage::ReferenceQuiz => "Ref Quiz",
+            PracticeStage::FirstLetter => "Letters",
+            PracticeStage::ReferenceQuiz => "Quiz",
         }
     }
 
@@ -237,6 +239,9 @@ pub enum SessionContentView {
 /// Top-level decoupled view model for an active memorization session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemorizeSessionView {
+    pub phone: bool,
+    /// Part of the evening office, which has its own header.
+    pub embedded: bool,
     pub mode: PracticeMode,
     /// Animated-ready session progress in `0.0..=1.0`.
     pub progress: f32,
@@ -251,6 +256,8 @@ impl MemorizeSessionView {
     /// Sample first-letter session useful for previews and unit tests.
     pub fn sample_first_letter() -> Self {
         Self {
+            phone: false,
+            embedded: false,
             mode: PracticeMode::DailyInterleaved {
                 current_index: 3,
                 total_items: 8,
@@ -346,6 +353,8 @@ pub struct MemorizeSessionCallbacks {
     pub on_rate_item: Option<Rc<dyn Fn(Sm2Rating, &mut Window, &mut App)>>,
     pub on_continue_freeplay: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     pub on_return_dashboard: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// A letter tapped on the on-screen keys.
+    pub on_letter: Option<Rc<dyn Fn(char, &mut Window, &mut App)>>,
 }
 
 impl MemorizeSessionCallbacks {
@@ -443,7 +452,9 @@ pub fn render_memorize_session(
         .flex_col()
         .bg(theme.bg_app)
         .text_color(theme.text_primary)
-        .child(render_focus_header(view, theme, callbacks))
+        .when(!view.embedded, |d| {
+            d.child(render_focus_header(view, theme, callbacks))
+        })
         .child(
             div()
                 .id("memorize-session-scroll")
@@ -456,8 +467,8 @@ pub fn render_memorize_session(
                         .w_full()
                         .max_w(px(680.0))
                         .mx_auto()
-                        .py(px(32.0))
-                        .px(px(24.0))
+                        .py(px(if view.phone { 18.0 } else { 32.0 }))
+                        .px(px(if view.phone { 14.0 } else { 24.0 }))
                         .flex()
                         .flex_col()
                         .gap(px(20.0))
@@ -493,6 +504,12 @@ pub fn render_memorize_session(
                         }),
                 ),
         )
+        // Within reach of the thumbs, however long the passage is.
+        .when(
+            view.phone
+                && matches!(&view.content, SessionContentView::FirstLetter(s) if !s.is_complete),
+            |d| d.child(render_letter_keys(theme, callbacks)),
+        )
 }
 
 fn render_focus_header(
@@ -519,6 +536,7 @@ fn render_focus_header(
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
+                .overflow_hidden()
                 .child(
                     div()
                         .flex()
@@ -530,30 +548,24 @@ fn render_focus_header(
                                 .px(px(10.0))
                                 .py(px(5.0))
                                 .rounded(px(6.0))
-                                .bg(theme.bg_surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_exit {
                                         cb(window, cx);
                                     }
                                 })
-                                .child("← Exit"),
+                                .child("Exit"),
                         )
                         .child(
                             div()
                                 .px(px(10.0))
                                 .py(px(4.0))
                                 .rounded_full()
-                                .bg(theme.bg_accent_soft)
+                                .bg(theme.rubric_soft)
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
+                                .text_color(theme.rubric)
                                 .child(view.mode.pill_label()),
                         ),
                 )
@@ -578,7 +590,7 @@ fn render_focus_header(
                 .h(px(3.0))
                 .bg(theme.bg_surface_hover)
                 .overflow_hidden()
-                .child(div().h_full().w(relative(progress)).bg(theme.accent)),
+                .child(div().h_full().w(relative(progress)).bg(theme.rubric)),
         )
 }
 
@@ -615,9 +627,9 @@ fn render_stage_indicator_bar(
                         .text_xs()
                         .cursor_pointer()
                         .when(is_active, |d| {
-                            d.bg(theme.bg_accent_soft)
-                                .border_color(theme.accent)
-                                .text_color(theme.accent)
+                            d.bg(theme.rubric_soft)
+                                .border_color(theme.rubric)
+                                .text_color(theme.rubric)
                                 .font_weight(FontWeight::SEMIBOLD)
                         })
                         .when(!is_active && is_done, |d| {
@@ -643,7 +655,7 @@ fn render_stage_indicator_bar(
                             stage.short_label().to_string()
                         }),
                 )
-                .when(idx + 1 < PracticeStage::ALL.len(), |d| {
+                .when(!view.phone && idx + 1 < PracticeStage::ALL.len(), |d| {
                     d.child(div().text_xs().text_color(theme.text_muted).child("→"))
                 })
         }))
@@ -658,7 +670,7 @@ fn render_read_stage(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -675,17 +687,18 @@ fn render_read_stage(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
-                        .child("STAGE 1 · READ & ABSORB"),
+                        .text_color(theme.rubric)
+                        .child("Read it slowly"),
                 )
                 .when_some(stage.translation_label.clone(), |d, label| {
-                    d.child(div().text_xs().text_color(theme.text_muted).child(label))
+                    d.child(div().min_w_0().truncate().text_xs().text_color(theme.text_muted).child(label))
                 }),
         )
         .child(
             div()
-                .text_xl()
-                .line_height(px(32.0))
+                .font_family(DISPLAY_FONT)
+                .text_size(px(21.0))
+                .line_height(px(33.0))
                 .text_color(theme.text_primary)
                 .child(stage.text.clone()),
         )
@@ -710,18 +723,14 @@ fn render_read_stage(
                         .px(px(16.0))
                         .py(px(9.0))
                         .rounded(px(8.0))
-                        .bg(theme.accent)
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(solid_button_fg(theme))
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .primary_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_next {
                                 cb(window, cx);
                             }
                         })
-                        .child("Next Stage →"),
+                        .child("Next"),
                 ),
         )
 }
@@ -736,7 +745,7 @@ fn render_cloze_stage(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -753,8 +762,8 @@ fn render_cloze_stage(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
-                        .child("STAGE 2 · FILL IN THE BLANKS"),
+                        .text_color(theme.rubric)
+                        .child("Fill in the blanks"),
                 )
                 .child(
                     div()
@@ -770,14 +779,16 @@ fn render_cloze_stage(
             div()
                 .text_xs()
                 .text_color(theme.text_secondary)
-                .child("Recall each hidden word in your mind, then click a blank pill to reveal and check it."),
+                .child("Recall each hidden word in your mind, then tap it to check."),
         )
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .font_family(DISPLAY_FONT)
+                .gap_x(px(6.0))
+                .gap_y(px(6.0))
                 .children(stage.tokens.iter().map(|token| {
                     if !token.is_blank {
                         div()
@@ -812,12 +823,12 @@ fn render_cloze_stage(
                             .px(px(12.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(theme.bg_accent_soft)
+                            .bg(theme.rubric_soft)
                             .border_1()
-                            .border_color(theme.accent)
+                            .border_color(theme.rubric)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.accent)
+                            .text_color(theme.rubric)
                             .cursor_pointer()
                             .hover(move |s| s.bg(theme.bg_surface_hover))
                             .on_click(move |_event, window, cx| {
@@ -844,14 +855,8 @@ fn render_cloze_stage(
                         .px(px(12.0))
                         .py(px(7.0))
                         .rounded(px(8.0))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_surface_hover))
+                        .text_size(px(15.0))
+                        .quiet_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_reveal_all {
                                 cb(window, cx);
@@ -866,25 +871,23 @@ fn render_cloze_stage(
                         .py(px(9.0))
                         .rounded(px(8.0))
                         .bg(if stage.all_revealed {
-                            theme.accent
+                            theme.rubric
                         } else {
-                            theme.bg_accent_soft
+                            theme.rubric_soft
                         })
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if stage.all_revealed {
-                            solid_button_fg(theme)
+                            theme.on_rubric()
                         } else {
-                            theme.accent
+                            theme.rubric
                         })
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .map(|d| if stage.all_revealed { d.primary_look(theme) } else { d.quiet_look(theme) })
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_next {
                                 cb(window, cx);
                             }
                         })
-                        .child("Continue →"),
+                        .child("Continue"),
                 ),
         )
 }
@@ -906,7 +909,7 @@ fn render_phrase_order_stage(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -923,7 +926,7 @@ fn render_phrase_order_stage(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
+                        .text_color(theme.rubric)
                         .child("STAGE 3 · PHRASE ORDER"),
                 )
                 .when_some(stage.is_correct, |d, ok| {
@@ -969,9 +972,9 @@ fn render_phrase_order_stage(
                                 .px(px(11.0))
                                 .py(px(6.0))
                                 .rounded(px(8.0))
-                                .bg(theme.bg_accent_soft)
+                                .bg(theme.rubric_soft)
                                 .border_1()
-                                .border_color(theme.accent)
+                                .border_color(theme.rubric)
                                 .text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
@@ -1009,7 +1012,7 @@ fn render_phrase_order_stage(
                                 .text_color(theme.text_primary)
                                 .cursor_pointer()
                                 .hover(move |s| {
-                                    s.bg(theme.bg_accent_soft).border_color(theme.accent)
+                                    s.bg(theme.rubric_soft).border_color(theme.rubric)
                                 })
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_select {
@@ -1039,14 +1042,8 @@ fn render_phrase_order_stage(
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(8.0))
-                                .bg(theme.bg_app)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_secondary)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_undo {
                                         cb(window, cx);
@@ -1060,14 +1057,8 @@ fn render_phrase_order_stage(
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(8.0))
-                                .bg(theme.bg_app)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_secondary)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .text_size(px(15.0))
+                                .quiet_look(theme)
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_reset {
                                         cb(window, cx);
@@ -1083,25 +1074,23 @@ fn render_phrase_order_stage(
                         .py(px(9.0))
                         .rounded(px(8.0))
                         .bg(if stage.is_complete {
-                            theme.accent
+                            theme.rubric
                         } else {
-                            theme.bg_accent_soft
+                            theme.rubric_soft
                         })
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if stage.is_complete {
-                            solid_button_fg(theme)
+                            theme.on_rubric()
                         } else {
-                            theme.accent
+                            theme.rubric
                         })
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .map(|d| if stage.is_complete { d.primary_look(theme) } else { d.quiet_look(theme) })
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_next {
                                 cb(window, cx);
                             }
                         })
-                        .child("Continue →"),
+                        .child("Continue"),
                 ),
         )
 }
@@ -1117,7 +1106,7 @@ fn render_first_letter_stage(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -1136,8 +1125,8 @@ fn render_first_letter_stage(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
-                        .child("STAGE 4 · FIRST-LETTER RECALL"),
+                        .text_color(theme.rubric)
+                        .child("First letters"),
                 )
                 .child(
                     div()
@@ -1185,7 +1174,7 @@ fn render_first_letter_stage(
                     theme.text_secondary
                 })
                 .child(if stage.last_input_error {
-                    "Not quite — try the first letter of the highlighted word, or click Peek Word."
+                    "Not quite. Try again, or peek at the word."
                 } else {
                     "Type the first letter of each word"
                 }),
@@ -1200,7 +1189,8 @@ fn render_first_letter_stage(
                 .flex()
                 .flex_wrap()
                 .items_baseline()
-                .gap_x(px(8.0))
+                .font_family(DISPLAY_FONT)
+                .gap_x(px(7.0))
                 .gap_y(px(10.0))
                 .children(stage.words.iter().map(|slot| {
                     if slot.is_revealed {
@@ -1227,16 +1217,16 @@ fn render_first_letter_stage(
                             .px(px(8.0))
                             .py(px(2.0))
                             .rounded(px(6.0))
-                            .bg(theme.bg_accent_soft)
+                            .bg(theme.rubric_soft)
                             .border_1()
                             .border_color(if stage.last_input_error {
                                 theme.danger
                             } else {
-                                theme.accent
+                                theme.rubric
                             })
                             .text_base()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
+                            .text_color(theme.rubric)
                             .child(format!(
                                 "{}{}{}",
                                 slot.leading_punct, placeholder, slot.trailing_punct
@@ -1270,20 +1260,14 @@ fn render_first_letter_stage(
                         .px(px(12.0))
                         .py(px(7.0))
                         .rounded(px(8.0))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_surface_hover))
+                        .text_size(px(15.0))
+                        .quiet_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_peek {
                                 cb(window, cx);
                             }
                         })
-                        .child("Peek Word"),
+                        .child("Peek"),
                 )
                 .child(
                     div()
@@ -1292,31 +1276,75 @@ fn render_first_letter_stage(
                         .py(px(9.0))
                         .rounded(px(8.0))
                         .bg(if stage.is_complete {
-                            theme.accent
+                            theme.rubric
                         } else {
-                            theme.bg_accent_soft
+                            theme.rubric_soft
                         })
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if stage.is_complete {
-                            solid_button_fg(theme)
+                            theme.on_rubric()
                         } else {
-                            theme.accent
+                            theme.rubric
                         })
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .map(|d| if stage.is_complete { d.primary_look(theme) } else { d.quiet_look(theme) })
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_next {
                                 cb(window, cx);
                             }
                         })
                         .child(if stage.is_complete {
-                            "Next Stage →"
+                            "Next"
                         } else {
-                            "Skip to Quiz →"
+                            "Skip"
                         }),
                 ),
         )
+}
+
+/// Letter keys for screens without a keyboard.
+fn render_letter_keys(theme: Theme, callbacks: &MemorizeSessionCallbacks) -> impl IntoElement {
+    div()
+        .w_full()
+        .px(px(6.0))
+        .py(px(10.0))
+        .bg(theme.bg_header)
+        .border_t_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .children(["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(|row| {
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .gap(px(4.0))
+                .children(row.chars().map(|letter| {
+                    let on_letter = callbacks.on_letter.clone();
+                    div()
+                        .id(("letter", letter as usize))
+                        .flex_1()
+                        .max_w(px(36.0))
+                        .h(px(46.0))
+                        .rounded(px(7.0))
+                        .bg(theme.bg_surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(19.0))
+                        .text_color(theme.text_primary)
+                        .cursor_pointer()
+                        .active(move |s| s.bg(theme.rubric_soft))
+                        .on_click(move |_, window, cx| {
+                            if let Some(cb) = &on_letter {
+                                cb(letter, window, cx);
+                            }
+                        })
+                        .child(letter.to_string())
+                }))
+        }))
 }
 
 fn render_reference_quiz_stage(
@@ -1328,7 +1356,7 @@ fn render_reference_quiz_stage(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -1345,7 +1373,7 @@ fn render_reference_quiz_stage(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
+                        .text_color(theme.rubric)
                         .child("STAGE 5 · REFERENCE QUIZ"),
                 )
                 .when_some(stage.selected_is_correct, |d, ok| {
@@ -1428,7 +1456,7 @@ fn render_reference_quiz_stage(
                         .when(!stage.answered, |d| {
                             d.cursor_pointer()
                                 .hover(move |s| {
-                                    s.bg(theme.bg_accent_soft).border_color(theme.accent)
+                                    s.bg(theme.rubric_soft).border_color(theme.rubric)
                                 })
                                 .on_click(move |_event, window, cx| {
                                     if let Some(cb) = &on_select {
@@ -1451,12 +1479,8 @@ fn render_reference_quiz_stage(
                             .px(px(16.0))
                             .py(px(9.0))
                             .rounded(px(8.0))
-                            .bg(theme.accent)
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid_button_fg(theme))
-                            .cursor_pointer()
-                            .hover(move |s| s.opacity(0.9))
+                            .text_size(px(15.0))
+                            .primary_look(theme)
                             .on_click(move |_event, window, cx| {
                                 if let Some(cb) = &on_next {
                                     cb(window, cx);
@@ -1479,7 +1503,7 @@ fn render_rating_card(
 
     div()
         .w_full()
-        .p(px(28.0))
+        .p(px(22.0))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -1496,7 +1520,7 @@ fn render_rating_card(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
+                        .text_color(theme.rubric)
                         .child("SPACED REPETITION RATING"),
                 )
                 .child(
@@ -1538,7 +1562,7 @@ fn render_rating_card(
                         Sm2Rating::Again => (theme.hl_rose, theme.danger, theme.danger),
                         Sm2Rating::Hard => (theme.hl_gold, theme.warning, theme.warning),
                         Sm2Rating::Good => (theme.hl_sage, theme.success, theme.success),
-                        Sm2Rating::Easy => (theme.hl_sky, theme.accent, theme.accent),
+                        Sm2Rating::Easy => (theme.hl_sky, theme.rubric, theme.rubric),
                     };
 
                     div()
@@ -1668,12 +1692,8 @@ fn render_session_complete_card(
                         .px(px(18.0))
                         .py(px(10.0))
                         .rounded(px(8.0))
-                        .bg(theme.accent)
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(solid_button_fg(theme))
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
+                        .text_size(px(15.0))
+                        .quiet_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_freeplay {
                                 cb(window, cx);
@@ -1687,14 +1707,8 @@ fn render_session_complete_card(
                         .px(px(16.0))
                         .py(px(10.0))
                         .rounded(px(8.0))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_surface_hover))
+                        .text_size(px(15.0))
+                        .primary_look(theme)
                         .on_click(move |_event, window, cx| {
                             if let Some(cb) = &on_dashboard {
                                 cb(window, cx);
@@ -1738,8 +1752,8 @@ mod tests {
             current_index: 3,
             total_items: 8,
         };
-        assert_eq!(daily.pill_label(), "Daily Interleaved · 3/8");
-        assert_eq!(PracticeMode::Freeplay.pill_label(), "Freeplay");
+        assert_eq!(daily.pill_label(), "3 of 8");
+        assert_eq!(PracticeMode::Freeplay.pill_label(), "Free practice");
     }
 
     #[test]
@@ -1748,8 +1762,8 @@ mod tests {
         for (i, stage) in PracticeStage::ALL.iter().enumerate() {
             assert_eq!(stage.index(), i);
         }
-        assert_eq!(PracticeStage::FirstLetter.short_label(), "1st Letters");
-        assert_eq!(PracticeStage::ReferenceQuiz.short_label(), "Ref Quiz");
+        assert_eq!(PracticeStage::FirstLetter.short_label(), "Letters");
+        assert_eq!(PracticeStage::ReferenceQuiz.short_label(), "Quiz");
     }
 
     #[test]

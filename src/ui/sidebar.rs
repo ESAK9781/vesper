@@ -1,10 +1,10 @@
-use crate::models::{Book, Testament};
+use crate::models::{Book, PassageRef, Testament};
 use crate::state::{AppState, SidebarTab};
 use crate::ui::BibleApp;
 use crate::ui::study_panels::{
     BookmarksListProps, NotesListProps, render_bookmarks_list, render_notes_list,
 };
-use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 use std::rc::Rc;
 
 pub const SIDEBAR_OPEN_WIDTH: f32 = 248.0;
@@ -24,48 +24,9 @@ pub fn render_sidebar(
     }
 
     let theme = state.theme;
-    let entity = cx.entity().clone();
-
     let body = match state.sidebar_tab {
         SidebarTab::Books => render_books_body(state, cx).into_any_element(),
-        SidebarTab::Bookmarks => {
-            let e_jump = entity.clone();
-            let e_remove = entity.clone();
-            render_bookmarks_list(BookmarksListProps {
-                theme,
-                bookmarks: &state.study.bookmarks,
-                on_select: Some(Rc::new(move |passage, _window, cx| {
-                    e_jump.update(cx, |app, cx| app.navigate_and_fetch(passage, cx));
-                })),
-                on_remove: Some(Rc::new(move |id, _window, cx| {
-                    e_remove.update(cx, |app, cx| {
-                        app.state.study.remove_bookmark(&id);
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    });
-                })),
-            })
-            .into_any_element()
-        }
-        SidebarTab::Notes => {
-            let e_jump = entity.clone();
-            let e_delete = entity.clone();
-            render_notes_list(NotesListProps {
-                theme,
-                notes: &state.study.notes,
-                on_select: Some(Rc::new(move |passage, _window, cx| {
-                    e_jump.update(cx, |app, cx| app.navigate_and_fetch(passage, cx));
-                })),
-                on_delete: Some(Rc::new(move |id, _window, cx| {
-                    e_delete.update(cx, |app, cx| {
-                        app.state.study.delete_note(&id);
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    });
-                })),
-            })
-            .into_any_element()
-        }
+        tab => saved_list(state, tab, cx),
     };
 
     let inner = div()
@@ -107,6 +68,58 @@ pub fn render_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(inner)
+}
+
+/// Bookmarks or notes, for the sidebar and the phone's Saved sheet.
+pub fn saved_list(state: &AppState, tab: SidebarTab, cx: &mut Context<BibleApp>) -> AnyElement {
+    let theme = state.theme;
+    let entity = cx.entity();
+    match tab {
+        SidebarTab::Bookmarks => {
+            let e_jump = entity.clone();
+            let e_remove = entity.clone();
+            render_bookmarks_list(BookmarksListProps {
+                theme,
+                bookmarks: &state.study.bookmarks,
+                on_select: Some(Rc::new(move |passage, window, cx| {
+                    e_jump.update(cx, |app, cx| {
+                        app.close_overlay(window, cx);
+                        app.go_to(passage, cx);
+                    });
+                })),
+                on_remove: Some(Rc::new(move |id, _window, cx| {
+                    e_remove.update(cx, |app, cx| {
+                        app.state.study.remove_bookmark(&id);
+                        let _ = app.state.study.save();
+                        cx.notify();
+                    });
+                })),
+            })
+            .into_any_element()
+        }
+        _ => {
+            let e_jump = entity.clone();
+            let e_delete = entity.clone();
+            render_notes_list(NotesListProps {
+                theme,
+                notes: &state.study.notes,
+                on_select: Some(Rc::new(move |passage, window, cx| {
+                    e_jump.update(cx, |app, cx| {
+                        app.close_overlay(window, cx);
+                        app.go_to(passage, cx);
+                    });
+                })),
+                on_delete: Some(Rc::new(move |id, _window, cx| {
+                    e_delete.update(cx, |app, cx| {
+                        app.state.study.delete_note(&id);
+                        let _ = app.state.study.save();
+                        cx.notify();
+                    });
+                })),
+            })
+            .into_any_element()
+        }
+    }
 }
 
 fn render_sidebar_tab(
@@ -247,7 +260,7 @@ fn render_section(
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
                         })
                         .on_click(cx.listener(move |app, _event, _window, cx| {
-                            app.select_book_and_fetch(&book_id, cx);
+                            app.expand_or_open_book(&book_id, cx);
                         }))
                         .child(book.name.clone())
                         .child(
@@ -299,7 +312,7 @@ fn render_section(
                                     })
                                     .on_click(move |_event, _window, cx| {
                                         entity.update(cx, |app, cx| {
-                                            app.select_chapter_and_fetch(&bid, ch_num, cx);
+                                            app.go_to(PassageRef::chapter(bid.clone(), ch_num), cx);
                                         });
                                     })
                                     .child(ch_num.to_string())

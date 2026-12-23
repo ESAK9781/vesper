@@ -1,388 +1,803 @@
-use crate::models::{Chapter, LanguageCode, PassageRef, Verse};
-use crate::state::AppState;
-use crate::theme::{ReaderFont, ReadingStyle, Theme, ThemeMode};
+//! The Scripture page. Only what is on screen is laid out, so the longest
+//! psalm scrolls as smoothly as the shortest.
+
+use crate::models::{Chapter, LanguageCode, PassageRef};
+use crate::parallel::ParallelMode;
+use crate::state::{AppState, SideText};
+use crate::theme::{ReadingStyle, Theme};
 use crate::ui::BibleApp;
-use crate::ui::ornaments::{drop_cap_ornaments, render_foliate_divider};
-use crate::ui::study_panels::{VerseActionBarProps, format_passage_ref, render_verse_action_bar};
-use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg};
+use crate::ui::flow::{Column, OnVerse, Type, VerseInk, blocks, paragraphs};
+use crate::ui::kit::{Icon, Layout, icon, icon_button, quiet_button};
+use crate::ui::ornaments::render_foliate_divider;
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ListAlignment, ListOffset,
+    ListState, ParentElement, ScrollEvent, SharedString, Styled, TouchPhase, Window, div, list,
+    prelude::*, px,
+};
+use std::ops::Range;
 use std::rc::Rc;
 
-/// Groups verses into natural literary paragraphs (preserving poetic lines for
-/// Psalms, Proverbs, Song of Solomon, and Lamentations).
-fn group_into_paragraphs<'a>(chapter: &'a Chapter) -> Vec<&'a [Verse]> {
-    let is_poetry = matches!(
-        chapter.book_id.to_uppercase().as_str(),
-        "PSA" | "PRO" | "SNG" | "LAM" | "JOB"
-    );
-    let chunk_size = if is_poetry { 3 } else { 4 };
-    if chapter.verses.is_empty() {
-        return Vec::new();
-    }
-    chapter.verses.chunks(chunk_size).collect()
+/// Width of the verse number column.
+const GUTTER: f32 = 30.0;
+
+/// How the page divides up the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrangement {
+    Paragraphs,
+    Verses,
+    /// Translations in columns.
+    Columns,
+    /// Each verse followed by its counterparts.
+    Interleaved,
 }
 
-/// Splits the very first verse of a chapter into:
-/// `(drop_cap_char, small_caps_lead_in, rest_of_text)` for Schuyler Treveris styling.
-fn split_drop_cap(text: &str) -> Option<(String, String, String)> {
-    let trimmed = text.trim_start();
-    // Skip a leading bracket/quote if present (e.g. Vulgate `[In principio...`)
-    let clean = trimmed.trim_start_matches(|c: char| matches!(c, '[' | '"' | '“' | '„' | '«'));
-    let mut chars = clean.chars();
-    let first = chars.next()?;
-    let remainder = chars.as_str();
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Item {
+    Masthead,
+    ColumnTitles,
+    Paragraph(Range<usize>),
+    Verse(usize),
+    Colophon,
+}
 
-    // Take the first 2-3 words after the initial letter for classic small-caps lead-in
-    let mut split_at = remainder.len();
-    let mut spaces = 0usize;
-    for (idx, ch) in remainder.char_indices() {
-        if ch.is_whitespace() {
-            spaces += 1;
-            if spaces == 3 {
-                split_at = idx;
-                break;
+/// What the current items were made from.
+#[derive(Debug, Clone, PartialEq)]
+struct PageKey {
+    translation: String,
+    book: String,
+    chapter: u16,
+    arrangement: Arrangement,
+    sides: usize,
+    /// Changes when only the measurements do.
+    measure: (u32, &'static str, bool, usize),
+}
+
+pub struct ReaderPage {
+    list: ListState,
+    items: Vec<Item>,
+    key: Option<PageKey>,
+    swipe: (f32, f32),
+}
+
+impl Default for ReaderPage {
+    fn default() -> Self {
+        Self {
+            list: ListState::new(0, ListAlignment::Top, px(400.0)),
+            items: Vec::new(),
+            key: None,
+            swipe: (0.0, 0.0),
+        }
+    }
+}
+
+/// The parallel mode in force: the reader's choice, or what suits the screen.
+pub fn parallel_mode(state: &AppState, layout: Layout) -> ParallelMode {
+    state.parallel_mode.unwrap_or(if layout.phone {
+        ParallelMode::VerseByVerse
+    } else {
+        ParallelMode::SideBySide
+    })
+}
+
+/// How many translations fit next to the main one.
+pub fn max_sides(layout: Layout) -> usize {
+    if layout.phone { 1 } else { 2 }
+}
+
+fn arrangement(state: &AppState, layout: Layout) -> Arrangement {
+    if state.is_parallel() {
+        match parallel_mode(state, layout) {
+            ParallelMode::SideBySide => return Arrangement::Columns,
+            ParallelMode::VerseByVerse => return Arrangement::Interleaved,
+            ParallelMode::OnTap => {}
+        }
+    }
+    match state.typography.style {
+        ReadingStyle::VerseByVerse => Arrangement::Verses,
+        _ => Arrangement::Paragraphs,
+    }
+}
+
+impl BibleApp {
+    /// Brings the list of items up to date with the state.
+    fn lay_out_page(&mut self, layout: Layout) {
+        let state = &self.state;
+        let Some(chapter) = state.current_chapter() else {
+            return;
+        };
+        let arrangement = arrangement(state, layout);
+        let typo = state.typography;
+        let loaded = state
+            .sides
+            .iter()
+            .filter(|s| !matches!(s.text, SideText::Loading))
+            .count();
+        let key = PageKey {
+            translation: state.current_translation().id.clone(),
+            book: chapter.book_id.clone(),
+            chapter: chapter.number,
+            arrangement,
+            sides: state.sides.len(),
+            measure: (
+                (typo.font_size_px * 10.0) as u32,
+                typo.font.family_name(),
+                typo.style == ReadingStyle::ClassicParagraph,
+                loaded,
+            ),
+        };
+        let page = &mut self.page;
+        let old = page.key.replace(key.clone());
+        let Some(old) = old.filter(|old| *old != key).or_else(|| {
+            // First page of the session.
+            page.items.is_empty().then(|| key.clone())
+        }) else {
+            return;
+        };
+        let same_place = old.book == key.book && old.chapter == key.chapter;
+        if same_place
+            && !page.items.is_empty()
+            && (old.arrangement, old.sides, &old.translation)
+                == (key.arrangement, key.sides, &key.translation)
+        {
+            page.list.remeasure();
+            return;
+        }
+
+        let top = page.list.logical_scroll_top();
+        let top_verse = match page.items.get(top.item_ix) {
+            Some(Item::Paragraph(range)) => Some(range.start),
+            Some(Item::Verse(index)) => Some(*index),
+            _ => None,
+        };
+        let count = chapter.verses.len();
+        page.items = vec![Item::Masthead];
+        match arrangement {
+            Arrangement::Paragraphs => {
+                page.items
+                    .extend(paragraphs(&chapter.verses).into_iter().map(Item::Paragraph));
+            }
+            _ => {
+                if arrangement == Arrangement::Columns {
+                    page.items.push(Item::ColumnTitles);
+                }
+                page.items.extend((0..count).map(Item::Verse));
+            }
+        }
+        page.items.push(Item::Colophon);
+        page.list.reset(page.items.len());
+
+        // Keep the reader's place when only the arrangement changed, and open
+        // at the verse when one was asked for.
+        let wanted = state
+            .current
+            .verse
+            .filter(|_| !same_place)
+            .and_then(|n| chapter.verses.iter().position(|v| v.number == n))
+            .or(top_verse.filter(|_| same_place));
+        if let Some(verse) = wanted {
+            self.scroll_to_verse(verse);
+        }
+    }
+
+    pub fn scroll_to_verse(&mut self, index: usize) {
+        let page = &self.page;
+        let item = page.items.iter().position(|item| match item {
+            Item::Paragraph(range) => range.contains(&index),
+            Item::Verse(i) => *i == index,
+            _ => false,
+        });
+        // Chapter openings show their title.
+        if let Some(item) = item.filter(|_| index > 0) {
+            page.list.scroll_to(ListOffset {
+                item_ix: item,
+                offset_in_item: px(-24.0),
+            });
+        }
+    }
+
+    /// Turns the page when a finger moves clearly sideways.
+    fn on_swipe(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(window.line_height());
+        match event.touch_phase {
+            TouchPhase::Started => self.page.swipe = (0.0, 0.0),
+            TouchPhase::Cancelled => self.page.swipe = (0.0, 0.0),
+            _ => {}
+        }
+        self.page.swipe.0 += f32::from(delta.x);
+        self.page.swipe.1 += f32::from(delta.y);
+        if event.touch_phase == TouchPhase::Ended {
+            let (x, y) = std::mem::take(&mut self.page.swipe);
+            if x.abs() > 60.0 && x.abs() > 2.0 * y.abs() {
+                self.turn_chapter(if x < 0.0 { 1 } else { -1 }, cx);
             }
         }
     }
-    let lead = remainder[..split_at].to_uppercase();
-    let tail = remainder[split_at..].to_string();
-    Some((first.to_uppercase().to_string(), lead, tail))
-}
 
-/// Splits `text` at a word boundary around ~2 lines so the opening lines sit
-/// beside the 68px illuminated initial and the rest wraps full-width underneath.
-fn split_for_drop_cap_wrap(text: &str, font_size_px: f32) -> (String, String) {
-    let target_chars = ((94.0 * (18.5 / font_size_px.max(12.0))).round() as usize).clamp(55, 130);
-    if text.chars().count() <= target_chars {
-        return (text.to_string(), String::new());
-    }
-    let mut last_space_byte = None;
-    for (count, (byte_idx, ch)) in text.char_indices().enumerate() {
-        if count >= target_chars {
-            break;
+    pub fn render_reader(
+        &mut self,
+        layout: Layout,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.lay_out_page(layout);
+        let theme = self.state.theme;
+        let pane = div()
+            .id("reader-pane")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(theme.bg_app);
+
+        if self.state.current_chapter().is_none() {
+            return pane.child(self.render_no_text(layout, cx)).into_any_element();
         }
-        if ch.is_whitespace() {
-            last_space_byte = Some(byte_idx);
-        }
+        let page = list(
+            self.page.list.clone(),
+            cx.processor(move |app: &mut Self, index: usize, window, cx| {
+                app.render_item(index, layout, width, window, cx)
+            }),
+        )
+        .size_full();
+        pane.when(layout.phone, |d| d.on_scroll(cx.listener(Self::on_swipe)))
+            .child(page)
+            .into_any_element()
     }
-    match last_space_byte {
-        Some(idx) => (
-            text[..idx].trim_end().to_string(),
-            text[idx..].trim_start().to_string(),
-        ),
-        None => (text.to_string(), String::new()),
-    }
-}
 
-/// Identifies Words of Christ verses (e.g. Sermon on the Mount, John 3, 14-17)
-/// so Red Letter mode renders them in rubric crimson when enabled.
-fn is_red_letter_verse(book_id: &str, chapter: u16, verse: u16) -> bool {
-    match (book_id.to_uppercase().as_str(), chapter) {
-        ("MAT", 5) => verse >= 3,
-        ("MAT", 6) => true,
-        ("MAT", 7) => verse <= 27,
-        ("JHN", 3) => (3..=21).contains(&verse) && verse != 4 && verse != 9,
-        ("JHN", 14) => verse != 5 && verse != 8 && verse != 22,
-        ("JHN", 15) => true,
-        ("JHN", 17) => true,
-        _ => false,
-    }
-}
-
-fn paragraph_is_red_letter(chapter: &Chapter, verses: &[Verse], red_letter: bool) -> bool {
-    red_letter
-        && !verses.is_empty()
-        && verses
-            .iter()
-            .all(|v| is_red_letter_verse(&chapter.book_id, chapter.number, v.number))
-}
-
-fn to_superscript(n: u16) -> String {
-    n.to_string()
-        .chars()
-        .map(|c| match c {
-            '0' => '⁰',
-            '1' => '¹',
-            '2' => '²',
-            '3' => '³',
-            '4' => '⁴',
-            '5' => '⁵',
-            '6' => '⁶',
-            '7' => '⁷',
-            '8' => '⁸',
-            '9' => '⁹',
-            other => other,
-        })
-        .collect()
-}
-
-pub fn render_reader(state: &AppState, cx: &mut Context<BibleApp>) -> impl IntoElement {
-    let theme = state.theme;
-    let typo = state.typography;
-    let selected_range = state.current.selected_range();
-    let entity = cx.entity().clone();
-    let translation = state.current_translation();
-    let trans_colophon = format!(
-        "{} · {}",
-        translation.name,
-        LanguageCode(translation.language.clone()).display_name()
-    );
-
-    let action_bar = selected_range.map(|(start, end)| {
-        let passage =
-            PassageRef::verse_range(&state.current.book_id, state.current.chapter, start, end);
-        let book_name = state.current_chapter().map(|c| c.book_name.as_str());
-        let ref_label = format_passage_ref(&passage, book_name);
-        let active_hl = state
-            .study
-            .get_verse_highlight(&passage.book_id, passage.chapter, start);
-        let has_note = state.study.note_for_passage(&passage).is_some();
-        let is_bookmarked = state.study.is_bookmarked(&passage);
-
-        let e_hl = entity.clone();
-        let e_clear = entity.clone();
-        let e_note = entity.clone();
-        let e_bm = entity.clone();
-        let e_comm = entity.clone();
-        let e_mem = entity.clone();
-        let e_dismiss = entity.clone();
-
-        render_verse_action_bar(VerseActionBarProps {
-            theme,
-            reference_label: ref_label,
-            active_highlight: active_hl,
-            has_note,
-            is_bookmarked,
-            on_highlight: Some(Rc::new(move |color, _window, cx| {
-                e_hl.update(cx, |app, cx| {
-                    if let Some((s, e)) = app.state.current.selected_range() {
-                        let book = app.state.current.book_id.clone();
-                        let ch = app.state.current.chapter;
-                        for v in s..=e {
-                            app.state
-                                .study
-                                .set_highlight(&PassageRef::verse(book.clone(), ch, v), color);
-                        }
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    }
-                });
-            })),
-            on_clear_highlight: Some(Rc::new(move |_window, cx| {
-                e_clear.update(cx, |app, cx| {
-                    if let Some((s, e)) = app.state.current.selected_range() {
-                        let book = app.state.current.book_id.clone();
-                        let ch = app.state.current.chapter;
-                        for v in s..=e {
-                            app.state
-                                .study
-                                .clear_highlight(&PassageRef::verse(book.clone(), ch, v));
-                        }
-                        let _ = app.state.study.save();
-                        cx.notify();
-                    }
-                });
-            })),
-            on_note: Some(Rc::new(move |_window, cx| {
-                e_note.update(cx, |app, cx| {
-                    let existing = app
-                        .state
-                        .study
-                        .note_for_passage(&app.state.current)
-                        .map(|n| n.body.clone())
-                        .unwrap_or_default();
-                    app.state.note_draft = existing;
-                    app.state.note_editor_open = !app.state.note_editor_open;
-                    cx.notify();
-                });
-            })),
-            on_toggle_bookmark: Some(Rc::new(move |_window, cx| {
-                e_bm.update(cx, |app, cx| {
-                    let label = app
-                        .state
-                        .current_chapter()
-                        .map(|c| format_passage_ref(&app.state.current, Some(&c.book_name)))
-                        .unwrap_or_else(|| format_passage_ref(&app.state.current, None));
-                    let added = app
-                        .state
-                        .study
-                        .toggle_bookmark(app.state.current.clone(), label.clone());
-                    let _ = app.state.study.save();
-                    app.state.toast_message = Some(if added {
-                        format!("Bookmarked {label}")
-                    } else {
-                        format!("Removed bookmark {label}")
-                    });
-                    cx.notify();
-                });
-            })),
-            on_commentary: Some(Rc::new(move |_window, cx| {
-                e_comm.update(cx, |app, cx| {
-                    app.open_commentary_for_selection(cx);
-                });
-            })),
-            on_memorize: Some(Rc::new(move |_window, cx| {
-                e_mem.update(cx, |app, cx| {
-                    let _ = app.state.save_selected_verse_to_memorize();
-                    cx.notify();
-                });
-            })),
-            on_dismiss: Some(Rc::new(move |_window, cx| {
-                e_dismiss.update(cx, |app, cx| {
-                    app.state.select_verse(None, false);
-                    cx.notify();
-                });
-            })),
-        })
-    });
-
-    let note_editor = state.note_editor_open.then(|| {
-        let draft_display = if state.note_draft.is_empty() {
-            "Type your study note… (Enter to save, Esc to cancel)".to_string()
-        } else {
-            state.note_draft.clone()
+    fn render_no_text(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.state.theme;
+        let (title, detail) = match &self.state.chapter_error {
+            Some(message) => ("This chapter isn’t here yet", message.clone()),
+            None => ("", String::new()),
         };
-        let is_empty = state.note_draft.is_empty();
-
         div()
-            .w_full()
-            .p(px(14.0))
-            .rounded(px(10.0))
-            .bg(theme.bg_surface)
-            .border_1()
-            .border_color(theme.rubric)
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.rubric)
-                    .child("Study Note"),
-            )
-            .child(
-                div()
-                    .min_h(px(44.0))
-                    .p(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(theme.bg_app)
-                    .text_sm()
-                    .text_color(if is_empty {
-                        theme.text_muted
-                    } else {
-                        theme.text_primary
-                    })
-                    .child(draft_display),
-            )
+            .items_center()
+            .justify_center()
+            .gap(px(12.0))
+            .px(px(28.0))
+            .when(self.state.chapter_error.is_some(), |d| {
+                d.child(crate::ui::kit::heading(title, 22.0, theme))
+                    .child(
+                        div()
+                            .max_w(px(420.0))
+                            .text_center()
+                            .text_size(layout.ui_text())
+                            .text_color(theme.text_secondary)
+                            .child(detail),
+                    )
+                    .child(
+                        quiet_button("retry-chapter", "Try again", layout, theme)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.load_passage(cx))),
+                    )
+            })
+    }
+
+    fn render_item(
+        &mut self,
+        index: usize,
+        layout: Layout,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(item) = self.page.items.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let Some(chapter) = self.state.current_chapter_data.clone() else {
+            return div().into_any_element();
+        };
+        let entity = cx.entity();
+        let on_verse: OnVerse = Rc::new(move |verse, window: &mut Window, cx: &mut App| {
+            let extend = window.modifiers().shift;
+            entity.update(cx, |app, cx| app.tap_verse(verse, extend, cx));
+        });
+        let sheet = PageSheet::new(&self.state, &chapter, layout, width);
+        let body = match item {
+            Item::Masthead => sheet.masthead().into_any_element(),
+            Item::ColumnTitles => sheet.column_titles().into_any_element(),
+            Item::Paragraph(range) => sheet.paragraph(range, &on_verse, window),
+            Item::Verse(i) => sheet.verse(i, &on_verse, window),
+            Item::Colophon => self.render_colophon(layout, cx).into_any_element(),
+        };
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_colophon(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
+        let theme = self.state.theme;
+        let label = |passage: &PassageRef| {
+            let book = self.state.books().iter().find(|b| b.id == passage.book_id);
+            format!("{} {}", book.map_or("", |b| &b.name), passage.chapter)
+        };
+        let turn = |step: i32, cx: &mut Context<Self>| {
+            let Some(passage) = self.state.neighbour(step) else {
+                return div().into_any_element();
+            };
+            let (name, glyph) = if step < 0 {
+                ("previous-chapter", Icon::ChevronLeft)
+            } else {
+                ("next-chapter", Icon::ChevronRight)
+            };
+            div()
+                .id(name)
+                .h(layout.target())
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .font_family(self.state.typography.font.family_name())
+                .text_size(px(16.0))
+                .text_color(theme.text_secondary)
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.bg_surface_hover).text_color(theme.text_primary))
+                .when(step < 0, |d| d.child(icon(glyph, 16.0, theme.text_muted)))
+                .child(label(&passage))
+                .when(step > 0, |d| d.child(icon(glyph, 16.0, theme.text_muted)))
+                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.turn_chapter(step, cx)))
+                .into_any_element()
+        };
+        let in_office = self.state.office_place.is_some();
+        // Clear of the verse card and the floating buttons.
+        let foot = if layout.phone { 110.0 } else { 90.0 };
+        div()
+            .w_full()
+            .max_w(px(560.0))
+            .px(px(16.0))
+            .pt(px(30.0))
+            .pb(px(foot))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(20.0))
+            .child(render_foliate_divider((layout.width - 110.0).min(250.0)))
+            .when(!in_office, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(turn(-1, cx))
+                        .child(turn(1, cx)),
+                )
+            })
+    }
+
+    /// Chapter buttons within reach of the thumb.
+    pub fn render_thumb_buttons(&self, layout: Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !layout.phone || self.state.current.verse.is_some() || self.state.office_place.is_some() {
+            return None;
+        }
+        let theme = self.state.theme;
+        let button = |step: i32, glyph, label, cx: &mut Context<Self>| {
+            self.state.neighbour(step).map(|_| {
+                icon_button(label, glyph, label, false, layout, theme)
+                    .rounded_full()
+                    .bg(theme.bg_surface.opacity(0.94))
+                    .border_1()
+                    .border_color(theme.border)
+                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                        app.turn_chapter(step, cx);
+                    }))
+            })
+        };
+        Some(
+            div()
+                .absolute()
+                .bottom(px(14.0))
+                .left(px(14.0))
+                .right(px(14.0))
+                .flex()
+                .justify_between()
+                .child(div().children(button(-1, Icon::ChevronLeft, "Previous chapter", cx)))
+                .child(div().children(button(1, Icon::ChevronRight, "Next chapter", cx)))
+                .into_any_element(),
+        )
+    }
+}
+
+/// Everything needed to set one item of a chapter.
+struct PageSheet<'a> {
+    state: &'a AppState,
+    chapter: &'a Chapter,
+    layout: Layout,
+    /// Width of the pane.
+    width: f32,
+    theme: Theme,
+    ty: Type,
+    arrangement: Arrangement,
+}
+
+impl<'a> PageSheet<'a> {
+    fn new(state: &'a AppState, chapter: &'a Chapter, layout: Layout, width: f32) -> Self {
+        let typo = state.typography;
+        Self {
+            state,
+            chapter,
+            layout,
+            width,
+            theme: state.theme,
+            ty: Type {
+                font: typo.font.family_name(),
+                size: typo.font_size_px,
+                line_height: typo.line_height_px(),
+                color: state.theme.text_primary,
+            },
+            arrangement: arrangement(state, layout),
+        }
+    }
+
+    fn padding(&self) -> f32 {
+        if self.layout.phone { 20.0 } else { 36.0 }
+    }
+
+    fn has_margin(&self) -> bool {
+        !self.layout.phone && self.state.typography.style == ReadingStyle::Treveris
+    }
+
+    /// Width of the text block: about sixty-five characters.
+    fn measure(&self) -> f32 {
+        let margins = if self.has_margin() { 2.0 * 48.0 } else { 0.0 };
+        (self.width - 2.0 * self.padding() - margins)
+            .min(self.ty.size * 34.5)
+            .max(200.0)
+    }
+
+    fn sides(&self) -> usize {
+        self.state.sides.len().min(max_sides(self.layout))
+    }
+
+    /// Total width of the columns and the gap between them.
+    fn columns(&self) -> (f32, f32) {
+        let count = (self.sides() + 1) as f32;
+        let gap = if self.layout.phone { 16.0 } else { 36.0 };
+        let total = (self.width - 2.0 * self.padding())
+            .min(count * self.ty.size * 26.0 + (count - 1.0) * gap + GUTTER);
+        (total, gap)
+    }
+
+    fn ink(&self, number: u16) -> VerseInk {
+        let state = self.state;
+        let selected = state
+            .current
+            .selected_range()
+            .is_some_and(|(s, e)| (s..=e).contains(&number));
+        let highlight = state
+            .study
+            .get_verse_highlight(&self.chapter.book_id, self.chapter.number, number)
+            .map(|c| self.theme.highlight_bg(c));
+        let verse = PassageRef::verse(self.chapter.book_id.clone(), self.chapter.number, number);
+        let has_note = state.study.note_for_passage(&verse).is_some();
+        VerseInk {
+            background: highlight.or(selected.then_some(self.theme.bg_accent_soft)),
+            underline: if selected {
+                Some(self.theme.rubric)
+            } else {
+                has_note.then_some(self.theme.accent.opacity(0.6))
+            },
+            red: state.typography.red_letter.then_some(self.theme.rubric),
+            numeral: None,
+        }
+    }
+
+    fn masthead(&self) -> impl IntoElement {
+        let (theme, chapter) = (self.theme, self.chapter);
+        let phone = self.layout.phone;
+        let font = self.ty.font;
+        let spaced: String = chapter
+            .book_name
+            .to_uppercase()
+            .chars()
+            .flat_map(|c| [c, '\u{2009}'])
+            .collect();
+        let translation = self.state.current_translation();
+        let edition = format!("{} · {}", translation.name, language_name(translation));
+        let small = |text: String, color| {
+            div().font_family(font).text_size(px(12.5)).text_color(color).child(text)
+        };
+        div()
+            .w_full()
+            .px(px(self.padding()))
+            .pt(px(if phone { 26.0 } else { 44.0 }))
+            .pb(px(if phone { 22.0 } else { 30.0 }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(7.0))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .justify_center()
                     .items_center()
-                    .justify_end()
-                    .gap(px(8.0))
+                    .gap(px(9.0))
+                    .child(small(spaced, theme.text_muted))
+                    .child(small("❦".into(), theme.accent))
                     .child(
-                        div()
-                            .id("note-cancel-btn")
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_surface_hover))
-                            .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.state.note_editor_open = false;
-                                cx.notify();
-                            }))
-                            .child("Cancel"),
-                    )
-                    .child(
-                        div()
-                            .id("note-save-btn")
-                            .px(px(12.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(theme.rubric)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.bg_surface)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _event, _window, cx| {
-                                app.save_note_draft(cx);
-                            }))
-                            .child("Save Note"),
+                        small(format!("CHAPTER {}", to_roman(chapter.number)), theme.rubric)
+                            .font_weight(FontWeight::SEMIBOLD),
                     ),
             )
-    });
+            .child(
+                div()
+                    .font_family(font)
+                    .text_size(px(if phone { 28.0 } else { 32.0 }))
+                    .line_height(px(if phone { 36.0 } else { 42.0 }))
+                    .text_center()
+                    .text_color(theme.text_primary)
+                    .child(format!("{} {}", chapter.book_name, chapter.number)),
+            )
+            .child(render_foliate_divider((self.width - 90.0).min(290.0)))
+            // Columns are headed by their own titles.
+            .when(self.arrangement != Arrangement::Columns, |d| {
+                d.child(small(edition, theme.text_muted).text_center())
+            })
+            .when_some(chapter.subtitle.clone(), |d, subtitle| {
+                d.child(
+                    div()
+                        .pt(px(8.0))
+                        .max_w(px(460.0))
+                        .font_family(font)
+                        .italic()
+                        .text_center()
+                        .text_size(px(self.ty.size * 0.92))
+                        .line_height(px(self.ty.size * 1.45))
+                        .text_color(theme.text_secondary)
+                        .child(subtitle),
+                )
+            })
+    }
 
-    let content = if state.chapter_loading && state.current_chapter().is_none() {
+    fn paragraph(&self, range: Range<usize>, on_verse: &OnVerse, window: &Window) -> AnyElement {
+        let verses = &self.chapter.verses[range.clone()];
+        let first = range.start == 0;
+        let style = self.state.typography.style;
+        let numerals = style == ReadingStyle::ClassicParagraph
+            || (style == ReadingStyle::Treveris && self.layout.phone);
+        let initial = first && style != ReadingStyle::ClassicParagraph;
+        let set = blocks(verses.iter().enumerate().map(|(i, verse)| {
+            let mut ink = self.ink(verse.number);
+            // The initial takes the place of the first number.
+            if numerals && !(initial && i == 0) {
+                ink.numeral = Some(self.theme.accent);
+            }
+            (verse, ink)
+        }));
+        let measure = self.measure();
+        let label = match (verses.first(), verses.last()) {
+            (Some(a), Some(b)) if a.number != b.number => format!("{}–{}", a.number, b.number),
+            (Some(a), _) => a.number.to_string(),
+            _ => String::new(),
+        };
+        let poetry = set.last().is_some_and(|b| b.level > 0);
         div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_family(typo.font.family_name())
-            .text_base()
-            .text_color(theme.text_muted)
-            .child("Loading chapter…")
+            .relative()
+            .w(px(measure))
+            .pb(px(self.ty.line_height * if poetry { 0.6 } else { 0.35 }))
+            .when(self.has_margin(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(-56.0))
+                        .top_0()
+                        .w(px(42.0))
+                        .text_right()
+                        .font_family(self.ty.font)
+                        .text_size(px(12.0))
+                        .line_height(px(self.ty.line_height))
+                        .text_color(self.theme.text_muted)
+                        .child(label),
+                )
+            })
+            .child(
+                Column {
+                    id: SharedString::from(format!("p{}", range.start)),
+                    width: measure,
+                    ty: self.ty,
+                    theme: self.theme,
+                    on_verse: Some(on_verse),
+                    initial,
+                    indent: !first,
+                }
+                .render(set, window),
+            )
             .into_any_element()
-    } else if let Some(chapter) = state.current_chapter().cloned() {
-        let body = match typo.style {
-            ReadingStyle::Treveris => {
-                render_treveris_paragraphs(state, &chapter, true, true, cx).into_any_element()
+    }
+
+    /// Titles above side-by-side columns.
+    fn column_titles(&self) -> impl IntoElement {
+        let (total, gap) = self.columns();
+        let theme = self.theme;
+        let title = |name: &str, place: Option<String>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .pb(px(8.0))
+                .border_b_1()
+                .border_color(theme.border)
+                .font_family(self.ty.font)
+                .text_size(px(if self.layout.phone { 13.0 } else { 14.0 }))
+                .line_height(px(19.0))
+                .child(div().text_color(theme.rubric).child(name.to_string()))
+                .children(place.map(|p| div().text_color(theme.text_muted).child(p)))
+        };
+        let own = self.state.current_translation();
+        div()
+            .w(px(total))
+            .pl(px(GUTTER))
+            .pb(px(12.0))
+            .flex()
+            .gap(px(gap))
+            .child(title(&own.name, None))
+            .children(self.state.sides.iter().take(self.sides()).map(|side| {
+                // Say so when the counterpart is numbered differently.
+                let place = match &side.text {
+                    SideText::Ready { chapters, .. }
+                        if chapters.iter().any(|c| c.number != self.chapter.number) =>
+                    {
+                        let numbers: Vec<String> =
+                            chapters.iter().map(|c| c.number.to_string()).collect();
+                        Some(format!("{} {}", chapters[0].book_name, numbers.join(", ")))
+                    }
+                    SideText::Loading => Some("Opening…".into()),
+                    SideText::Missing => Some("Doesn’t include this book".into()),
+                    SideText::Failed => Some("Couldn’t be loaded".into()),
+                    _ => None,
+                };
+                title(&side.info.name, place)
+            }))
+    }
+
+    /// One verse on its own row, with any counterparts.
+    fn verse(&self, index: usize, on_verse: &OnVerse, window: &Window) -> AnyElement {
+        let theme = self.theme;
+        let verse = &self.chapter.verses[index];
+        let ink = self.ink(verse.number);
+        let selected = ink.underline == Some(theme.rubric);
+        // The row carries the background, so the text need not.
+        let text_ink = VerseInk {
+            red: ink.red,
+            ..VerseInk::default()
+        };
+        let columns = self.arrangement == Arrangement::Columns;
+        let (total, gap) = if columns {
+            self.columns()
+        } else {
+            (self.measure() + GUTTER, 0.0)
+        };
+        let count = if columns { self.sides() + 1 } else { 1 };
+        let column_width = (total - GUTTER - gap * (count - 1) as f32) / count as f32;
+        let scale = match (columns, self.layout.phone) {
+            (true, true) => 0.84,
+            (true, false) => 0.96,
+            _ => 1.0,
+        };
+        let scaled = |factor: f32, color| Type {
+            size: self.ty.size * factor,
+            line_height: (self.ty.line_height * factor * if columns { 0.95 } else { 1.0 }).round(),
+            color,
+            ..self.ty
+        };
+        let main_type = scaled(scale, theme.text_primary);
+        let set = |name: String, set, ty: Type, width: f32| {
+            Column {
+                id: name.into(),
+                width,
+                ty,
+                theme,
+                on_verse: None,
+                initial: index == 0 && (columns || self.arrangement == Arrangement::Verses) && !self.layout.phone,
+                indent: false,
             }
-            ReadingStyle::ClassicParagraph => {
-                render_classic_paragraphs(state, &chapter, cx).into_any_element()
-            }
-            ReadingStyle::VerseByVerse => {
-                render_verse_by_verse(state, &chapter, cx).into_any_element()
-            }
-            ReadingStyle::ReadersPure => {
-                render_treveris_paragraphs(state, &chapter, true, false, cx).into_any_element()
-            }
+            .render(set, window)
         };
 
-        div()
-            .w_full()
-            .min_w_0()
-            .max_w(px(680.0))
-            .mx_auto()
-            .pt(px(44.0))
-            .pb(px(72.0))
-            .px(px(32.0))
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(render_chapter_masthead(&chapter, &trans_colophon, state, theme))
-            .when_some(action_bar, |d, bar| d.child(bar))
-            .when_some(note_editor, |d, ed| d.child(ed))
-            .child(body)
-            .child(render_chapter_colophon(theme, state.typography.font.family_name(), cx))
-            .into_any_element()
-    } else {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.text_muted)
-            .child("No passage loaded.")
-            .into_any_element()
-    };
+        let main = set(
+            format!("v{index}"),
+            blocks([(verse, text_ink)]),
+            main_type,
+            column_width,
+        );
+        let counterparts: Vec<AnyElement> = if matches!(self.arrangement, Arrangement::Verses) {
+            Vec::new()
+        } else {
+            self.state
+                .sides
+                .iter()
+                .take(self.sides())
+                .enumerate()
+                .map(|(s, side)| {
+                    let found = side.verses(index);
+                    if found.is_empty() {
+                        return div().flex_1().min_w_0().into_any_element();
+                    }
+                    let ty = if columns {
+                        main_type
+                    } else {
+                        scaled(0.9, theme.text_secondary)
+                    };
+                    let text = set(
+                        format!("v{index}s{s}"),
+                        blocks(found.into_iter().map(|(_, v)| (v, text_ink))),
+                        ty,
+                        column_width,
+                    );
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!columns, |d| d.pt(px(4.0)))
+                        .child(text)
+                        .into_any_element()
+                })
+                .collect()
+        };
 
-    div()
-        .id("reader-pane")
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .bg(theme.bg_app)
-        .overflow_y_scroll()
-        .child(content)
+        let number = verse.number;
+        let on_verse = on_verse.clone();
+        let breathe = if verse.paragraph && index > 0 { 12.0 } else { 0.0 };
+        let base_padding = if self.arrangement == Arrangement::Interleaved { 8.0 } else { 4.0 };
+        let row = div()
+            .id(("verse", index))
+            .w(px(total + 16.0))
+            .px(px(8.0))
+            .py(px(base_padding))
+            .rounded(px(8.0))
+            .flex()
+            .items_start()
+            .cursor_pointer()
+            .when_some(ink.background, |d, bg| d.bg(bg))
+            .when(ink.background.is_none() && !self.layout.phone, |d| {
+                d.hover(move |s| s.bg(theme.bg_surface.opacity(0.7)))
+            })
+            .on_click(move |_: &ClickEvent, window, cx| on_verse(number, window, cx))
+            .child(
+                div()
+                    .w(px(GUTTER))
+                    .flex_shrink_0()
+                    .font_family(self.ty.font)
+                    .text_size(px(12.5))
+                    .line_height(px(main_type.line_height))
+                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+                    .text_color(if selected || ink.underline.is_none() {
+                        theme.rubric
+                    } else {
+                        // Has a note.
+                        theme.accent
+                    })
+                    .when(ink.underline.is_some() && !selected, |d| d.underline())
+                    .child(number.to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .map(|d| if columns { d.gap(px(gap)) } else { d.flex_col() })
+                    .child(div().when(columns, |d| d.flex_1()).min_w_0().child(main))
+                    .children(counterparts),
+            );
+        div().pt(px(breathe)).child(row).into_any_element()
+    }
+}
+
+pub fn language_name(info: &crate::models::TranslationInfo) -> String {
+    if info.language_name.trim().is_empty() {
+        LanguageCode(info.language.clone()).display_name()
+    } else {
+        info.language_name.clone()
+    }
 }
 
 fn to_roman(mut n: u16) -> String {
-    const TABLE: &[(u16, &str)] = &[
+    const TABLE: [(u16, &str); 9] = [
         (100, "C"),
         (90, "XC"),
         (50, "L"),
@@ -394,876 +809,11 @@ fn to_roman(mut n: u16) -> String {
         (1, "I"),
     ];
     let mut out = String::new();
-    for &(val, sym) in TABLE {
-        while n >= val {
-            out.push_str(sym);
-            n -= val;
+    for (value, symbol) in TABLE {
+        while n >= value {
+            out.push_str(symbol);
+            n -= value;
         }
     }
     out
-}
-
-/// Schuyler Treveris-inspired running book header with subtle classical manuscript
-/// Roman-numeral chapter line, serif title, and a restrained hairline-and-diamond finial.
-fn render_chapter_masthead(
-    chapter: &Chapter,
-    colophon: &str,
-    state: &AppState,
-    theme: Theme,
-) -> impl IntoElement {
-    let font = state.typography.font.family_name();
-    let spaced_book: String = chapter
-        .book_name
-        .to_uppercase()
-        .chars()
-        .map(|c| format!("{c} "))
-        .collect::<String>()
-        .trim_end()
-        .to_string();
-    let roman = to_roman(chapter.number);
-
-    div()
-        .w_full()
-        .pb(px(22.0))
-        .mb(px(8.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .font_family(font)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_muted)
-                        .child(spaced_book),
-                )
-                .child(
-                    div()
-                        .font_family(font)
-                        .text_xs()
-                        .text_color(theme.accent)
-                        .child("❦"),
-                )
-                .child(
-                    div()
-                        .font_family(font)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.rubric)
-                        .child(format!("CHAPTER {roman}")),
-                ),
-        )
-        .child(
-            div()
-                .font_family(font)
-                .text_size(px(31.0))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(theme.text_primary)
-                .child(format!("{} {}", chapter.book_name, chapter.number)),
-        )
-        .child(
-            // Authentic gold-leaf foliate horizontal divider from the Vesper collection
-            div()
-                .mt(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(render_foliate_divider(290.0)),
-        )
-        .child(
-            div()
-                .pt(px(2.0))
-                .font_family(font)
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child(colophon.to_string()),
-        )
-}
-
-/// Side of the illuminated initial's square canvas, in pixels.
-const DROP_CAP_SIZE_PX: f32 = 68.0;
-
-/// Embellished illuminated initial: frameless, two-layer dense botanical vector
-/// artwork (gold vines, veined leaves & tendrils + rubric berries/blossoms)
-/// cradling a native CoreText serif initial. The motif varies letter to letter
-/// and is matched to the glyph's silhouette (see [`drop_cap_ornaments`]).
-fn render_ornamental_drop_cap(letter: String, font: &'static str, theme: Theme) -> impl IntoElement {
-    let (gold_svg, rubric_svg) = drop_cap_ornaments(&letter);
-    let size = px(DROP_CAP_SIZE_PX);
-    div()
-        .relative()
-        .w(size)
-        .h(size)
-        .flex_shrink_0()
-        .mt(px(2.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            svg()
-                .data(gold_svg)
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(size)
-                .h(size)
-                .text_color(theme.accent),
-        )
-        .child(
-            svg()
-                .data(rubric_svg)
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(size)
-                .h(size)
-                .text_color(theme.rubric),
-        )
-        .child(
-            div()
-                .font_family(font)
-                .text_size(px(38.0))
-                .line_height(px(38.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.rubric)
-                .child(letter),
-        )
-}
-
-/// Schuyler Treveris & Reader's Pure flowing paragraphs with ornamental drop cap
-/// and optional discrete outer-margin verse markers.
-fn render_treveris_paragraphs(
-    state: &AppState,
-    chapter: &Chapter,
-    with_drop_cap: bool,
-    show_margin_refs: bool,
-    cx: &mut Context<BibleApp>,
-) -> impl IntoElement {
-    let theme = state.theme;
-    let typo = state.typography;
-    let font = typo.font.family_name();
-    let font_size = px(typo.font_size_px);
-    let line_height = px(typo.line_height_px());
-    let selected_range = state.current.selected_range();
-    let paragraphs = group_into_paragraphs(chapter);
-
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .children(paragraphs.into_iter().enumerate().map(|(p_idx, verses)| {
-            let first_v = verses.first().map(|v| v.number).unwrap_or(1);
-            let last_v = verses.last().map(|v| v.number).unwrap_or(first_v);
-            let margin_label = if first_v == last_v {
-                format!("{first_v}")
-            } else {
-                format!("{first_v}\u{2013}{last_v}")
-            };
-
-            let is_selected = selected_range
-                .is_some_and(|(s, e)| s <= last_v && e >= first_v);
-
-            let hl_color = verses.iter().find_map(|v| {
-                state
-                    .study
-                    .get_verse_highlight(&chapter.book_id, chapter.number, v.number)
-            });
-
-            let joined_text: String = verses
-                .iter()
-                .map(|v| v.text.trim())
-                .collect::<Vec<_>>()
-                .join(" ");
-
-            let para_id = SharedString::from(format!("treveris-para-{p_idx}"));
-
-            let prose_color = if paragraph_is_red_letter(chapter, verses, typo.red_letter) {
-                theme.rubric
-            } else {
-                theme.text_primary
-            };
-
-            let prose_block = if p_idx == 0 && with_drop_cap {
-                if let Some((drop_letter, small_caps, rest)) = split_drop_cap(&joined_text) {
-                    let combined = format!("{small_caps}{rest}");
-                    let (beside_cap, below_cap) =
-                        split_for_drop_cap_wrap(&combined, typo.font_size_px);
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .items_start()
-                                .gap(px(10.0))
-                                .child(render_ornamental_drop_cap(drop_letter, font, theme))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(font)
-                                        .text_size(font_size)
-                                        .line_height(line_height)
-                                        .text_color(prose_color)
-                                        .child(beside_cap),
-                                ),
-                        )
-                        .when(!below_cap.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .font_family(font)
-                                    .text_size(font_size)
-                                    .line_height(line_height)
-                                    .text_color(prose_color)
-                                    .child(below_cap),
-                            )
-                        })
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(font)
-                        .text_size(font_size)
-                        .line_height(line_height)
-                        .text_color(prose_color)
-                        .child(joined_text)
-                        .into_any_element()
-                }
-            } else {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_family(font)
-                    .text_size(font_size)
-                    .line_height(line_height)
-                    .text_color(prose_color)
-                    .child(format!("\u{2003}{joined_text}"))
-                    .into_any_element()
-            };
-
-            div()
-                .id(para_id)
-                .w_full()
-                .min_w_0()
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .flex()
-                .items_start()
-                .gap(px(16.0))
-                .border_1()
-                .border_color(if is_selected {
-                    theme.rubric
-                } else {
-                    gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                })
-                .when_some(hl_color, |d, color| d.bg(theme.highlight_bg(color)))
-                .when(hl_color.is_none() && is_selected, |d| {
-                    d.bg(theme.rubric_soft)
-                })
-                .when(hl_color.is_none() && !is_selected, |d| {
-                    d.hover(move |s| s.bg(theme.bg_surface_hover))
-                })
-                .on_click(cx.listener(move |app, _event, _window, cx| {
-                    // Select the paragraph's verse range (or toggle off if already selected)
-                    let already = app.state.current.selected_range() == Some((first_v, last_v));
-                    if already {
-                        app.state.select_verse(None, false);
-                    } else {
-                        app.state.current.verse = Some(first_v);
-                        app.state.current.verse_end =
-                            if last_v > first_v { Some(last_v) } else { None };
-                        if app.state.commentary_open {
-                            app.refresh_commentary_if_needed(cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .when(show_margin_refs, |d| {
-                    d.child(
-                        div()
-                            .w(px(38.0))
-                            .flex_shrink_0()
-                            .pt(px(5.0))
-                            .flex()
-                            .justify_end()
-                            .font_family(font)
-                            .text_xs()
-                            .text_color(if is_selected {
-                                theme.rubric
-                            } else {
-                                theme.text_muted
-                            })
-                            .child(margin_label),
-                    )
-                })
-                .child(prose_block)
-        }))
-}
-
-/// Classic Paragraph style: flowing paragraphs with subtle superscript verse numerals.
-fn render_classic_paragraphs(
-    state: &AppState,
-    chapter: &Chapter,
-    cx: &mut Context<BibleApp>,
-) -> impl IntoElement {
-    let theme = state.theme;
-    let typo = state.typography;
-    let font = typo.font.family_name();
-    let font_size = px(typo.font_size_px);
-    let line_height = px(typo.line_height_px());
-    let selected_range = state.current.selected_range();
-    let paragraphs = group_into_paragraphs(chapter);
-
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
-        .children(paragraphs.into_iter().enumerate().map(|(p_idx, verses)| {
-            let first_v = verses.first().map(|v| v.number).unwrap_or(1);
-            let last_v = verses.last().map(|v| v.number).unwrap_or(first_v);
-            let is_selected = selected_range
-                .is_some_and(|(s, e)| s <= last_v && e >= first_v);
-            let hl_color = verses.iter().find_map(|v| {
-                state
-                    .study
-                    .get_verse_highlight(&chapter.book_id, chapter.number, v.number)
-            });
-
-            let inline_text: String = verses
-                .iter()
-                .map(|v| format!("{} {}", to_superscript(v.number), v.text.trim()))
-                .collect::<Vec<_>>()
-                .join("  ");
-
-            let prose_color = if paragraph_is_red_letter(chapter, verses, typo.red_letter) {
-                theme.rubric
-            } else {
-                theme.text_primary
-            };
-
-            let para_id = SharedString::from(format!("classic-para-{p_idx}"));
-
-            div()
-                .id(para_id)
-                .w_full()
-                .min_w_0()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .border_1()
-                .border_color(if is_selected {
-                    theme.rubric
-                } else {
-                    gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                })
-                .when_some(hl_color, |d, color| d.bg(theme.highlight_bg(color)))
-                .when(hl_color.is_none() && is_selected, |d| {
-                    d.bg(theme.rubric_soft)
-                })
-                .when(hl_color.is_none() && !is_selected, |d| {
-                    d.hover(move |s| s.bg(theme.bg_surface_hover))
-                })
-                .on_click(cx.listener(move |app, _event, _window, cx| {
-                    let already = app.state.current.selected_range() == Some((first_v, last_v));
-                    if already {
-                        app.state.select_verse(None, false);
-                    } else {
-                        app.state.current.verse = Some(first_v);
-                        app.state.current.verse_end =
-                            if last_v > first_v { Some(last_v) } else { None };
-                        if app.state.commentary_open {
-                            app.refresh_commentary_if_needed(cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .font_family(font)
-                        .text_size(font_size)
-                        .line_height(line_height)
-                        .text_color(prose_color)
-                        .child(inline_text),
-                )
-        }))
-}
-
-/// Analytical Verse-by-Verse layout with click and Shift+click range selection.
-fn render_verse_by_verse(
-    state: &AppState,
-    chapter: &Chapter,
-    cx: &mut Context<BibleApp>,
-) -> impl IntoElement {
-    let theme = state.theme;
-    let typo = state.typography;
-    let font = typo.font.family_name();
-    let font_size = px(typo.font_size_px);
-    let line_height = px(typo.line_height_px());
-    let selected_range = state.current.selected_range();
-    let book_id = chapter.book_id.clone();
-    let ch_num = chapter.number;
-
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .children(chapter.verses.iter().cloned().map(move |verse| {
-            let verse_num = verse.number;
-            let is_selected =
-                selected_range.is_some_and(|(s, e)| verse_num >= s && verse_num <= e);
-            let hl_color = state.study.get_verse_highlight(&book_id, ch_num, verse_num);
-            let v_ref = PassageRef::verse(book_id.clone(), ch_num, verse_num);
-            let has_note = state.study.note_for_passage(&v_ref).is_some();
-            let is_bm = state.study.is_bookmarked(&v_ref);
-            let elem_id = SharedString::from(format!("verse-{verse_num}"));
-
-            let verse_color = if typo.red_letter
-                && is_red_letter_verse(&book_id, ch_num, verse_num)
-            {
-                theme.rubric
-            } else {
-                theme.text_primary
-            };
-
-            div()
-                .id(elem_id)
-                .w_full()
-                .min_w_0()
-                .px(px(12.0))
-                .py(px(7.0))
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .flex()
-                .items_start()
-                .gap(px(12.0))
-                .border_1()
-                .border_color(if is_selected {
-                    theme.rubric
-                } else {
-                    gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                })
-                .when_some(hl_color, |d, color| d.bg(theme.highlight_bg(color)))
-                .when(hl_color.is_none() && is_selected, |d| {
-                    d.bg(theme.rubric_soft)
-                })
-                .when(hl_color.is_none() && !is_selected, |d| {
-                    d.hover(move |s| s.bg(theme.bg_surface_hover))
-                })
-                .on_click(cx.listener(move |app, event: &gpui::ClickEvent, _window, cx| {
-                    let extend = event.modifiers().shift;
-                    app.state.select_verse(Some(verse_num), extend);
-                    if app.state.commentary_open {
-                        app.refresh_commentary_if_needed(cx);
-                    }
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .flex_shrink_0()
-                        .pt(px(4.0))
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .font_family(font)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.rubric)
-                                .child(verse.number.to_string()),
-                        )
-                        .when(is_bm || has_note, |d| {
-                            d.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child(if has_note { "✎" } else { "★" }),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(font)
-                        .text_size(font_size)
-                        .line_height(line_height)
-                        .text_color(verse_color)
-                        .child(verse.text),
-                )
-        }))
-}
-
-/// Subtle manuscript end-of-chapter finial and prev/next navigation.
-fn render_chapter_colophon(
-    theme: Theme,
-    font: &'static str,
-    cx: &mut Context<BibleApp>,
-) -> impl IntoElement {
-    div()
-        .w_full()
-        .pt(px(28.0))
-        .mt(px(12.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(14.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(render_foliate_divider(250.0)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(20.0))
-                .child(
-                    div()
-                        .id("colophon-prev-ch")
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .font_family(font)
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| {
-                            s.bg(theme.bg_surface_hover)
-                                .text_color(theme.text_primary)
-                        })
-                        .on_click(cx.listener(|app, _e, _w, cx| {
-                            app.go_prev_chapter(cx);
-                        }))
-                        .child("← Previous Chapter"),
-                )
-                .child(
-                    div()
-                        .id("colophon-next-ch")
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .font_family(font)
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| {
-                            s.bg(theme.bg_surface_hover)
-                                .text_color(theme.text_primary)
-                        })
-                        .on_click(cx.listener(|app, _e, _w, cx| {
-                            app.go_next_chapter(cx);
-                        }))
-                        .child("Next Chapter →"),
-                ),
-        )
-}
-
-/// Quiet `Aa` Typesetting & Theme Popover floating below the top-right header.
-pub fn render_typography_popover(
-    state: &AppState,
-    cx: &mut Context<BibleApp>,
-) -> impl IntoElement {
-    let theme = state.theme;
-    let typo = state.typography;
-
-    div()
-        .id("typography-popover")
-        .absolute()
-        .top(px(56.0))
-        .right(px(20.0))
-        .w(px(300.0))
-        .p(px(16.0))
-        .rounded(px(12.0))
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
-        .child(
-            // Section 1: Reading Style
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child("READING STYLE"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(ReadingStyle::ALL.into_iter().map(|style| {
-                            let active = typo.style == style;
-                            let id = SharedString::from(format!("style-{}", style.label()));
-                            div()
-                                .id(id)
-                                .w(px(129.0))
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(8.0))
-                                .border_1()
-                                .border_color(if active { theme.rubric } else { theme.border })
-                                .bg(if active {
-                                    theme.rubric_soft
-                                } else {
-                                    theme.bg_app
-                                })
-                                .cursor_pointer()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .on_click(cx.listener(move |app, _e, _w, cx| {
-                                    app.state.typography.style = style;
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if active {
-                                            theme.rubric
-                                        } else {
-                                            theme.text_primary
-                                        })
-                                        .child(style.label()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(theme.text_muted)
-                                        .child(style.description()),
-                                )
-                        })),
-                ),
-        )
-        .child(
-            // Section 2: Typeface
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child("TYPEFACE"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(ReaderFont::ALL.into_iter().map(|font| {
-                            let active = typo.font == font;
-                            let id = SharedString::from(format!("font-{}", font.label()));
-                            div()
-                                .id(id)
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(if active { theme.rubric } else { theme.border })
-                                .bg(if active {
-                                    theme.rubric_soft
-                                } else {
-                                    theme.bg_app
-                                })
-                                .font_family(font.family_name())
-                                .text_xs()
-                                .font_weight(if active {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(if active {
-                                    theme.rubric
-                                } else {
-                                    theme.text_primary
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _e, _w, cx| {
-                                    app.state.typography.font = font;
-                                    cx.notify();
-                                }))
-                                .child(font.label())
-                        })),
-                ),
-        )
-        .child(
-            // Section 3: Text Size & Paper Theme
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .id("font-dec-btn")
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .bg(theme.bg_app)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _e, _w, cx| {
-                                    app.state.typography.decrease_size();
-                                    cx.notify();
-                                }))
-                                .child("A−"),
-                        )
-                        .child(
-                            div()
-                                .px(px(6.0))
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(format!("{:.0}", typo.font_size_px)),
-                        )
-                        .child(
-                            div()
-                                .id("font-inc-btn")
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .bg(theme.bg_app)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _e, _w, cx| {
-                                    app.state.typography.increase_size();
-                                    cx.notify();
-                                }))
-                                .child("A+"),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .children(ThemeMode::ALL.into_iter().map(|mode| {
-                            let active = state.theme_mode == mode;
-                            let id = SharedString::from(format!("theme-{}", mode.label()));
-                            let preview_bg = mode.theme().bg_app;
-                            div()
-                                .id(id)
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded(px(999.0))
-                                .bg(preview_bg)
-                                .border_2()
-                                .border_color(if active { theme.rubric } else { theme.border })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _e, _w, cx| {
-                                    app.state.set_theme_mode(mode);
-                                    cx.notify();
-                                }))
-                        })),
-                ),
-        )
-        .child(
-            // Section 4: Red Letter toggle (Words of Christ in rubric crimson)
-            div()
-                .pt(px(10.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("Red Letter"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(theme.text_muted)
-                                .child("Words of Christ in rubric ink"),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("toggle-red-letter-btn")
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(999.0))
-                        .border_1()
-                        .border_color(if typo.red_letter {
-                            theme.rubric
-                        } else {
-                            theme.border
-                        })
-                        .bg(if typo.red_letter {
-                            theme.rubric_soft
-                        } else {
-                            theme.bg_app
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if typo.red_letter {
-                            theme.rubric
-                        } else {
-                            theme.text_muted
-                        })
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _e, _w, cx| {
-                            app.state.typography.red_letter = !app.state.typography.red_letter;
-                            cx.notify();
-                        }))
-                        .child(if typo.red_letter { "On" } else { "Off" }),
-                ),
-        )
 }

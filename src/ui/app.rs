@@ -1,109 +1,516 @@
-use crate::bible_api::bundled;
-use crate::memorize::{
-    FreeplayFilter, SessionMode, builtin_prayers,
-    stages::{ClozeSegment, QuizDirection, TokenKind},
-};
-use crate::models::{AppTab, LanguageCode, PassageRef};
-use crate::state::{ActiveExercise, AppState, learning_to_practice_stage};
-use crate::ui::animation::AnimatedValue;
-use crate::ui::commentary_panel::{
-    COMMENTARY_PANEL_OPEN_WIDTH, CommentaryCardView, CommentaryPanelCallbacks, CommentaryPanelView,
-    CommentarySourceItem, panel_width_animation, render_commentary_panel,
-};
-use crate::ui::header::render_header;
-use crate::ui::library_modal::{
-    LibraryModalCallbacks, LibraryModalView, TranslationItemView, TranslationStatus,
-    render_library_modal,
-};
-use crate::ui::memorize_session::{
-    ClozeStageView, ClozeTokenView, FirstLetterStageView, FirstLetterWordView,
-    MemorizeSessionCallbacks, MemorizeSessionView, PhraseChipView, PhraseOrderStageView,
-    PracticeMode, QuizChoiceView, RatingPromptView, ReadStageView, ReferenceQuizStageView,
-    SessionCompleteView, SessionContentView, render_memorize_session,
-};
-use crate::ui::memorize_view::{
-    DeckCardView, MemorizeDashboardCallbacks, MemorizeDashboardView, PrayerCatalogItemView,
-    render_memorize_dashboard,
-};
-use crate::ui::reader::{render_reader, render_typography_popover};
-use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
-use crate::ui::study_panels::{
-    SearchModalProps, SearchResultItem, format_passage_ref, render_search_modal,
-};
-use chrono::Utc;
-use gpui::{
-    Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement, Render, Styled, Window, div,
-    prelude::*, px,
-};
-use std::rc::Rc;
-use std::sync::Arc;
+//! The root view: owns the state, loads texts, and arranges the screen.
 
-/// Root GPUI view for the Verbum Bible application.
+use crate::bible_api::BibleSource;
+use crate::commentary::CommentaryManager;
+use crate::models::{AppTab, Chapter, PassageRef, TranslationInfo};
+use crate::parallel::{align, counterpart_chapters};
+use crate::state::{AppState, Overlay, Side, SideText};
+use crate::theme::{ThemeMode, TypographySettings};
+use crate::ui::animation::AnimatedValue;
+use crate::ui::commentary_panel::{COMMENTARY_PANEL_OPEN_WIDTH, panel_width_animation};
+use crate::ui::kit::Layout;
+use crate::ui::paintings::Backdrop;
+use crate::ui::reader::ReaderPage;
+use crate::ui::sheets::SearchState;
+use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
+use crate::ui::text_input::{InputEvent, TextInput};
+use crate::ui::vespers_view::DailyText;
+use gpui::{
+    AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    ParentElement, Render, Styled, WeakEntity, Window, div, prelude::*, px,
+};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+const MAX_PARALLELS: usize = 2;
+
 pub struct BibleApp {
     pub state: AppState,
     focus_handle: FocusHandle,
     sidebar_anim: AnimatedValue,
     commentary_anim: AnimatedValue,
-    session_progress_anim: AnimatedValue,
+    progress_anim: AnimatedValue,
+    pub(super) page: ReaderPage,
+    /// Raised whenever another passage or set of translations is asked for, so
+    /// that texts arriving late are not shown in the wrong place.
+    load_turn: u64,
+    /// Whole translations already asked for.
+    downloads: HashSet<String>,
+    toast_turn: u64,
+    pub(super) picked_book: Option<String>,
+    pub search_input: Entity<TextInput>,
+    pub translation_input: Entity<TextInput>,
+    pub note_input: Entity<TextInput>,
+    pub(super) search: SearchState,
+    pub(super) daily: Option<DailyText>,
+    pub(super) backdrop: Option<Backdrop>,
 }
 
 impl BibleApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::ui::ornaments::init_png_ornaments(cx.svg_renderer());
         let state = AppState::new();
-        let sidebar_anim = AnimatedValue::for_panel(if state.sidebar_open {
-            SIDEBAR_OPEN_WIDTH
-        } else {
-            0.0
-        });
-        let commentary_anim = panel_width_animation(state.commentary_open);
-        let session_progress_anim = AnimatedValue::for_progress(0.0);
+        let search_input =
+            cx.new(|cx| TextInput::new("A passage like John 3:16, or words", false, cx));
+        let translation_input = cx.new(|cx| TextInput::new("Language or name", false, cx));
+        let note_input = cx.new(|cx| TextInput::new("What do you notice here?", true, cx));
+        cx.subscribe_in(&search_input, window, |app, _, event, window, cx| match event {
+            InputEvent::Changed => app.search_changed(cx),
+            InputEvent::Submitted => app.search_submitted(window, cx),
+        })
+        .detach();
+        cx.subscribe(&translation_input, |_, _, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&note_input, window, |app, _, event, window, cx| {
+            if *event == InputEvent::Submitted {
+                app.save_note(window, cx);
+            }
+        })
+        .detach();
+        #[cfg(target_os = "macos")]
+        cx.observe_global::<crate::update::Updater>(|_, cx| cx.notify()).detach();
 
-        Self {
+        let mut app = Self {
+            sidebar_anim: AnimatedValue::for_panel(0.0),
+            commentary_anim: panel_width_animation(false),
+            progress_anim: AnimatedValue::for_progress(0.0),
             state,
             focus_handle: cx.focus_handle(),
-            sidebar_anim,
-            commentary_anim,
-            session_progress_anim,
+            page: ReaderPage::default(),
+            load_turn: 0,
+            downloads: HashSet::new(),
+            toast_turn: 0,
+            picked_book: None,
+            search_input,
+            translation_input,
+            note_input,
+            search: SearchState::default(),
+            daily: None,
+            backdrop: None,
+        };
+        app.theme_inputs(cx);
+        match crate::prefs::Prefs::load().translation {
+            Some(info) if info.id != app.state.current_translation().id => {
+                app.open_translation(info.id, false, cx);
+            }
+            _ => app.load_passage(cx),
         }
+        app
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus_handle.clone()
     }
 
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.state.toggle_sidebar();
-        self.sidebar_anim.set_target(if self.state.sidebar_open {
-            SIDEBAR_OPEN_WIDTH
-        } else {
-            0.0
-        });
+    pub fn save_prefs(&self) {
+        self.state.prefs().save();
+    }
+
+    /// Hands the keyboard back to the page.
+    pub fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.dismiss_virtual_keyboard();
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Shows a short message that goes away by itself.
+    pub fn toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.state.toast_message = Some(message.into());
+        self.toast_turn += 1;
+        let turn = self.toast_turn;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(3200)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.toast_turn == turn {
+                    app.state.toast_message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
-    /// Snaps all panel animations immediately to their current target state.
-    pub fn snap_animations(&mut self) {
-        self.sidebar_anim.snap(if self.state.sidebar_open {
-            SIDEBAR_OPEN_WIDTH
+    // ------------------------------------------------------------- Appearance
+
+    fn theme_inputs(&self, cx: &mut Context<Self>) {
+        let theme = self.state.theme;
+        for input in [&self.search_input, &self.translation_input, &self.note_input] {
+            input.update(cx, |input, _| input.theme = theme);
+        }
+    }
+
+    pub fn change_typography(
+        &mut self,
+        change: impl FnOnce(&mut TypographySettings),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.state.typography);
+        self.save_prefs();
+        cx.notify();
+    }
+
+    pub fn set_paper(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+        self.state.set_theme_mode(mode);
+        self.theme_inputs(cx);
+        self.save_prefs();
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------- Navigation
+
+    pub fn select_tab(&mut self, tab: AppTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(window, cx);
+        if self.state.office_place.is_some() {
+            self.leave_office(cx);
+        }
+        self.state.active_tab = tab;
+        cx.notify();
+    }
+
+    pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.overlay = Some(overlay);
+        let phone = Layout::of(window).phone;
+        match overlay {
+            Overlay::Passages => self.picked_book = None,
+            Overlay::Search => {
+                self.search_input.update(cx, |input, cx| {
+                    input.set_text("", cx);
+                    input.focus(window, cx);
+                });
+                self.search = SearchState::default();
+            }
+            Overlay::Translations => {
+                self.translation_input.update(cx, |input, cx| {
+                    input.set_text("", cx);
+                    // On a phone the keyboard would hide the list.
+                    if !phone {
+                        input.focus(window, cx);
+                    }
+                });
+                self.load_catalog(cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.overlay == Some(overlay) {
+            self.close_overlay(window, cx);
         } else {
-            0.0
-        });
-        self.commentary_anim.snap(if self.state.commentary_open {
+            self.open_overlay(overlay, window, cx);
+        }
+    }
+
+    pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.overlay.take().is_some() {
+            self.focus_page(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.state.toggle_sidebar();
+        self.sidebar_anim
+            .set_target(if self.state.sidebar_open { SIDEBAR_OPEN_WIDTH } else { 0.0 });
+        cx.notify();
+    }
+
+    /// Puts panels straight into place, for screenshots.
+    pub fn snap_animations(&mut self) {
+        self.sidebar_anim
+            .snap(if self.state.sidebar_open { SIDEBAR_OPEN_WIDTH } else { 0.0 });
+        self.commentary_anim
+            .snap(if self.state.commentary_open { COMMENTARY_PANEL_OPEN_WIDTH } else { 0.0 });
+    }
+
+    /// Opens a passage the reader asked for.
+    pub fn go_to(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
+        if self.state.office_place.take().is_some() {
+            self.state.active_practice = None;
+            self.state.resume_passage = None;
+        }
+        self.state.active_tab = AppTab::Read;
+        self.open_passage(passage, cx);
+        self.save_prefs();
+    }
+
+    pub(super) fn open_passage(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
+        if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
+            self.load_passage(cx);
+        } else if let Some(index) = self.state.current.verse.and_then(|n| {
+            let chapter = self.state.current_chapter()?;
+            chapter.verses.iter().position(|v| v.number == n)
+        }) {
+            self.scroll_to_verse(index);
+        }
+        cx.notify();
+    }
+
+    pub fn turn_chapter(&mut self, step: i32, cx: &mut Context<Self>) {
+        if self.state.office_place.is_some() {
+            return;
+        }
+        if let Some(passage) = self.state.neighbour(step) {
+            self.go_to(passage, cx);
+        }
+    }
+
+    /// In the sidebar, the first click shows a book's chapters.
+    pub fn expand_or_open_book(&mut self, book_id: &str, cx: &mut Context<Self>) {
+        let chapters = self
+            .state
+            .books()
+            .iter()
+            .find(|b| b.id == book_id)
+            .map_or(1, |b| b.chapter_count);
+        if chapters == 1 {
+            self.go_to(PassageRef::chapter(book_id, 1), cx);
+            return;
+        }
+        let open = self.state.expanded_book_id.as_deref() == Some(book_id);
+        self.state.expanded_book_id = (!open).then(|| book_id.to_string());
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------------- Loading
+
+    fn active_parallels(&self) -> Vec<TranslationInfo> {
+        if self.state.parallel_on {
+            self.state.parallels.iter().take(MAX_PARALLELS).cloned().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Loads the current chapter in every translation on screen: at once when
+    /// the texts are on the device, otherwise as they arrive.
+    pub fn load_passage(&mut self, cx: &mut Context<Self>) {
+        self.load_turn += 1;
+        let turn = self.load_turn;
+        let source = self.state.bible_repo.source();
+        let main_id = self.state.current_translation().id.clone();
+        let (book, number) = (self.state.current.book_id.clone(), self.state.current.chapter);
+        let parallels = self.active_parallels();
+
+        let main = source.load_chapter_local(&main_id, &book, number).map(Arc::new);
+        self.state.chapter_error = None;
+        self.state.chapter_loading = main.is_none();
+        self.state.sides = parallels
+            .iter()
+            .map(|info| Side {
+                info: info.clone(),
+                text: main
+                    .as_ref()
+                    .and_then(|main| local_side(&source, &main_id, main, &info.id))
+                    .unwrap_or(SideText::Loading),
+            })
+            .collect();
+        let main_ready = main.is_some();
+        let sides_ready = self
+            .state
+            .sides
+            .iter()
+            .all(|s| !matches!(s.text, SideText::Loading));
+        self.state.current_chapter_data = main;
+        if self.state.commentary_open {
+            self.refresh_commentary_if_needed(cx);
+        }
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            if !main_ready || !sides_ready {
+                let main = load_chapter(&source, &main_id, &book, number, cx).await;
+                let error = match &main {
+                    Ok(_) => None,
+                    Err(_) => Some(explain_failure(&source, &main_id, &book, cx).await),
+                };
+                let main = main.ok().map(Arc::new);
+                let current = this
+                    .update(cx, |app, cx| {
+                        if app.load_turn != turn {
+                            return false;
+                        }
+                        app.state.chapter_loading = false;
+                        app.state.chapter_error = error;
+                        app.state.current_chapter_data = main.clone();
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                let Some(main) = main.filter(|_| current) else {
+                    return;
+                };
+                for (i, info) in parallels.iter().enumerate() {
+                    let text = load_side(&source, &main_id, &main, &info.id, cx).await;
+                    let _ = this.update(cx, |app, cx| {
+                        if app.load_turn == turn
+                            && let Some(side) = app.state.sides.get_mut(i)
+                        {
+                            side.text = text;
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+            prepare_ahead(&this, &source, turn, cx).await;
+        })
+        .detach();
+    }
+
+    fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        const ONLY_BUNDLED: usize = 6;
+        if self.state.catalog_translations.len() > ONLY_BUNDLED || self.state.library_refreshing {
+            return;
+        }
+        self.state.library_refreshing = true;
+        self.state.library_status = None;
+        let source = self.state.bible_repo.source();
+        cx.spawn(async move |this, cx| {
+            source.ensure_catalog().await;
+            let list = cx
+                .background_executor()
+                .spawn(async move { source.list_translations() })
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |app, cx| {
+                app.state.library_refreshing = false;
+                if list.len() > ONLY_BUNDLED {
+                    app.state.catalog_translations = list
+                        .into_iter()
+                        .map(|t| match crate::bible_api::bundled::bundled_translation(&t.id) {
+                            Some(bundled) => bundled.info.clone(),
+                            None => t,
+                        })
+                        .collect();
+                } else {
+                    app.state.library_status =
+                        Some("You’re offline. These translations are on this device.".into());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ----------------------------------------------------------- Translations
+
+    pub fn switch_translation(&mut self, id: String, cx: &mut Context<Self>) {
+        self.state.overlay = None;
+        let old = self.state.current_translation().clone();
+        if id == old.id {
+            cx.notify();
+            return;
+        }
+        // Choosing the one alongside trades places with it.
+        if let Some(side) = self.state.parallels.iter_mut().find(|p| p.id == id) {
+            *side = old;
+        }
+        self.open_translation(id, true, cx);
+    }
+
+    pub fn swap_translations(&mut self, cx: &mut Context<Self>) {
+        if let Some(first) = self.state.parallels.first().map(|p| p.id.clone()) {
+            let overlay = self.state.overlay;
+            self.switch_translation(first, cx);
+            self.state.overlay = overlay;
+        }
+    }
+
+    fn open_translation(&mut self, id: String, announce: bool, cx: &mut Context<Self>) {
+        self.load_turn += 1;
+        let turn = self.load_turn;
+        self.state.chapter_loading = true;
+        let source = self.state.bible_repo.source();
+        cx.spawn(async move |this, cx| {
+            source.ensure_books(&id).await;
+            let wanted = id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { source.prepare_translation(&wanted) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.load_turn != turn {
+                    return;
+                }
+                match result {
+                    Ok((info, books)) => {
+                        let old = app.state.current_translation().id.clone();
+                        let current = &mut app.state.current;
+                        // Stay with the same psalm where the numbering differs.
+                        if announce
+                            && let Some(chapter) =
+                                counterpart_chapters(&old, &info.id, &current.book_id, current.chapter)
+                                    .first()
+                            && *chapter != current.chapter
+                        {
+                            *current = PassageRef::chapter(current.book_id.clone(), *chapter);
+                        }
+                        app.state.bible_repo.apply_translation(info, books);
+                        app.save_prefs();
+                    }
+                    Err(_) => app.toast("That translation couldn’t be opened. Are you online?", cx),
+                }
+                app.load_passage(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Puts a translation alongside, or takes it away again.
+    pub fn toggle_side(&mut self, id: &str, cx: &mut Context<Self>) {
+        let state = &mut self.state;
+        let showing = state.is_parallel() && state.parallels.iter().any(|p| p.id == id);
+        if showing {
+            state.parallels.retain(|p| p.id != id);
+        } else {
+            let Some(info) = state.catalog_translations.iter().find(|t| t.id == id).cloned() else {
+                return;
+            };
+            if !state.parallel_on {
+                state.parallels.clear();
+            }
+            state.parallels.retain(|p| p.id != id);
+            // The newest choice comes first, which is the one a phone shows.
+            state.parallels.insert(0, info);
+            state.parallels.truncate(MAX_PARALLELS);
+        }
+        state.parallel_on = !state.parallels.is_empty();
+        self.save_prefs();
+        self.load_passage(cx);
+    }
+
+    /// Turns reading two together on or off. The first time, it starts with a
+    /// likely partner: Latin beside English, English beside anything else.
+    pub fn toggle_parallel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.state;
+        if state.parallels.is_empty() {
+            let own = state.current_translation();
+            let partner = if own.language == "eng" { "lat_clv" } else { "eng_kjv" };
+            let Some(bundled) = crate::bible_api::bundled::bundled_translation(partner) else {
+                return;
+            };
+            let name = bundled.info.name.clone();
+            state.parallels = vec![bundled.info.clone()];
+            state.parallel_on = true;
+            self.toast(format!("With the {name}. Choose another from the label above."), cx);
+        } else {
+            state.parallel_on = !state.parallel_on;
+        }
+        self.save_prefs();
+        self.load_passage(cx);
+    }
+
+    // ------------------------------------------------------------- Commentary
+
+    pub fn toggle_commentary_panel(&mut self, cx: &mut Context<Self>) {
+        self.state.commentary_open = !self.state.commentary_open;
+        self.commentary_anim.set_target(if self.state.commentary_open {
             COMMENTARY_PANEL_OPEN_WIDTH
         } else {
             0.0
         });
-    }
-
-    pub fn toggle_commentary_panel(&mut self, cx: &mut Context<Self>) {
-        self.state.commentary_open = !self.state.commentary_open;
-        self.commentary_anim
-            .set_target(if self.state.commentary_open {
-                COMMENTARY_PANEL_OPEN_WIDTH
-            } else {
-                0.0
-            });
         if self.state.commentary_open {
             self.refresh_commentary_if_needed(cx);
         }
@@ -111,78 +518,67 @@ impl BibleApp {
     }
 
     pub fn open_commentary_for_selection(&mut self, cx: &mut Context<Self>) {
-        self.state.commentary_open = true;
-        self.commentary_anim.set_target(COMMENTARY_PANEL_OPEN_WIDTH);
-        self.refresh_commentary_if_needed(cx);
-        cx.notify();
+        if !self.state.commentary_open {
+            self.toggle_commentary_panel(cx);
+        }
     }
 
     pub fn refresh_commentary_if_needed(&mut self, cx: &mut Context<Self>) {
-        // Strictly opt-in: never fetch commentary unless the user has enabled a source.
-        let Some(source_id) = self.state.active_commentary_source_id.clone() else {
+        // Strictly opt-in: nothing is fetched until a source has been enabled.
+        let manager = self.state.commentary_manager.lock().ok().map(|m| m.clone());
+        let enabled = |id: &String| {
+            manager
+                .as_ref()
+                .and_then(|m| m.sources().get(id))
+                .is_some_and(|s| s.enabled && CommentaryManager::is_available(s))
+        };
+        let source_id = self.state.active_commentary_source_id.clone().filter(enabled);
+        let (Some(source_id), Some(manager)) = (source_id, manager.clone()) else {
             self.state.loaded_commentary = None;
             self.state.commentary_loading = false;
             self.state.commentary_error = None;
             return;
         };
-        let is_enabled = self
-            .state
-            .commentary_manager
-            .lock()
-            .ok()
-            .and_then(|mgr| mgr.sources().get(&source_id).map(|s| s.enabled))
-            .unwrap_or(false);
-        if !is_enabled {
-            self.state.loaded_commentary = None;
-            self.state.commentary_loading = false;
+        let (book, chapter) = (self.state.current.book_id.clone(), self.state.current.chapter);
+        if self.state.loaded_commentary.as_ref().is_some_and(|c| {
+            c.source_id == source_id && c.book_id.eq_ignore_ascii_case(&book) && c.chapter == chapter
+        }) {
             return;
         }
-        let book_id = self.state.current.book_id.clone();
-        let chapter = self.state.current.chapter;
-
-        if let Some(loaded) = &self.state.loaded_commentary
-            && loaded.source_id == source_id
-            && loaded.book_id.eq_ignore_ascii_case(&book_id)
-            && loaded.chapter == chapter
-        {
-            return;
-        }
-
-        // Instant check in local disk cache
-        if let Ok(mgr) = self.state.commentary_manager.lock()
-            && let Some(cached) = mgr.cached(&source_id, &book_id, chapter)
-        {
+        if let Some(cached) = manager.cached(&source_id, &book, chapter) {
             self.state.loaded_commentary = Some(cached);
             self.state.commentary_loading = false;
             self.state.commentary_error = None;
             return;
         }
 
+        self.state.loaded_commentary = None;
         self.state.commentary_loading = true;
         self.state.commentary_error = None;
-        let mgr = Arc::clone(&self.state.commentary_manager);
-
         cx.spawn(async move |this, cx| {
+            #[cfg(target_family = "wasm")]
+            if let Some((url, key)) = manager.raw_document(&source_id, &book, chapter)
+                && let Ok(body) = crate::platform::http::fetch_text(&url).await
+            {
+                let _ = manager.cache().put(&key, &body);
+            }
+            let (wanted, wanted_book) = (source_id.clone(), book.clone());
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let guard = mgr
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("commentary manager lock poisoned"))?;
-                    guard.fetch_or_offline(&source_id, &book_id, chapter)
-                })
+                .spawn(async move { manager.fetch_or_offline(&wanted, &wanted_book, chapter) })
                 .await;
-
             let _ = this.update(cx, |app, cx| {
-                app.state.commentary_loading = false;
+                let state = &mut app.state;
+                if state.current.book_id != book
+                    || state.current.chapter != chapter
+                    || state.active_commentary_source_id.as_ref() != Some(&source_id)
+                {
+                    return;
+                }
+                state.commentary_loading = false;
                 match result {
-                    Ok(comm) => {
-                        app.state.loaded_commentary = Some(comm);
-                        app.state.commentary_error = None;
-                    }
-                    Err(err) => {
-                        app.state.commentary_error = Some(err.to_string());
-                    }
+                    Ok(commentary) => state.loaded_commentary = Some(commentary),
+                    Err(err) => state.commentary_error = Some(err.to_string()),
                 }
                 cx.notify();
             });
@@ -190,1070 +586,231 @@ impl BibleApp {
         .detach();
     }
 
-    pub fn navigate_and_fetch(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
-        let needs_fetch = self.state.navigate_to(passage);
-        if needs_fetch {
-            self.fetch_current_chapter_bg(cx);
-        }
-        if self.state.commentary_open {
-            self.refresh_commentary_if_needed(cx);
-        }
-        cx.notify();
+    pub(super) fn session_progress(&self) -> f32 {
+        self.progress_anim.current()
     }
 
-    pub fn select_book_and_fetch(&mut self, book_id: &str, cx: &mut Context<Self>) {
-        let needs_fetch = self.state.select_book(book_id);
-        if needs_fetch {
-            self.fetch_current_chapter_bg(cx);
-        }
-        if self.state.commentary_open {
-            self.refresh_commentary_if_needed(cx);
-        }
-        cx.notify();
-    }
+    // --------------------------------------------------------------- Keyboard
 
-    pub fn select_chapter_and_fetch(&mut self, book_id: &str, ch: u16, cx: &mut Context<Self>) {
-        let needs_fetch = self.state.select_chapter(book_id, ch);
-        if needs_fetch {
-            self.fetch_current_chapter_bg(cx);
-        }
-        if self.state.commentary_open {
-            self.refresh_commentary_if_needed(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn go_prev_chapter(&mut self, cx: &mut Context<Self>) {
-        if let Some(needs_fetch) = self.state.prev_chapter() {
-            if needs_fetch {
-                self.fetch_current_chapter_bg(cx);
-            }
-            if self.state.commentary_open {
-                self.refresh_commentary_if_needed(cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn go_next_chapter(&mut self, cx: &mut Context<Self>) {
-        if let Some(needs_fetch) = self.state.next_chapter() {
-            if needs_fetch {
-                self.fetch_current_chapter_bg(cx);
-            }
-            if self.state.commentary_open {
-                self.refresh_commentary_if_needed(cx);
-            }
-            cx.notify();
-        }
-    }
-
-    fn fetch_current_chapter_bg(&mut self, cx: &mut Context<Self>) {
-        let source = self.state.bible_repo.source();
-        let tid = self.state.current_translation().id.clone();
-        let book = self.state.current.book_id.clone();
-        let ch = self.state.current.chapter;
-
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { source.load_chapter(&tid, &book, ch) })
-                .await;
-
-            let _ = this.update(cx, |app, cx| {
-                app.state.chapter_loading = false;
-                if let Ok(loaded) = res {
-                    app.state.current_chapter_data = Some(loaded);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn open_library_modal(&mut self, cx: &mut Context<Self>) {
-        self.state.library_open = true;
-        self.state.library_query.clear();
-        if self.state.catalog_translations.len() <= 6 && !self.state.library_refreshing {
-            self.refresh_translation_catalog_bg(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn refresh_translation_catalog_bg(&mut self, cx: &mut Context<Self>) {
-        self.state.library_refreshing = true;
-        self.state.library_status = Some("Fetching catalog from HelloAO…".into());
-        let source = self.state.bible_repo.source();
-
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { source.list_translations() })
-                .await;
-
-            let _ = this.update(cx, |app, cx| {
-                app.state.library_refreshing = false;
-                match res {
-                    Ok(list) => {
-                        app.state.library_status =
-                            Some(format!("{} translations available", list.len()));
-                        app.state.catalog_translations = list;
-                    }
-                    Err(err) => {
-                        app.state.library_status =
-                            Some(format!("Offline — showing bundled/cached ({err})"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn switch_translation_bg(&mut self, translation_id: String, cx: &mut Context<Self>) {
-        self.state.library_open = false;
-        self.state.chapter_loading = true;
-        let source = self.state.bible_repo.source();
-        let book = self.state.current.book_id.clone();
-        let ch = self.state.current.chapter;
-
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let (info, books) = source.prepare_translation(&translation_id)?;
-                    let loaded = source.load_chapter(&info.id, &book, ch).ok();
-                    Ok::<_, anyhow::Error>((info, books, loaded))
-                })
-                .await;
-
-            let _ = this.update(cx, |app, cx| {
-                app.state.chapter_loading = false;
-                match res {
-                    Ok((info, books, maybe_ch)) => {
-                        let label = format!(
-                            "Switched to {} ({})",
-                            info.name,
-                            LanguageCode(info.language.clone()).badge()
-                        );
-                        app.state.bible_repo.apply_translation(info, books);
-                        if let Some(c) = maybe_ch {
-                            app.state.current_chapter_data = Some(c);
-                        }
-                        app.state.toast_message = Some(label);
-                    }
-                    Err(err) => {
-                        app.state.toast_message = Some(format!("Could not switch: {err}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn save_note_draft(&mut self, cx: &mut Context<Self>) {
-        let body = self.state.note_draft.trim().to_string();
-        if !body.is_empty() {
-            let book_name = self
-                .state
-                .current_chapter()
-                .map(|c| c.book_name.clone())
-                .unwrap_or_else(|| self.state.current.book_id.clone());
-            self.state
-                .study
-                .upsert_note(self.state.current.clone(), book_name, body);
-            let _ = self.state.study.save();
-            self.state.toast_message = Some("Saved study note".into());
-        }
-        self.state.note_editor_open = false;
-        cx.notify();
-    }
-
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
+        let command = mods.platform || mods.control;
 
-        // Cmd+K / Ctrl+K opens quick search
-        if (mods.platform || mods.control) && key.eq_ignore_ascii_case("k") {
-            self.state.search_open = !self.state.search_open;
-            if self.state.search_open {
-                self.state.search_query.clear();
-            }
-            cx.notify();
+        if command && (key.eq_ignore_ascii_case("k") || key.eq_ignore_ascii_case("f")) {
+            self.toggle_overlay(Overlay::Search, window, cx);
+            window.prevent_default();
             return;
         }
-
-        // Escape dismisses modals / editors
         if key == "escape" {
-            if self.state.search_open {
-                self.state.search_open = false;
-            } else if self.state.library_open {
-                self.state.library_open = false;
-            } else if self.state.typography_popover_open {
-                self.state.typography_popover_open = false;
+            if self.state.overlay.is_some() {
+                self.close_overlay(window, cx);
             } else if self.state.note_editor_open {
                 self.state.note_editor_open = false;
+                self.focus_page(window, cx);
             } else if self.state.prayer_picker_open {
                 self.state.prayer_picker_open = false;
             } else if self.state.current.verse.is_some() {
                 self.state.select_verse(None, false);
+            } else if self.state.office_place.is_some() {
+                self.leave_office(cx);
             }
             cx.notify();
             return;
         }
-
-        // Route typing to active text modal/editor
-        if self.state.search_open {
-            if key == "backspace" {
-                self.state.search_query.pop();
-                cx.notify();
-            } else if key == "enter" {
-                if let Some(p) = crate::study::parse_reference(&self.state.search_query) {
-                    self.state.search_open = false;
-                    self.navigate_and_fetch(p, cx);
-                }
-            } else if let Some(ch) = &event.keystroke.key_char
-                && !mods.platform
-                && !mods.control
-            {
-                self.state.search_query.push_str(ch);
-                cx.notify();
-            }
+        // The rest are plain keys, which belong to a text field if one is open.
+        if command || self.state.overlay.is_some() || self.state.note_editor_open {
             return;
         }
-
-        if self.state.library_open {
-            if key == "backspace" {
-                self.state.library_query.pop();
-                cx.notify();
-            } else if let Some(ch) = &event.keystroke.key_char
-                && !mods.platform
-                && !mods.control
-            {
-                self.state.library_query.push_str(ch);
-                cx.notify();
-            }
-            return;
-        }
-
-        if self.state.note_editor_open {
-            if key == "backspace" {
-                self.state.note_draft.pop();
-                cx.notify();
-            } else if key == "enter" {
-                self.save_note_draft(cx);
-            } else if let Some(ch) = &event.keystroke.key_char
-                && !mods.platform
-                && !mods.control
-            {
-                self.state.note_draft.push_str(ch);
-                cx.notify();
-            }
-            return;
-        }
-
-        // First-Letter Recall typing in active Memorize session
-        if self.state.active_tab == AppTab::Memorize
-            && let Some(ch_str) = &event.keystroke.key_char
-            && !mods.platform
-            && !mods.control
-            && let Some(ch) = ch_str.chars().next()
-            && self.state.practice_handle_first_letter_char(ch)
+        if self.state.active_practice.is_some()
+            && let Some(letter) = event.keystroke.key_char.as_ref().and_then(|s| s.chars().next())
+            && self.state.practice_handle_first_letter_char(letter)
         {
             cx.notify();
+            return;
+        }
+        if self.state.active_tab == AppTab::Read {
+            match key {
+                "left" => self.turn_chapter(-1, cx),
+                "right" => self.turn_chapter(1, cx),
+                _ => {}
+            }
         }
     }
+}
 
-    fn build_commentary_panel_view(&self, width_px: f32) -> CommentaryPanelView {
-        let focused_reference = self.state.current.selected_range().map(|(s, e)| {
-            let p = PassageRef::verse_range(
-                &self.state.current.book_id,
-                self.state.current.chapter,
-                s,
-                e,
-            );
-            let bname = self.state.current_chapter().map(|c| c.book_name.as_str());
-            format_passage_ref(&p, bname)
-        });
+/// Loads a chapter, over the network if need be.
+async fn load_chapter(
+    source: &Arc<BibleSource>,
+    id: &str,
+    book: &str,
+    chapter: u16,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<Chapter> {
+    source.ensure_chapter(id, book, chapter).await;
+    let (source, id, book) = (source.clone(), id.to_string(), book.to_string());
+    cx.background_executor()
+        .spawn(async move { source.load_chapter(&id, &book, chapter) })
+        .await
+}
 
-        let sources: Vec<CommentarySourceItem> = self
-            .state
-            .commentary_manager
-            .lock()
-            .map(|mgr| {
-                mgr.sources()
-                    .all()
-                    .iter()
-                    .map(|s| {
-                        let (fallback_trad, fallback_sum) =
-                            crate::commentary::config::default_theological_info(&s.id);
-                        CommentarySourceItem {
-                            id: s.id.clone(),
-                            name: s.name.clone(),
-                            short_name: s
-                                .name
-                                .split(" — ")
-                                .next()
-                                .unwrap_or(&s.name)
-                                .to_string(),
-                            enabled: s.enabled,
-                            is_custom: s.provider
-                                == crate::commentary::CommentaryProviderKind::CustomJsonUrl,
-                            url_template: s.url_template.clone(),
-                            tradition: if s.tradition.is_empty() {
-                                fallback_trad.into()
-                            } else {
-                                s.tradition.clone()
-                            },
-                            theological_summary: if s.theological_summary.is_empty() {
-                                fallback_sum.into()
-                            } else {
-                                s.theological_summary.clone()
-                            },
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|_| CommentaryPanelView::default_sources());
+/// Whether a translation has a book; `None` if its book list is out of reach.
+async fn has_book(source: &Arc<BibleSource>, id: &str, book: &str, cx: &mut AsyncApp) -> Option<bool> {
+    source.ensure_books(id).await;
+    let (source, id, book) = (source.clone(), id.to_string(), book.to_string());
+    cx.background_executor()
+        .spawn(async move { source.load_books(&id) })
+        .await
+        .ok()
+        .map(|books| books.iter().any(|b| b.id.eq_ignore_ascii_case(&book)))
+}
 
-        let cards: Vec<CommentaryCardView> = match &self.state.loaded_commentary {
-            Some(comm) => {
-                let matched = match self.state.current.selected_range() {
-                    Some((s, e)) => comm.for_verse_range(s, e),
-                    None => comm.sections.iter().collect(),
-                };
-                matched
-                    .into_iter()
-                    .map(|sec| CommentaryCardView {
-                        verse_range: sec.verse_badge().unwrap_or_else(|| "Overview".into()),
-                        heading: sec.heading.clone(),
-                        paragraphs: sec.paragraphs.clone(),
-                        source_label: comm.attribution.clone(),
-                        source_url_label: comm.source_url.clone(),
-                    })
-                    .collect()
-            }
-            None => Vec::new(),
+async fn explain_failure(source: &Arc<BibleSource>, id: &str, book: &str, cx: &mut AsyncApp) -> String {
+    if has_book(source, id, book, cx).await == Some(false) {
+        "This translation doesn’t include this book. Choose another translation or passage.".into()
+    } else {
+        "Vesper couldn’t reach the text. Check your connection.".into()
+    }
+}
+
+fn local_side(source: &BibleSource, main_id: &str, main: &Chapter, id: &str) -> Option<SideText> {
+    let chapters: Vec<Chapter> = counterpart_chapters(main_id, id, &main.book_id, main.number)
+        .into_iter()
+        .map(|c| source.load_chapter_local(id, &main.book_id, c))
+        .collect::<Option<_>>()?;
+    Some(aligned(main_id, main, id, chapters))
+}
+
+fn aligned(main_id: &str, main: &Chapter, id: &str, chapters: Vec<Chapter>) -> SideText {
+    SideText::Ready {
+        rows: align(main_id, main, id, &chapters),
+        chapters: chapters.into_iter().map(Arc::new).collect(),
+    }
+}
+
+async fn load_side(
+    source: &Arc<BibleSource>,
+    main_id: &str,
+    main: &Chapter,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> SideText {
+    let mut chapters = Vec::new();
+    for number in counterpart_chapters(main_id, id, &main.book_id, main.number) {
+        if let Ok(chapter) = load_chapter(source, id, &main.book_id, number, cx).await {
+            chapters.push(chapter);
+        }
+    }
+    if chapters.is_empty() {
+        return if has_book(source, id, &main.book_id, cx).await == Some(false) {
+            SideText::Missing
+        } else {
+            SideText::Failed
         };
-
-        CommentaryPanelView {
-            width_px,
-            focused_reference,
-            active_source_id: self
-                .state
-                .active_commentary_source_id
-                .clone()
-                .unwrap_or_default(),
-            sources,
-            settings_open: self.state.commentary_settings_open,
-            expanded_info_source_id: self.state.expanded_commentary_info_id.clone(),
-            is_loading: self.state.commentary_loading,
-            is_offline: self.state.commentary_error.is_some() && cards.is_empty(),
-            status_message: self.state.commentary_error.clone(),
-            cards,
-            custom_url_template: Some(
-                "https://enduringword.com/bible-commentary/{book}-{chapter}/".into(),
-            ),
-        }
     }
+    aligned(main_id, main, id, chapters)
+}
 
-    fn build_library_modal_view(&self) -> LibraryModalView {
-        let active_id = self.state.current_translation().id.clone();
-        let bundled_ids: Vec<&str> = bundled::bundled_library()
-            .iter()
-            .map(|b| b.info.id.as_str())
-            .collect();
-        let cached_ids: Vec<String> = self
-            .state
-            .bible_repo
-            .source()
-            .cache()
-            .map(|c| c.cached_translations())
-            .unwrap_or_default();
-
-        let translations = self
-            .state
-            .catalog_translations
-            .iter()
-            .map(|info| {
-                let status = if bundled_ids.iter().any(|b| b.eq_ignore_ascii_case(&info.id)) {
-                    TranslationStatus::Bundled
-                } else if cached_ids.iter().any(|c| c.eq_ignore_ascii_case(&info.id)) {
-                    TranslationStatus::Cached
-                } else {
-                    TranslationStatus::Download
-                };
-                TranslationItemView::from_info(
-                    info,
-                    status,
-                    info.id.eq_ignore_ascii_case(&active_id),
-                )
-            })
-            .collect();
-
-        LibraryModalView {
-            is_open: self.state.library_open,
-            active_filter: self.state.library_filter,
-            search_query: self.state.library_query.clone(),
-            translations,
-            is_refreshing: self.state.library_refreshing,
-            status_message: self.state.library_status.clone(),
-        }
-    }
-
-    fn build_memorize_dashboard_view(&self) -> MemorizeDashboardView {
-        let now = Utc::now();
-        let deck = &self.state.memorize_data.deck;
-        let daily_due_count = deck.due_count(now);
-        let overall_mastery = deck.overall_retention();
-
-        let deck_items = deck
-            .items
-            .iter()
-            .map(|item| DeckCardView {
-                id: item.key.storage_id(),
-                title: item.title.clone(),
-                subtitle: item.subtitle.clone(),
-                language_badge: item.key.language.badge(),
-                kind_label: item.key.kind.label().into(),
-                stage_label: learning_to_practice_stage(item.review.current_stage)
-                    .short_label()
-                    .into(),
-                mastery: item.review.mastery_score,
-                is_due: item.is_due(now),
-            })
-            .collect();
-
-        let prayer_catalog = builtin_prayers()
-            .iter()
-            .map(|p| {
-                let lang = LanguageCode(p.language.to_string());
-                let key = crate::memorize::MemoryItemKey::prayer(p.id, lang.clone());
-                let preview: String = p.text.chars().take(90).collect();
-                PrayerCatalogItemView {
-                    id: format!("{}::{}", p.id, p.language),
-                    title: p.title.into(),
-                    language_badge: lang.badge(),
-                    preview: format!("{preview}…"),
-                    already_in_deck: deck.contains(&key),
-                }
-            })
-            .collect();
-
-        MemorizeDashboardView {
-            daily_due_count,
-            daily_completed_count: 0,
-            streak_days: self.state.memorize_data.streak.current,
-            overall_mastery,
-            deck_items,
-            active_filter: self.state.memorize_filter,
-            prayer_catalog,
-            prayer_picker_open: self.state.prayer_picker_open,
-            prayer_picker_language: self.state.prayer_picker_language.clone(),
-        }
-    }
-
-    fn build_memorize_session_view(&self, progress: f32) -> Option<MemorizeSessionView> {
-        let practice = self.state.active_practice.as_ref()?;
-        let (done, total_opt) = practice.session.progress();
-        let mode = match practice.session.mode {
-            SessionMode::DailyInterleaved => PracticeMode::DailyInterleaved {
-                current_index: (done + 1).min(total_opt.unwrap_or(1).max(1)),
-                total_items: total_opt.unwrap_or(1).max(1),
-            },
-            SessionMode::Freeplay => PracticeMode::Freeplay,
-        };
-
-        let current_item = practice
-            .session
-            .current()
-            .and_then(|k| self.state.memorize_data.deck.get(k));
-
-        let item_title = current_item
-            .map(|i| i.title.clone())
-            .unwrap_or_else(|| "Session".into());
-        let language_badge = current_item
-            .map(|i| i.key.language.badge())
-            .unwrap_or_else(|| "EN".into());
-
-        let content = match &practice.exercise {
-            ActiveExercise::Read => {
-                let item = current_item?;
-                SessionContentView::Read(ReadStageView {
-                    text: item.text.clone(),
-                    reference_or_source: item.title.clone(),
-                    translation_label: (!item.subtitle.is_empty()).then(|| item.subtitle.clone()),
-                })
-            }
-            ActiveExercise::Cloze(ex) => {
-                let mut tokens = Vec::new();
-                for (i, seg) in ex.segments().into_iter().enumerate() {
-                    match seg {
-                        ClozeSegment::Text(t) => tokens.push(ClozeTokenView {
-                            index: i,
-                            text: t,
-                            is_blank: false,
-                            is_revealed: true,
-                            is_correct: None,
-                        }),
-                        ClozeSegment::Blank {
-                            blank_index,
-                            shown,
-                            len,
-                        } => {
-                            let blank = &ex.blanks[blank_index];
-                            tokens.push(ClozeTokenView {
-                                index: blank_index,
-                                text: shown.unwrap_or_else(|| "_".repeat(len.max(3))),
-                                is_blank: true,
-                                is_revealed: blank.is_resolved(),
-                                is_correct: blank.correct,
-                            });
-                        }
-                    }
-                }
-                let revealed_count = ex.blanks.iter().filter(|b| b.is_resolved()).count();
-                SessionContentView::Cloze(ClozeStageView {
-                    tokens,
-                    revealed_count,
-                    total_blanks: ex.blanks.len(),
-                    all_revealed: ex.is_complete(),
-                })
-            }
-            ActiveExercise::PhraseOrder(ex) => {
-                let assembled_phrases = ex
-                    .selected
-                    .iter()
-                    .map(|&idx| PhraseChipView {
-                        id: idx,
-                        text: ex.phrases[idx].clone(),
-                        is_placed: true,
-                    })
-                    .collect();
-                let available_phrases = ex
-                    .chips()
-                    .into_iter()
-                    .map(|(idx, text, used)| PhraseChipView {
-                        id: idx,
-                        text: text.to_string(),
-                        is_placed: used,
-                    })
-                    .collect();
-                let is_complete = ex.is_complete();
-                let is_correct = is_complete.then(|| {
-                    ex.selected
-                        .iter()
-                        .enumerate()
-                        .all(|(pos, &i)| ex.phrases[i] == ex.phrases[pos])
-                });
-                SessionContentView::PhraseOrder(PhraseOrderStageView {
-                    assembled_phrases,
-                    available_phrases,
-                    is_complete,
-                    is_correct,
-                })
-            }
-            ActiveExercise::FirstLetter(ex) => {
-                let mut words = Vec::new();
-                let mut pending_leading = String::new();
-                let mut word_idx = 0;
-
-                for seg in ex.segments() {
-                    match seg.kind {
-                        TokenKind::Word => {
-                            words.push(FirstLetterWordView {
-                                index: word_idx,
-                                word: seg.text,
-                                leading_punct: std::mem::take(&mut pending_leading),
-                                trailing_punct: String::new(),
-                                is_revealed: seg.revealed,
-                                is_current: seg.is_current,
-                                was_peeked: false,
-                            });
-                            word_idx += 1;
-                        }
-                        TokenKind::Punct => {
-                            if let Some(last) = words.last_mut() {
-                                last.trailing_punct.push_str(&seg.text);
-                            } else {
-                                pending_leading.push_str(&seg.text);
-                            }
-                        }
-                        TokenKind::Space => {}
-                    }
-                }
-
-                SessionContentView::FirstLetter(FirstLetterStageView {
-                    words,
-                    accuracy_pct: ex.accuracy() * 100.0,
-                    mistakes: ex.mistakes as usize,
-                    last_input_error: practice.last_input_error,
-                    is_complete: ex.is_complete(),
-                })
-            }
-            ActiveExercise::ReferenceQuiz(ex) => {
-                let q = ex.current_question().or_else(|| ex.questions.last())?;
-                let prompt_label = match q.direction {
-                    QuizDirection::TextToReference => "Which passage or prayer is this?".into(),
-                    QuizDirection::ReferenceToOpening => "How does this passage begin?".into(),
-                };
-                let choices = q
-                    .choices
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, label)| QuizChoiceView {
-                        index: idx,
-                        label: label.clone(),
-                        is_selected: q.answered == Some(idx),
-                        is_correct: idx == q.correct_index,
-                    })
-                    .collect();
-                SessionContentView::ReferenceQuiz(ReferenceQuizStageView {
-                    prompt_label,
-                    prompt_text: q.prompt.clone(),
-                    choices,
-                    answered: q.answered.is_some(),
-                    selected_is_correct: q.answered.map(|a| a == q.correct_index),
-                })
-            }
-            ActiveExercise::Rating {
-                previous_mastery, ..
-            } => SessionContentView::Rating(RatingPromptView {
-                item_title: item_title.clone(),
-                language_badge: language_badge.clone(),
-                previous_mastery: *previous_mastery,
-                new_mastery: (*previous_mastery + 0.12).min(1.0),
-                interval_hints: [
-                    "< 10m".into(),
-                    "1d".into(),
-                    "3d".into(),
-                    "6d".into(),
-                ],
-            }),
-            ActiveExercise::Complete {
-                was_daily,
-                items_reviewed,
-                avg_accuracy_pct,
-                mastery_delta_pct,
-                streak_days,
-            } => SessionContentView::Complete(SessionCompleteView {
-                was_daily_session: *was_daily,
-                items_reviewed: *items_reviewed,
-                average_accuracy_pct: *avg_accuracy_pct,
-                mastery_delta_pct: *mastery_delta_pct,
-                streak_days: *streak_days,
-            }),
-        };
-
-        Some(MemorizeSessionView {
-            mode,
-            progress,
-            item_title,
-            language_badge,
-            active_stage: learning_to_practice_stage(practice.stage),
-            completed_stages: practice.completed_stages.clone(),
-            content,
+/// Fetches the next chapter, then the whole of each translation on screen, so
+/// that everything after the first page opens without waiting.
+async fn prepare_ahead(
+    this: &WeakEntity<BibleApp>,
+    source: &Arc<BibleSource>,
+    turn: u64,
+    cx: &mut AsyncApp,
+) {
+    let next = this
+        .read_with(cx, |app, _| {
+            let mut ids = vec![app.state.current_translation().id.clone()];
+            ids.extend(app.active_parallels().into_iter().map(|p| p.id));
+            (ids, app.state.neighbour(1))
         })
+        .ok();
+    let Some((ids, next)) = next else { return };
+    if let Some(next) = next {
+        for id in &ids {
+            if !source.has_complete(id) {
+                let _ = load_chapter(source, id, &next.book_id, next.chapter, cx).await;
+            }
+        }
+    }
+    // Let the reader settle first.
+    cx.background_executor().timer(Duration::from_millis(1500)).await;
+    for id in ids {
+        let wanted = this
+            .update(cx, |app, _| app.load_turn == turn && app.downloads.insert(id.clone()))
+            .unwrap_or(false);
+        if !wanted {
+            continue;
+        }
+        source.ensure_complete(&id).await;
+        let (source, id_) = (source.clone(), id.clone());
+        let done = cx
+            .background_executor()
+            .spawn(async move { source.load_complete(&id_).is_ok() })
+            .await;
+        if !done {
+            // Try again with a later passage.
+            let _ = this.update(cx, |app, _| app.downloads.remove(&id));
+        }
     }
 }
 
 impl Render for BibleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = Layout::of(window);
         let theme = self.state.theme;
-        let entity = cx.entity().clone();
-
-        // Step frame-timed animations (0% CPU when settled)
-        let sidebar_width = self.sidebar_anim.sample(window);
-        let commentary_width = self.commentary_anim.sample(window);
-        let target_progress = self
+        let sidebar_width = if layout.phone { 0.0 } else { self.sidebar_anim.sample(window) };
+        let commentary_width = if layout.phone { 0.0 } else { self.commentary_anim.sample(window) };
+        let target = self
             .state
             .active_practice
             .as_ref()
-            .map(|p| p.session.progress_fraction())
-            .unwrap_or(0.0);
-        self.session_progress_anim.set_target(target_progress);
-        let session_progress = self.session_progress_anim.sample(window);
+            .map_or(0.0, |p| p.session.progress_fraction());
+        self.progress_anim.set_target(target);
+        self.progress_anim.sample(window);
 
-        let main_body = match self.state.active_tab {
+        let in_office = self.state.office_place.is_some();
+        let practising = self.state.active_practice.is_some();
+        let body: AnyElement = match self.state.active_tab {
+            AppTab::Vespers => self.render_vespers(layout, window, cx),
+            AppTab::Memorize => self.render_memorize(layout, cx),
             AppTab::Read => {
-                let comm_view = self.build_commentary_panel_view(commentary_width);
-                let e_close = entity.clone();
-                let e_settings = entity.clone();
-                let e_select = entity.clone();
-                let e_toggle = entity.clone();
-                let e_info = entity.clone();
-                let e_retry = entity.clone();
-
-                let comm_cbs = CommentaryPanelCallbacks {
-                    on_close: Some(Rc::new(move |_w, cx| {
-                        e_close.update(cx, |app, cx| app.toggle_commentary_panel(cx));
-                    })),
-                    on_toggle_settings: Some(Rc::new(move |_w, cx| {
-                        e_settings.update(cx, |app, cx| {
-                            app.state.commentary_settings_open =
-                                !app.state.commentary_settings_open;
-                            cx.notify();
-                        });
-                    })),
-                    on_select_source: Some(Rc::new(move |id, _w, cx| {
-                        e_select.update(cx, |app, cx| {
-                            app.state.active_commentary_source_id = Some(id);
-                            app.state.loaded_commentary = None;
-                            app.refresh_commentary_if_needed(cx);
-                            cx.notify();
-                        });
-                    })),
-                    on_toggle_source_enabled: Some(Rc::new(move |id, _w, cx| {
-                        e_toggle.update(cx, |app, cx| {
-                            let mut now_enabled = false;
-                            let mut next_default = None;
-                            if let Ok(mut mgr) = app.state.commentary_manager.lock() {
-                                if let Ok(enabled) = mgr.toggle_source(&id) {
-                                    now_enabled = enabled;
-                                }
-                                next_default = mgr.default_source().map(|s| s.id.clone());
-                            }
-                            if now_enabled {
-                                app.state.active_commentary_source_id = Some(id);
-                                app.state.loaded_commentary = None;
-                                app.refresh_commentary_if_needed(cx);
-                            } else if app.state.active_commentary_source_id.as_deref()
-                                == Some(id.as_str())
-                            {
-                                app.state.active_commentary_source_id = next_default;
-                                app.state.loaded_commentary = None;
-                                app.refresh_commentary_if_needed(cx);
-                            }
-                            cx.notify();
-                        });
-                    })),
-                    on_toggle_source_info: Some(Rc::new(move |id, _w, cx| {
-                        e_info.update(cx, |app, cx| {
-                            if app.state.expanded_commentary_info_id.as_deref() == Some(id.as_str())
-                            {
-                                app.state.expanded_commentary_info_id = None;
-                            } else {
-                                app.state.expanded_commentary_info_id = Some(id);
-                            }
-                            cx.notify();
-                        });
-                    })),
-                    on_retry: Some(Rc::new(move |_w, cx| {
-                        e_retry.update(cx, |app, cx| {
-                            app.state.loaded_commentary = None;
-                            app.refresh_commentary_if_needed(cx);
-                            cx.notify();
-                        });
-                    })),
-                };
-
+                let width = layout.width - sidebar_width - commentary_width;
+                let reader = self.render_reader(layout, width, cx);
+                let page = div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .child(reader)
+                    .children(self.render_thumb_buttons(layout, cx))
+                    .children(self.render_verse_card(layout, cx));
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .flex()
-                    .flex_row()
-                    .child(render_sidebar(&self.state, sidebar_width, cx))
-                    .child(render_reader(&self.state, cx))
-                    .child(render_commentary_panel(&comm_view, theme, &comm_cbs))
+                    .when(!layout.phone, |d| d.child(render_sidebar(&self.state, sidebar_width, cx)))
+                    .child(page)
+                    .when(!layout.phone, |d| {
+                        d.child(self.render_commentary(commentary_width, layout, cx))
+                    })
                     .into_any_element()
             }
-            AppTab::Memorize => {
-                if let Some(session_view) = self.build_memorize_session_view(session_progress) {
-                    let e_exit = entity.clone();
-                    let e_stage = entity.clone();
-                    let e_next = entity.clone();
-                    let e_cloze = entity.clone();
-                    let e_reveal = entity.clone();
-                    let e_phrase = entity.clone();
-                    let e_undo = entity.clone();
-                    let e_reset = entity.clone();
-                    let e_peek = entity.clone();
-                    let e_quiz = entity.clone();
-                    let e_rate = entity.clone();
-                    let e_freeplay = entity.clone();
-                    let e_dash = entity.clone();
-
-                    let cbs = MemorizeSessionCallbacks {
-                        on_exit: Some(Rc::new(move |_w, cx| {
-                            e_exit.update(cx, |app, cx| {
-                                app.state.active_practice = None;
-                                cx.notify();
-                            });
-                        })),
-                        on_select_stage: Some(Rc::new(move |st, _w, cx| {
-                            e_stage.update(cx, |app, cx| {
-                                app.state.practice_select_stage(st);
-                                cx.notify();
-                            });
-                        })),
-                        on_next_stage: Some(Rc::new(move |_w, cx| {
-                            e_next.update(cx, |app, cx| {
-                                app.state.practice_advance_stage_or_rate();
-                                cx.notify();
-                            });
-                        })),
-                        on_cloze_click_blank: Some(Rc::new(move |idx, _w, cx| {
-                            e_cloze.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::Cloze(ex) = &mut p.exercise
-                                {
-                                    ex.reveal(idx);
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_cloze_reveal_all: Some(Rc::new(move |_w, cx| {
-                            e_reveal.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::Cloze(ex) = &mut p.exercise
-                                {
-                                    ex.reveal_all();
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_phrase_select: Some(Rc::new(move |idx, _w, cx| {
-                            e_phrase.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                                {
-                                    ex.select(idx);
-                                    if ex.is_complete() {
-                                        ex.validate();
-                                    }
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_phrase_undo: Some(Rc::new(move |_w, cx| {
-                            e_undo.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                                {
-                                    ex.undo();
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_phrase_reset: Some(Rc::new(move |_w, cx| {
-                            e_reset.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                                {
-                                    ex.reset();
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_first_letter_peek: Some(Rc::new(move |_w, cx| {
-                            e_peek.update(cx, |app, cx| {
-                                if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::FirstLetter(ex) = &mut p.exercise
-                                    && let Some(word) = ex.peek_current_word()
-                                    && let Some(ch) = word.chars().next()
-                                {
-                                    let _ = app.state.practice_handle_first_letter_char(ch);
-                                    cx.notify();
-                                }
-                            });
-                        })),
-                        on_quiz_select_choice: Some(Rc::new(move |choice_idx, _w, cx| {
-                            e_quiz.update(cx, |app, cx| {
-                                let advance = if let Some(p) = &mut app.state.active_practice
-                                    && let ActiveExercise::ReferenceQuiz(ex) = &mut p.exercise
-                                {
-                                    ex.answer(choice_idx);
-                                    ex.is_complete()
-                                } else {
-                                    false
-                                };
-                                if advance {
-                                    app.state.practice_advance_stage_or_rate();
-                                }
-                                cx.notify();
-                            });
-                        })),
-                        on_rate_item: Some(Rc::new(move |rating, _w, cx| {
-                            e_rate.update(cx, |app, cx| {
-                                app.state.practice_rate_current(rating);
-                                cx.notify();
-                            });
-                        })),
-                        on_continue_freeplay: Some(Rc::new(move |_w, cx| {
-                            e_freeplay.update(cx, |app, cx| {
-                                app.state.start_freeplay_session(FreeplayFilter::all());
-                                cx.notify();
-                            });
-                        })),
-                        on_return_dashboard: Some(Rc::new(move |_w, cx| {
-                            e_dash.update(cx, |app, cx| {
-                                app.state.active_practice = None;
-                                cx.notify();
-                            });
-                        })),
-                    };
-
-                    render_memorize_session(&session_view, theme, &cbs).into_any_element()
-                } else {
-                    let dash_view = self.build_memorize_dashboard_view();
-                    let e_daily = entity.clone();
-                    let e_fp = entity.clone();
-                    let e_flt = entity.clone();
-                    let e_prac = entity.clone();
-                    let e_rem = entity.clone();
-                    let e_pick = entity.clone();
-                    let e_plang = entity.clone();
-                    let e_padd = entity.clone();
-
-                    let cbs = MemorizeDashboardCallbacks::new()
-                        .on_start_daily(move |_w, cx| {
-                            e_daily.update(cx, |app, cx| {
-                                app.state.start_daily_memorize_session();
-                                cx.notify();
-                            });
-                        })
-                        .on_start_freeplay(move |_w, cx| {
-                            e_fp.update(cx, |app, cx| {
-                                app.state.start_freeplay_session(FreeplayFilter::all());
-                                cx.notify();
-                            });
-                        })
-                        .on_select_filter(move |f, _w, cx| {
-                            e_flt.update(cx, |app, cx| {
-                                app.state.memorize_filter = f;
-                                cx.notify();
-                            });
-                        })
-                        .on_practice_item(move |id, _w, cx| {
-                            e_prac.update(cx, |app, cx| {
-                                app.state.start_practice_single_item(&id);
-                                cx.notify();
-                            });
-                        })
-                        .on_remove_item(move |id, _w, cx| {
-                            e_rem.update(cx, |app, cx| {
-                                app.state.remove_memorize_item_by_storage_id(&id);
-                                cx.notify();
-                            });
-                        })
-                        .on_toggle_prayer_picker(move |open, _w, cx| {
-                            e_pick.update(cx, |app, cx| {
-                                app.state.prayer_picker_open = open;
-                                cx.notify();
-                            });
-                        })
-                        .on_filter_prayer_language(move |lang, _w, cx| {
-                            e_plang.update(cx, |app, cx| {
-                                app.state.prayer_picker_language = lang;
-                                cx.notify();
-                            });
-                        })
-                        .on_add_prayer(move |id, _w, cx| {
-                            e_padd.update(cx, |app, cx| {
-                                app.state.add_builtin_prayer_by_catalog_id(&id);
-                                cx.notify();
-                            });
-                        });
-
-                    render_memorize_dashboard(&dash_view, theme, &cbs).into_any_element()
-                }
-            }
         };
 
-        // Library Modal overlay
-        let lib_view = self.build_library_modal_view();
-        let e_lclose = entity.clone();
-        let e_lflt = entity.clone();
-        let e_lclr = entity.clone();
-        let e_lsel = entity.clone();
-        let e_lref = entity.clone();
-        let lib_cbs = LibraryModalCallbacks {
-            on_close: Some(Rc::new(move |_w, cx| {
-                e_lclose.update(cx, |app, cx| {
-                    app.state.library_open = false;
-                    cx.notify();
-                });
-            })),
-            on_select_filter: Some(Rc::new(move |f, _w, cx| {
-                e_lflt.update(cx, |app, cx| {
-                    app.state.library_filter = f;
-                    cx.notify();
-                });
-            })),
-            on_clear_search: Some(Rc::new(move |_w, cx| {
-                e_lclr.update(cx, |app, cx| {
-                    app.state.library_query.clear();
-                    cx.notify();
-                });
-            })),
-            on_select_translation: Some(Rc::new(move |tid, _w, cx| {
-                e_lsel.update(cx, |app, cx| {
-                    app.switch_translation_bg(tid, cx);
-                });
-            })),
-            on_refresh_catalog: Some(Rc::new(move |_w, cx| {
-                e_lref.update(cx, |app, cx| {
-                    app.refresh_translation_catalog_bg(cx);
-                });
-            })),
-        };
-
-        // Search Modal overlay
-        let search_results: Vec<SearchResultItem> = if self.state.search_open
-            && self.state.search_query.trim().len() >= 2
-        {
-            self.state
-                .bible_repo
-                .search_text(&self.state.search_query)
-                .into_iter()
-                .take(12)
-                .map(|hit| SearchResultItem {
-                    passage: PassageRef::verse(hit.book_id.clone(), hit.chapter, hit.verse),
-                    reference_label: format!("{} {}:{}", hit.book_name, hit.chapter, hit.verse),
-                    snippet: hit.text,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let search_overlay = self.state.search_open.then(|| {
-            let e_jump = entity.clone();
-            let e_clear = entity.clone();
-            let e_close = entity.clone();
-            render_search_modal(SearchModalProps {
-                theme,
-                query: &self.state.search_query,
-                results: &search_results,
-                recent: &self.state.study.history,
-                on_jump_passage: Some(Rc::new(move |passage, _w, cx| {
-                    e_jump.update(cx, |app, cx| {
-                        app.state.search_open = false;
-                        app.navigate_and_fetch(passage, cx);
-                    });
-                })),
-                on_clear_query: Some(Rc::new(move |_w, cx| {
-                    e_clear.update(cx, |app, cx| {
-                        app.state.search_query.clear();
-                        cx.notify();
-                    });
-                })),
-                on_close: Some(Rc::new(move |_w, cx| {
-                    e_close.update(cx, |app, cx| {
-                        app.state.search_open = false;
-                        cx.notify();
-                    });
-                })),
-            })
-        });
-
+        let show_header = !in_office && !(layout.phone && practising);
+        let show_tabs = layout.phone && !in_office && !practising && !self.state.note_editor_open;
+        let commentary_page = (layout.phone
+            && self.state.commentary_open
+            && self.state.active_tab != AppTab::Memorize)
+            .then(|| self.render_commentary(layout.width, layout, cx));
+        let overlay = self.render_overlay(layout, cx);
         let toast = self.state.toast_message.clone();
+        // With the tab bar hidden, content must clear the keyboard by itself.
+        let keyboard = if show_tabs || in_office { px(0.0) } else { layout.insets.bottom };
 
         div()
             .id("bible-app-root")
@@ -1265,34 +822,54 @@ impl Render for BibleApp {
             .flex_col()
             .bg(theme.bg_app)
             .text_color(theme.text_primary)
-            .child(render_header(&self.state, cx))
-            .child(main_body)
-            .child(render_library_modal(&lib_view, theme, &lib_cbs))
-            .when(self.state.typography_popover_open, |d| {
-                d.child(render_typography_popover(&self.state, cx))
-            })
-            .when_some(search_overlay, |d, modal| d.child(modal))
-            .when_some(toast, |d, msg| {
+            .when(show_header, |d| d.child(self.render_header(layout, cx)))
+            .when(layout.phone && practising && !in_office, |d| d.pt(layout.insets.top))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .pb(keyboard)
+                    .child(body),
+            )
+            .when(show_tabs, |d| d.child(self.render_tab_bar(layout, cx)))
+            .children(commentary_page)
+            .children(overlay)
+            .when_some(toast, |d, message| {
                 d.child(
                     div()
-                        .id("toast-banner")
                         .absolute()
-                        .bottom(px(18.0))
-                        .right(px(20.0))
-                        .px(px(14.0))
-                        .py(px(8.0))
-                        .rounded(px(8.0))
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(theme.accent)
-                        .text_xs()
-                        .text_color(theme.text_primary)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _e, _w, cx| {
-                            app.state.toast_message = None;
-                            cx.notify();
-                        }))
-                        .child(msg),
+                        .left_0()
+                        .right_0()
+                        .map(|d| {
+                            if self.state.current.verse.is_some() {
+                                d.top(layout.insets.top + px(62.0))
+                            } else {
+                                d.bottom(layout.insets.bottom + px(if layout.phone { 132.0 } else { 30.0 }))
+                            }
+                        })
+                        .flex()
+                        .justify_center()
+                        .px(px(20.0))
+                        .child(
+                            div()
+                                .id("toast")
+                                .px(px(16.0))
+                                .py(px(9.0))
+                                .rounded(px(10.0))
+                                .bg(theme.text_primary)
+                                .text_size(layout.ui_text())
+                                .text_color(theme.bg_app)
+                                .shadow_lg()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                    app.state.toast_message = None;
+                                    cx.notify();
+                                }))
+                                .child(message),
+                        ),
                 )
             })
     }
