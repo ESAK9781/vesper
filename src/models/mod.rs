@@ -26,6 +26,10 @@ pub enum AppTab {
     #[default]
     Read,
     Memorize,
+    /// Only a phone has these as tabs. A wide window shows them in a dialog and
+    /// in the sidebar.
+    Search,
+    Places,
 }
 
 impl AppTab {
@@ -34,6 +38,8 @@ impl AppTab {
             AppTab::Vespers => "Vespers",
             AppTab::Read => "Read",
             AppTab::Memorize => "Memorize",
+            AppTab::Search => "Search",
+            AppTab::Places => "Places",
         }
     }
 }

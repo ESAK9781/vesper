@@ -580,7 +580,7 @@ impl BibleApp {
                 div()
                     .flex()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w_0().child(self.input_box(&self.translation_input, layout)))
+                    .child(div().flex_1().min_w_0().child(self.input_box(&self.translation_input, layout, Icon::Search)))
                     .child(
                         quiet_button("translation-language", language_label.clone(), layout, theme)
                             .h(px(if layout.phone { 46.0 } else { 38.0 }))
@@ -691,7 +691,7 @@ impl BibleApp {
                 div()
                     .flex_shrink_0()
                     .px(px(side(layout)))
-                    .child(self.input_box(&self.language_input, layout)),
+                    .child(self.input_box(&self.language_input, layout, Icon::Search)),
             )
             .child(rows)
             .into_any_element()
@@ -1077,14 +1077,14 @@ impl BibleApp {
             .child(
                 group("What you have made here")
                     .child(text(
-                        "Your notes, highlights, bookmarks, memory deck and settings are kept only on this device, \
+                        "Your ribbons, favourites, notes, highlights, memory deck and settings are kept only on this device, \
                          together with the texts it has downloaded."
                             .into(),
                     ))
                     .child(if self.settings.confirming {
                         self.confirmation(
                             "Erase everything?",
-                            "Your notes, highlights, bookmarks, memory deck, progress in Vespers, settings and \
+                            "Your ribbons, favourites, notes, highlights, memory deck, progress in Vespers, settings and \
                              downloaded texts are removed from this device. This cannot be undone.",
                             "Erase everything",
                             layout,
@@ -1275,7 +1275,7 @@ mod tests {
             Overlay::Translations,
             Overlay::Appearance,
             Overlay::Search,
-            Overlay::Saved,
+            Overlay::Ribbons,
         ]
         .into_iter()
         .chain(SettingsTab::ALL.map(Overlay::Settings))

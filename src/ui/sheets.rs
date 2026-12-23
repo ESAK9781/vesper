@@ -1,8 +1,8 @@
-//! Sheets over the page: passages, translations, type and paper, saved.
+//! Sheets over the page: passages, translations, type and paper.
 
 use crate::models::{PassageRef, Testament, TranslationInfo};
 use crate::parallel::ParallelMode;
-use crate::state::{Overlay, SettingsTab, SidebarTab};
+use crate::state::{Overlay, SettingsTab};
 use crate::theme::{ReaderFont, ReadingStyle, ThemeMode};
 use crate::ui::BibleApp;
 use crate::ui::kit::{
@@ -22,12 +22,12 @@ impl BibleApp {
             Overlay::Translations => self.render_translations(layout, cx),
             Overlay::Appearance => self.render_appearance(layout, cx),
             Overlay::Search => self.render_search(layout, window, cx),
-            Overlay::Saved => self.render_saved(layout, cx),
+            Overlay::Ribbons => self.render_ribbons(layout, cx),
             Overlay::Settings(tab) => self.render_settings(tab, layout, cx),
         })
     }
 
-    pub(super) fn input_box(&self, input: &Entity<crate::ui::text_input::TextInput>, layout: Layout) -> Div {
+    pub(super) fn input_box(&self, input: &Entity<crate::ui::text_input::TextInput>, layout: Layout, glyph: Icon) -> Div {
         let theme = self.state.theme;
         div()
             .w_full()
@@ -44,7 +44,7 @@ impl BibleApp {
             // Smaller text makes iOS zoom in on focus.
             .text_size(px(if layout.phone { 16.0 } else { 14.0 }))
             .line_height(px(22.0))
-            .child(icon(Icon::Search, 17.0, theme.text_muted))
+            .child(icon(glyph, 17.0, theme.text_muted))
             .child(input.clone())
     }
 
@@ -530,49 +530,6 @@ impl BibleApp {
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.close_overlay(window, cx)))
             .child(card)
             .into_any_element()
-    }
-
-    // -------------------------------------------------------------------- Saved
-
-    fn render_saved(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.state.theme;
-        let tab = match self.state.sidebar_tab {
-            SidebarTab::Notes => SidebarTab::Notes,
-            _ => SidebarTab::Bookmarks,
-        };
-        let options = [
-            (SidebarTab::Bookmarks, "Bookmarks".into()),
-            (SidebarTab::Notes, "Notes".into()),
-        ];
-        let tabs = segmented("saved-tab", &options, tab, layout, theme, cx, |app, tab, cx| {
-            app.state.sidebar_tab = tab;
-            cx.notify();
-        });
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .px(px(16.0))
-            .child(tabs)
-            .child(
-                div()
-                    .id("saved-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pb(px(16.0))
-                    .child(crate::ui::sidebar::saved_list(&self.state, tab, cx)),
-            );
-        Sheet {
-            id: "saved",
-            title: "Saved".into(),
-            width: 520.0,
-            tall: true,
-            leading: None,
-        }
-        .render(body, layout, theme, cx)
     }
 }
 

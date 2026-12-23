@@ -221,7 +221,7 @@ impl BibleApp {
                             icon_button(
                                 "toggle-sidebar",
                                 Icon::Menu,
-                                "Books, bookmarks and notes",
+                                "Books and places",
                                 self.state.sidebar_open,
                                 layout,
                                 theme,
@@ -359,8 +359,10 @@ impl BibleApp {
                 .child(icon(glyph, if labelled { 23.0 } else { 25.0 }, color))
                 .when(labelled, |d| d.child(label))
         };
-        let page = |tab_kind: AppTab| overlay.is_none() && self.state.active_tab == tab_kind;
+        let active = |kind: AppTab| overlay.is_none() && self.state.active_tab == kind;
         div()
+            // The verse card slides up from behind the bar.
+            .occlude()
             .w_full()
             .flex_shrink_0()
             .pb(layout.insets.bottom)
@@ -368,24 +370,18 @@ impl BibleApp {
             .bg(theme.bg_surface)
             .border_t_1()
             .border_color(theme.border)
-            .child(tab("Vespers", Icon::Candle, page(AppTab::Vespers)).on_click(cx.listener(
-                |app, _: &ClickEvent, window, cx| app.select_tab(AppTab::Vespers, window, cx),
-            )))
-            .child(tab("Read", Icon::Book, page(AppTab::Read)).on_click(cx.listener(
-                |app, _: &ClickEvent, window, cx| app.select_tab(AppTab::Read, window, cx),
-            )))
-            .child(tab("Search", Icon::Search, overlay == Some(Overlay::Search)).on_click(
-                cx.listener(|app, _: &ClickEvent, window, cx| {
-                    app.open_overlay(Overlay::Search, window, cx);
+            .children(
+                [
+                    (AppTab::Vespers, Icon::Candle),
+                    (AppTab::Read, Icon::Book),
+                    (AppTab::Search, Icon::Search),
+                    (AppTab::Memorize, Icon::Brain),
+                    (AppTab::Places, Icon::Ribbon),
+                ]
+                .map(|(kind, glyph)| {
+                    tab(kind.label(), glyph, active(kind))
+                        .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| app.select_tab(kind, window, cx)))
                 }),
-            ))
-            .child(tab("Memorize", Icon::Brain, page(AppTab::Memorize)).on_click(cx.listener(
-                |app, _: &ClickEvent, window, cx| app.select_tab(AppTab::Memorize, window, cx),
-            )))
-            .child(tab("Saved", Icon::Bookmark, overlay == Some(Overlay::Saved)).on_click(
-                cx.listener(|app, _: &ClickEvent, window, cx| {
-                    app.open_overlay(Overlay::Saved, window, cx);
-                }),
-            ))
+            )
     }
 }

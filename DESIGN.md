@@ -22,11 +22,18 @@ the layout as an argument; nothing else asks how wide the window is.
 | --- | --- | --- |
 | Navigation | tabs in the header | tab bar at the bottom, names optional |
 | Panels | dialogs, popovers, sidebar | sheets from the bottom |
+| Search | dialog | tab |
+| Places | sidebar | tab |
 | Second language | columns | verse by verse |
 | Letters practice | keyboard | letter keys pinned to the bottom |
 | Next chapter | arrow keys, header | swipe, round buttons |
 
 Anything touched with a finger is at least 44 px.
+
+What the tab bar opens is always a tab, never a sheet over it, and is found again
+as it was left. The bar gives way only to a keyboard that leaves no room for it.
+Android's back button returns from Search and Places to the tab before, and from a
+passage opened there to the list it came from (`BibleApp::trail`).
 
 ## Reading
 
@@ -39,7 +46,9 @@ A page that is left stays on screen until the next one has been fetched, then
 gives way to it. Every reading style also applies to translations side by side:
 verse by verse where numbers stand in the margin, otherwise paragraph by
 paragraph. A selection remembers which translation it was made in
-(`AppState::picked`), and a leaf follows verses that are being memorized in it.
+(`AppState::picked`), and a thin grey line runs under verses that are being
+memorized in it. A note has a golden line and the selection a red one on a tint;
+a verse with a note that is also being memorized has a heavier golden line.
 
 Two translations are matched by `parallel.rs`, which knows that psalms are
 numbered differently in the Latin and Greek tradition and that some translations
@@ -51,6 +60,24 @@ the right, because GPUI wraps by position from the left.
 The browser has no access to installed fonts. The web app starts with the Latin
 and Greek faces and fetches one for another script (`web/fonts/scripts/`) when
 the text first needs it.
+
+## Places
+
+`places.rs` holds what a reader wants to find again: ribbons, favourites,
+highlights, notes and the latest passages, in one list on every screen.
+
+- A ribbon is a label and a place, one for each study. It goes along when its
+  chapter is left for the next one, by whatever button, swipe or key, and over the
+  end of a book. Going back, jumping and reading within Vespers leave it alone
+  (`BibleApp::carry_ribbon`). Of several in one chapter, the one last used goes.
+- The ribbon hangs from the header over the edge of the page, in rubric red, and is
+  a faint outline where there is none. The chapter's title and its end name the one
+  that goes along.
+- A favourite is a chapter or verses, kept with a star. It stays where it is.
+- Saved places remember whose numbering they follow, so that a psalm is found in
+  the Vulgate as well.
+- What one tap takes away is not asked about but can be undone from the message
+  (`toast_with_undo`), with everything that belonged to it.
 
 ## Vespers
 
@@ -122,6 +149,7 @@ code as the desktop.
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
 | `src/ui/settings.rs` | settings, translations, commentaries, prayers, starting over |
+| `src/ui/places.rs` | ribbons, favourites and the list of places |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
 | `web/`, `docs/` | the web app's page and worker; the website |

@@ -10,8 +10,8 @@ use bible_app::bible_api::bundled::bundled_translation;
 use bible_app::memorize::add_verse_to_deck;
 use bible_app::models::{AppTab, LanguageCode, PassageRef, Testament, TranslationInfo};
 use bible_app::parallel::ParallelMode;
-use bible_app::state::{ActiveExercise, Overlay, SettingsTab};
-use bible_app::theme::ThemeMode;
+use bible_app::state::{ActiveExercise, Overlay, SettingsTab, SidebarTab};
+use bible_app::theme::{HighlightColor, ReadingStyle, ThemeMode};
 use bible_app::ui::BibleApp;
 use bible_app::ui::memorize_session::{PracticeAction, PracticeStage};
 use bible_app::ui::pager::Page;
@@ -182,8 +182,88 @@ const STEPS: &[Step] = &[
         app.set_paper(ThemeMode::Dark, cx);
         app.ask_to_erase(cx);
     }),
+    ("places-ribbon-none", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.state.toast_message = None;
+        app.go_to(PassageRef::chapter("JHN", 3), cx);
+    }),
+    ("places-ribbon-first", |app, w, cx| app.open_ribbons(w, cx)),
+    ("places-ribbon-placed", |app, w, cx| {
+        app.ribbon_input.update(cx, |input, cx| input.set_text("Tuesday group", cx));
+        app.place_ribbon(w, cx);
+    }),
+    ("places-ribbon-moved-on", |app, _, cx| {
+        app.state.toast_message = None;
+        app.turn_chapter(1, cx);
+    }),
+    ("places-ribbon-sheet", |app, w, cx| {
+        app.go_to(PassageRef::chapter("ROM", 8), cx);
+        app.place_ribbon(w, cx);
+        app.go_to(PassageRef::chapter("PSA", 23), cx);
+        app.ribbon_input.update(cx, |input, cx| input.set_text("Psalms with the children", cx));
+        app.place_ribbon(w, cx);
+        app.state.toast_message = None;
+        app.open_ribbons(w, cx);
+    }),
+    ("places-ribbon-rename", |app, w, cx| {
+        let id = app.state.study.ribbons[0].id.clone();
+        app.rename_ribbon(&id, w, cx);
+    }),
+    ("places-verse", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.go_to(PassageRef::chapter("ROM", 8), cx);
+    }),
+    ("places-verse-end", |app, _, _| app.scroll_to_verse(38)),
+    ("places-verse-favourite", |app, _, cx| {
+        app.scroll_to_verse(1);
+        app.tap_verse(4, false, cx);
+        app.toggle_selection_memorized(cx);
+        app.toggle_favourite(PassageRef::chapter("ROM", 8), cx);
+        app.tap_verse(1, false, cx);
+        app.tap_verse(2, true, cx);
+        app.toggle_favourite(app.state.current.clone(), cx);
+    }),
+    ("places-verse-underlined", |app, _, cx| {
+        let study = &mut app.state.study;
+        study.upsert_note(PassageRef::verse("ROM", 8, 6), "Romans", "Peace is where the mind is set.");
+        study.set_highlight(&PassageRef::verse("ROM", 8, 1), HighlightColor::Gold);
+        study.set_highlight(&PassageRef::verse("ROM", 8, 2), HighlightColor::Gold);
+        study.set_highlight(&PassageRef::verse("JHN", 3, 16), HighlightColor::Rose);
+        app.state.toast_message = None;
+        app.tap_verse(7, false, cx);
+    }),
+    ("places-verse-undo", |app, _, cx| {
+        app.tap_verse(4, false, cx);
+        app.toggle_selection_memorized(cx);
+    }),
+    ("places-verse-by-verse", |app, _, cx| {
+        app.undo(cx);
+        app.state.select_verse(None, false);
+        app.change_typography(|t| t.style = ReadingStyle::VerseByVerse, cx);
+    }),
+    ("places-list", |app, w, cx| {
+        app.change_typography(|t| t.style = ReadingStyle::Illuminated, cx);
+        if w.viewport_size().width < px(720.0) {
+            app.select_tab(AppTab::Places, w, cx);
+        } else {
+            app.state.sidebar_tab = SidebarTab::Places;
+            app.toggle_sidebar(cx);
+            app.snap_animations();
+        }
+    }),
+    ("places-list-rename", |app, w, cx| {
+        let id = app.state.study.ribbons[1].id.clone();
+        app.rename_ribbon(&id, w, cx);
+    }),
+    ("places-left", |app, w, cx| {
+        if app.state.sidebar_open {
+            app.toggle_sidebar(cx);
+            app.snap_animations();
+        }
+        app.select_tab(AppTab::Read, w, cx);
+    }),
     ("search", |app, w, cx| {
-        app.open_overlay(Overlay::Search, w, cx);
+        app.open_search(w, cx);
         app.search_input.update(cx, |input, cx| {
             input.set_text("still waters", cx);
             cx.emit(InputEvent::Changed);

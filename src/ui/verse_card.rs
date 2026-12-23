@@ -5,7 +5,7 @@ use crate::theme::HighlightColor;
 use crate::ui::BibleApp;
 use crate::ui::kit::{Icon, Layout, heading, icon, icon_button, primary_button, quiet_button};
 use crate::ui::flow::VerseId;
-use crate::ui::study_panels::format_passage_ref;
+use crate::ui::places::Undo;
 use gpui::{
     AnyElement, Animation, AnimationExt, ClickEvent, ClipboardItem, Context, FontWeight,
     IntoElement, ParentElement, Styled, Window, div, ease_out_quint, prelude::*, px,
@@ -73,11 +73,6 @@ impl BibleApp {
         let _ = self.state.study.save();
     }
 
-    fn selected_label(&self) -> String {
-        let book = self.state.current_chapter().map(|c| c.book_name.as_str());
-        format_passage_ref(&self.state.current, book)
-    }
-
     fn selected_verses(&self) -> Vec<PassageRef> {
         let current = &self.state.current;
         current
@@ -108,17 +103,19 @@ impl BibleApp {
         cx.notify();
     }
 
-    fn bookmark_selection(&mut self, cx: &mut Context<Self>) {
-        let label = self.selected_label();
-        let added = self
-            .state
-            .study
-            .toggle_bookmark(self.state.current.clone(), label.clone());
-        let _ = self.state.study.save();
-        self.toast(
-            if added { format!("Bookmarked {label}") } else { format!("Removed the bookmark at {label}") },
-            cx,
-        );
+    /// Puts the selected verses into the memory deck, or takes them out again.
+    /// What was learned comes back with them if that was a mistake.
+    pub fn toggle_selection_memorized(&mut self, cx: &mut Context<Self>) {
+        match self.state.forget_selection() {
+            Some((at, item)) => {
+                let message = format!("Took {} out of Memorize", item.title);
+                self.toast_with_undo(message, Undo::Memory(at, item), cx);
+            }
+            None => {
+                let (Ok(message) | Err(message)) = self.state.save_selected_verse_to_memorize();
+                self.toast(message, cx);
+            }
+        }
     }
 
     fn copy_selection(&mut self, cx: &mut Context<Self>) {
@@ -315,7 +312,7 @@ impl BibleApp {
     fn render_actions(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
         let study = &self.state.study;
-        let marked = study.is_bookmarked(&self.state.current);
+        let favourite = self.state.favourite_at(&self.state.current).is_some();
         let memorized = self.state.is_selection_memorized();
         let noted = study.note_for_passage(&self.state.current).is_some();
         let action = |label: &'static str, glyph: Icon, on: bool| {
@@ -355,20 +352,19 @@ impl BibleApp {
                 ),
             )
             .child(
-                action("Bookmark", if marked { Icon::BookmarkFilled } else { Icon::Bookmark }, marked)
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.bookmark_selection(cx))),
+                action("Favourite", if favourite { Icon::StarFilled } else { Icon::Star }, favourite).on_click(
+                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                        app.toggle_favourite(app.state.current.clone(), cx);
+                    }),
+                ),
             )
             .child(
                 action("Copy", Icon::Copy, false)
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.copy_selection(cx))),
             )
             .child(
-                action("Memorize", Icon::Brain, memorized).on_click(cx.listener(
-                    |app, _: &ClickEvent, _, cx| {
-                        let (Ok(message) | Err(message)) = app.state.save_selected_verse_to_memorize();
-                        app.toast(message, cx);
-                    },
-                )),
+                action("Memorize", Icon::Brain, memorized)
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.toggle_selection_memorized(cx))),
             )
             .child(
                 action("Commentary", Icon::Commentary, self.state.commentary_open).on_click(

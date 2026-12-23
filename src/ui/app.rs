@@ -11,6 +11,7 @@ use crate::ui::commentary_panel::{COMMENTARY_PANEL_OPEN_WIDTH, panel_width_anima
 use crate::ui::kit::Layout;
 use crate::ui::pager::Tonight;
 use crate::ui::paintings::Backdrop;
+use crate::ui::places::{PlacesPart, Undo};
 use crate::ui::reader::ReaderPage;
 use crate::ui::settings::SettingsPlace;
 use crate::ui::search::SearchState;
@@ -19,13 +20,15 @@ use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::vespers_view::{DailyText, Turn};
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    ParentElement, Render, Styled, WeakEntity, Window, div, prelude::*, px,
+    ParentElement, Render, ScrollHandle, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_PARALLELS: usize = 2;
+/// With less height than this left by the keyboard, a phone's tab bar gives way.
+const ROOM_FOR_TABS: f32 = 400.0;
 
 /// How the Read tab was left, to find it that way again after Vespers.
 struct ReadDesk {
@@ -54,11 +57,24 @@ pub struct BibleApp {
     /// Whole translations already asked for.
     downloads: HashSet<String>,
     toast_turn: u64,
+    /// What the message on screen can put back, with that message.
+    pub(super) undo: Option<(String, Undo)>,
+    /// Tabs to return to with Android's back button, the latest last. Only
+    /// Search and Places, and what is opened from them, leave a trail.
+    trail: Vec<AppTab>,
     pub(super) picked_book: Option<String>,
     pub search_input: Entity<TextInput>,
     pub translation_input: Entity<TextInput>,
     pub(super) language_input: Entity<TextInput>,
     pub note_input: Entity<TextInput>,
+    /// For the label of a ribbon, new or renamed.
+    pub ribbon_input: Entity<TextInput>,
+    /// The ribbon whose label is being changed.
+    pub(super) renaming: Option<String>,
+    /// Lists in Places shown in full.
+    pub(super) places_open: HashSet<PlacesPart>,
+    pub(super) places_scroll: ScrollHandle,
+    pub(super) search_scroll: ScrollHandle,
     pub(super) search: SearchState,
     pub(super) daily: Option<DailyText>,
     pub(super) settings: SettingsPlace,
@@ -81,6 +97,13 @@ impl BibleApp {
         let translation_input = cx.new(|cx| TextInput::new("Find a translation", false, cx));
         let language_input = cx.new(|cx| TextInput::new("Find a language", false, cx));
         let note_input = cx.new(|cx| TextInput::new("What do you notice here?", true, cx));
+        let ribbon_input = cx.new(|cx| TextInput::new("Name", false, cx));
+        cx.subscribe_in(&ribbon_input, window, |app, _, event, window, cx| {
+            if *event == InputEvent::Submitted {
+                app.ribbon_submitted(window, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&search_input, window, |app, _, event, window, cx| match event {
             InputEvent::Changed => app.search_changed(cx),
             InputEvent::Submitted => app.search_submitted(window, cx),
@@ -111,11 +134,18 @@ impl BibleApp {
             seeking_loans: HashSet::new(),
             downloads: HashSet::new(),
             toast_turn: 0,
+            undo: None,
+            trail: Vec::new(),
             picked_book: None,
             search_input,
             translation_input,
             language_input,
             note_input,
+            ribbon_input,
+            renaming: None,
+            places_open: HashSet::new(),
+            places_scroll: ScrollHandle::new(),
+            search_scroll: ScrollHandle::new(),
             search: SearchState::default(),
             daily: None,
             settings: SettingsPlace::default(),
@@ -156,6 +186,12 @@ impl BibleApp {
         self.picked_book = None;
         self.daily = None;
         self.picking_daily = false;
+        self.undo = None;
+        self.trail.clear();
+        self.stop_renaming(cx);
+        self.places_open.clear();
+        self.search_input.update(cx, |input, cx| input.set_text("", cx));
+        self.search = SearchState::default();
         self.begin(cx);
     }
 
@@ -175,11 +211,22 @@ impl BibleApp {
 
     /// Shows a short message that goes away by itself.
     pub fn toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.state.toast_message = Some(message.into());
+        self.undo = None;
+        self.show_toast(message.into(), Duration::from_millis(3200), cx);
+    }
+
+    /// Says what was taken away, and offers to put it back.
+    pub fn toast_with_undo(&mut self, message: String, undo: Undo, cx: &mut Context<Self>) {
+        self.undo = Some((message.clone(), undo));
+        self.show_toast(message, Duration::from_millis(7000), cx);
+    }
+
+    fn show_toast(&mut self, message: String, time: Duration, cx: &mut Context<Self>) {
+        self.state.toast_message = Some(message);
         self.toast_turn += 1;
         let turn = self.toast_turn;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(3200)).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |app, cx| {
                 if app.toast_turn == turn {
                     app.state.toast_message = None;
@@ -196,7 +243,7 @@ impl BibleApp {
     fn theme_inputs(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
         for input in
-            [&self.search_input, &self.translation_input, &self.language_input, &self.note_input]
+            [&self.search_input, &self.translation_input, &self.language_input, &self.note_input, &self.ribbon_input]
         {
             input.update(cx, |input, _| input.theme = theme);
         }
@@ -227,8 +274,48 @@ impl BibleApp {
             self.back_to_tonight(cx);
         }
         self.turn.settle();
-        self.state.active_tab = tab;
+        self.stop_renaming(cx);
+        let old = std::mem::replace(&mut self.state.active_tab, tab);
+        match tab {
+            AppTab::Search | AppTab::Places => self.leave_trail(old),
+            _ => self.trail.clear(),
+        }
+        if tab == AppTab::Search {
+            self.resume_search(cx);
+            // The tab that is already open goes to its field.
+            if old == tab {
+                self.search_input.update(cx, |input, cx| input.focus(window, cx));
+            }
+        }
         cx.notify();
+    }
+
+    /// Remembers the tab that was left for the one now open.
+    fn leave_trail(&mut self, old: AppTab) {
+        let now = self.state.active_tab;
+        if old != now {
+            self.trail.retain(|tab| *tab != old && *tab != now);
+            self.trail.push(old);
+        }
+    }
+
+    /// Shows the page for something that is about to be opened there.
+    pub(super) fn show_reader(&mut self) {
+        let old = std::mem::replace(&mut self.state.active_tab, AppTab::Read);
+        match old {
+            AppTab::Search | AppTab::Places => self.leave_trail(old),
+            AppTab::Read => {}
+            _ => self.trail.clear(),
+        }
+    }
+
+    /// Search is a tab on a phone and a dialog on a wide window.
+    pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Layout::of(window).phone && !self.state.within_vespers() {
+            self.select_tab(AppTab::Search, window, cx);
+        } else {
+            self.open_overlay(Overlay::Search, window, cx);
+        }
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
@@ -253,6 +340,7 @@ impl BibleApp {
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.overlay.take().is_some() {
+            self.renaming = None;
             self.focus_page(window, cx);
             cx.notify();
         }
@@ -276,7 +364,7 @@ impl BibleApp {
     /// Opens a passage the reader asked for.
     pub fn go_to(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
         let detour = self.end_detour().is_some();
-        self.state.active_tab = AppTab::Read;
+        self.show_reader();
         self.open_passage(passage, cx);
         if detour && self.state.commentary_open {
             self.refresh_commentary_if_needed(cx);
@@ -353,6 +441,9 @@ impl BibleApp {
         if self.state.daily_chapter {
             self.open_passage(passage, cx);
         } else {
+            if step > 0 {
+                self.carry_ribbon(&passage);
+            }
             self.go_to(passage, cx);
         }
     }
@@ -752,7 +843,9 @@ impl BibleApp {
 
     /// Closes whatever was opened last. Returns false if nothing was.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some(overlay) = self.state.overlay {
+        if self.stop_renaming(cx) {
+            self.focus_page(window, cx);
+        } else if let Some(overlay) = self.state.overlay {
             let settings = matches!(overlay, Overlay::Settings(_));
             if !(settings && self.settings_back(Layout::of(window).phone, cx)) {
                 self.close_overlay(window, cx);
@@ -782,10 +875,16 @@ impl BibleApp {
         let covered = Layout::of(window).phone
             && self.state.commentary_open
             && self.state.overlay.is_none()
-            && self.state.active_tab != AppTab::Memorize;
+            && self.chapter_on_screen();
         if covered {
             self.toggle_commentary_panel(cx);
         } else if self.dismiss(window, cx) {
+        } else if self.in_side_tab() {
+            self.state.active_tab = self.trail.pop().unwrap_or(AppTab::Read);
+            self.resume_search(cx);
+        } else if self.state.active_tab == AppTab::Read && !self.trail.is_empty() {
+            self.state.active_tab = self.trail.pop().unwrap_or(AppTab::Read);
+            self.resume_search(cx);
         } else if self.state.active_practice.take().is_some() {
         } else if self.state.active_tab != AppTab::Read {
             self.state.active_tab = AppTab::Read;
@@ -802,7 +901,11 @@ impl BibleApp {
         let command = mods.platform || mods.control;
 
         if command && (key.eq_ignore_ascii_case("k") || key.eq_ignore_ascii_case("f")) {
-            self.toggle_overlay(Overlay::Search, window, cx);
+            if self.state.overlay == Some(Overlay::Search) {
+                self.close_overlay(window, cx);
+            } else {
+                self.open_search(window, cx);
+            }
             window.prevent_default();
             return;
         }
@@ -839,7 +942,7 @@ impl BibleApp {
         match self.state.active_tab {
             AppTab::Read => true,
             AppTab::Vespers => self.state.daily_chapter || self.office_is_reading(),
-            AppTab::Memorize => false,
+            AppTab::Memorize | AppTab::Search | AppTab::Places => false,
         }
     }
 
@@ -860,6 +963,7 @@ impl BibleApp {
             .h_full()
             .flex()
             .child(reader)
+            .children(self.render_hanging_ribbon(cx))
             .children(self.render_thumb_buttons(layout, cx))
             .children(self.render_verse_card(layout, cx));
         div()
@@ -1049,6 +1153,8 @@ impl Render for BibleApp {
         let body: AnyElement = match self.state.active_tab {
             AppTab::Vespers => self.render_vespers(layout, window, cx),
             AppTab::Memorize => self.render_memorize(layout, cx),
+            AppTab::Search => self.render_search_tab(layout, window, cx),
+            AppTab::Places => self.render_places_tab(layout, cx),
             AppTab::Read => {
                 let chapter = self.render_chapter(layout, layout.width - sidebar_width, cx);
                 div()
@@ -1056,20 +1162,26 @@ impl Render for BibleApp {
                     .min_h_0()
                     .w_full()
                     .flex()
-                    .when(!layout.phone, |d| d.child(render_sidebar(&self.state, sidebar_width, cx)))
+                    .when(!layout.phone, |d| d.child(render_sidebar(self, sidebar_width, layout, cx)))
                     .child(chapter)
                     .into_any_element()
             }
         };
 
         let show_header = !within_vespers && !(layout.phone && practising);
-        let show_tabs = layout.phone && !within_vespers && !practising && !self.state.note_editor_open;
+        let room = layout.height - f32::from(layout.insets.bottom);
+        let show_tabs = layout.phone
+            && !within_vespers
+            && !practising
+            && !self.state.note_editor_open
+            && room >= ROOM_FOR_TABS;
         let commentary_page = (layout.phone
             && self.state.commentary_open
             && self.chapter_on_screen())
             .then(|| self.render_commentary(layout.width, layout, cx));
         let overlay = self.render_overlay(layout, window, cx);
         let toast = self.state.toast_message.clone();
+        let undo = self.undo.as_ref().is_some_and(|(message, _)| Some(message) == toast.as_ref());
         // With the tab bar hidden, content must clear the keyboard by itself.
         let keyboard = if show_tabs || within_vespers { px(0.0) } else { layout.insets.bottom };
 
@@ -1105,7 +1217,7 @@ impl Render for BibleApp {
                         .left_0()
                         .right_0()
                         .map(|d| {
-                            if self.state.current.verse.is_some() {
+                            if self.state.current.verse.is_some() && self.chapter_on_screen() {
                                 d.top(layout.insets.top + px(62.0))
                             } else {
                                 d.bottom(layout.insets.bottom + px(if layout.phone { 132.0 } else { 30.0 }))
@@ -1130,7 +1242,31 @@ impl Render for BibleApp {
                                     app.state.toast_message = None;
                                     cx.notify();
                                 }))
-                                .child(message),
+                                .flex()
+                                .items_center()
+                                .gap(px(14.0))
+                                .child(div().min_w_0().child(message))
+                                .when(undo, |d| {
+                                    d.child(
+                                        div()
+                                            .id("undo")
+                                            .debug_selector(|| "undo".into())
+                                            // Room for a finger, without a taller message.
+                                            .my(px(-9.0))
+                                            .mr(px(-16.0))
+                                            .px(px(16.0))
+                                            .h(layout.target())
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("Undo")
+                                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.undo(cx);
+                                            })),
+                                    )
+                                }),
                         ),
                 )
             })
