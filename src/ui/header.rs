@@ -3,22 +3,30 @@ use crate::state::AppState;
 use crate::ui::BibleApp;
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
 
-/// Bold, unmistakable diagonal medieval sword silhouette (blade layer).
-/// Fills the 24×24 canvas corner-to-corner so it reads immediately even at small sizes.
-const VESPER_SWORD_BLADE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <polygon points="116,12 104,42 56,90 38,72 86,24" fill="currentColor"/>
+/// Jerusalem Cross emblem — central Cross Potent (rubric crimson layer).
+const VESPER_JERUSALEM_MAIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <g fill="currentColor">
+    <rect x="55" y="16" width="18" height="96" rx="1.5"/>
+    <rect x="16" y="55" width="96" height="18" rx="1.5"/>
+    <rect x="40" y="12" width="48" height="13" rx="2"/>
+    <rect x="40" y="103" width="48" height="13" rx="2"/>
+    <rect x="12" y="40" width="13" height="48" rx="2"/>
+    <rect x="103" y="40" width="13" height="48" rx="2"/>
+  </g>
 </svg>"##;
 
-/// Bold diagonal medieval sword — antique gold crossguard & diamond pommel.
-const VESPER_SWORD_HILT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <polygon points="24,54 34,44 84,94 74,104" fill="currentColor"/>
-  <polygon points="16,112 28,94 34,100 18,114" fill="currentColor"/>
-  <circle cx="20" cy="108" r="10" fill="currentColor"/>
-</svg>"##;
-
-/// Bold diagonal medieval sword — rubric crimson grip.
-const VESPER_SWORD_GRIP_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <polygon points="44,82 54,92 33,113 23,103" fill="currentColor"/>
+/// Jerusalem Cross emblem — four quadrant Greek crosslets (antique gold layer).
+const VESPER_JERUSALEM_CROSSLETS_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <g fill="currentColor">
+    <rect x="29" y="19" width="8" height="28" rx="1"/>
+    <rect x="19" y="29" width="28" height="8" rx="1"/>
+    <rect x="91" y="19" width="8" height="28" rx="1"/>
+    <rect x="81" y="29" width="28" height="8" rx="1"/>
+    <rect x="29" y="81" width="8" height="28" rx="1"/>
+    <rect x="19" y="91" width="28" height="8" rx="1"/>
+    <rect x="91" y="81" width="8" height="28" rx="1"/>
+    <rect x="81" y="91" width="28" height="8" rx="1"/>
+  </g>
 </svg>"##;
 
 /// Calm, minimalist, borderless top bar with mathematically true-centered navigation tabs.
@@ -320,17 +328,7 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
                 .flex_shrink_0()
                 .child(
                     svg()
-                        .data(VESPER_SWORD_BLADE_SVG)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .text_color(theme.text_primary),
-                )
-                .child(
-                    svg()
-                        .data(VESPER_SWORD_GRIP_SVG)
+                        .data(VESPER_JERUSALEM_MAIN_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
@@ -340,7 +338,7 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
                 )
                 .child(
                     svg()
-                        .data(VESPER_SWORD_HILT_SVG)
+                        .data(VESPER_JERUSALEM_CROSSLETS_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
