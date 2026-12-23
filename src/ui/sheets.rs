@@ -280,8 +280,11 @@ impl BibleApp {
                         }),
                     ),
                 )
-            } else {
+            } else if parallel {
                 panel
+            } else {
+                // The list alone says what is being read.
+                div()
             })
             .child(div().flex_shrink_0().children(rows))
             .child(

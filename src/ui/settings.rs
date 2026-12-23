@@ -370,6 +370,13 @@ impl BibleApp {
         cx.notify();
     }
 
+    /// Sets the translation for the verse of the day and for search; `None`
+    /// follows the one being read.
+    pub fn set_favourite(&mut self, info: Option<TranslationInfo>, cx: &mut Context<Self>) {
+        self.change_vespers(|v| v.settings.verse_translation = info, cx);
+        self.use_loans(cx);
+    }
+
     pub fn remove_translation(&mut self, id: &str, cx: &mut Context<Self>) {
         let next = self.state.remove_from_library(id);
         self.state.vespers.save();
@@ -408,8 +415,9 @@ impl BibleApp {
         let theme = self.state.theme;
         let state = &self.state;
         let removable = state.library.len() > 1;
+        let favourite = state.vespers.settings.verse_translation.as_ref().map(|t| t.id.as_str());
         let rows = state.library.iter().enumerate().map(|(i, info)| {
-            let id = info.id.clone();
+            let (id, starred, own) = (info.id.clone(), favourite == Some(info.id.as_str()), info.clone());
             let mut detail = format!("{} · {}", language_name(info), info.code);
             if info.id == state.current_translation().id {
                 detail.push_str(" · Reading now");
@@ -421,6 +429,19 @@ impl BibleApp {
                 .child(two_lines(info.name.clone().into(), detail.into(), layout, theme))
                 .when(removable, |d| {
                     d.child(
+                        icon_button(
+                            ("favourite", i),
+                            if starred { Icon::StarFilled } else { Icon::Star },
+                            if starred { "Your favourite" } else { "Make this your favourite" },
+                            starred,
+                            layout,
+                            theme,
+                        )
+                        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                            app.set_favourite((!starred).then(|| own.clone()), cx);
+                        })),
+                    )
+                    .child(
                         icon_button(("remove-translation", i), Icon::Close, "Remove", false, layout, theme)
                             .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                 app.remove_translation(&id, cx);
@@ -433,7 +454,12 @@ impl BibleApp {
             .gap(px(14.0))
             .child(div().flex().flex_col().children(rows))
             .child(note(
-                "These are the ones to choose from for reading, side by side and in Vespers.",
+                if removable {
+                    "Your favourite, marked with a star, is used for the verse of the day and for search. \
+                     Without one, that is the translation you are reading."
+                } else {
+                    "These are the ones to choose from for reading, side by side and in Vespers."
+                },
                 layout,
                 theme,
             ))
@@ -1200,4 +1226,114 @@ fn version_note(cx: &App) -> (&'static str, String) {
         }
     };
     (version, updates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, TestAppContext,
+        TouchPhase, VisualTestContext, point, size,
+    };
+
+    /// The app with something scrollable behind it, which moves whenever the
+    /// app lets a scroll through.
+    struct Beneath {
+        app: Entity<BibleApp>,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Beneath {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .id("beneath")
+                        .absolute()
+                        .inset_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(div().h(px(100_000.0))),
+                )
+                .child(div().absolute().inset_0().child(self.app.clone()))
+        }
+    }
+
+    /// With a sheet open, neither its own list at an end nor the shade around
+    /// it may pass a wheel or a finger on to the page.
+    #[gpui::test]
+    fn nothing_scrolls_the_page_beneath_a_sheet(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| Beneath {
+            app: cx.new(|cx| BibleApp::new(window, cx)),
+            scroll: ScrollHandle::new(),
+        });
+        let (app, beneath) = view.read_with(cx, |v, _| (v.app.clone(), v.scroll.clone()));
+        let overlays: Vec<_> = [
+            Overlay::Passages,
+            Overlay::Translations,
+            Overlay::Appearance,
+            Overlay::Search,
+            Overlay::Saved,
+        ]
+        .into_iter()
+        .chain(SettingsTab::ALL.map(Overlay::Settings))
+        .collect();
+
+        for (width, height) in [(1000.0, 700.0), (390.0, 700.0)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            let scroll = |cx: &mut VisualTestContext, x: f32, y: f32, by: f32, source| {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(width * x), px(height * y)),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(by))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: TouchPhase::Moved,
+                    source,
+                });
+            };
+            for source in [ScrollSource::Pointer, ScrollSource::Touch] {
+                let before = beneath.offset();
+                scroll(cx, 0.5, 0.5, -60.0, source);
+                assert_ne!(beneath.offset(), before, "with no sheet it scrolls");
+            }
+            let start = beneath.offset();
+
+            for overlay in &overlays {
+                app.update_in(cx, |app, window, cx| app.open_overlay(*overlay, window, cx));
+                cx.run_until_parked();
+                for source in [ScrollSource::Pointer, ScrollSource::Touch] {
+                    for (x, y) in [(0.02, 0.02), (0.5, 0.5), (0.5, 0.95), (0.98, 0.98)] {
+                        for by in [-5000.0, -60.0, 9000.0, 60.0] {
+                            scroll(cx, x, y, by, source);
+                            assert_eq!(beneath.offset(), start, "{overlay:?} at {width}");
+                        }
+                    }
+                }
+            }
+            app.update_in(cx, |app, window, cx| app.close_overlay(window, cx));
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn erasing_begins_anew(cx: &mut TestAppContext) {
+        let (app, cx) = cx.add_window_view(BibleApp::new);
+        app.update_in(cx, |app, window, cx| {
+            let latin = crate::bible_api::bundled::bundled_translation("lat_clv").unwrap().info.clone();
+            app.add_translation(latin.clone(), window, cx);
+            app.set_favourite(Some(latin), cx);
+            app.state.memorize_prayer("glory-be", "eng");
+            app.set_paper(crate::theme::ThemeMode::Light, cx);
+            app.open_overlay(Overlay::Settings(SettingsTab::Data), window, cx);
+            app.erase_everything(window, cx);
+            assert_eq!(app.state.theme_mode, crate::theme::ThemeMode::Dark);
+            assert!(app.state.memorize_data.deck.is_empty());
+            assert_eq!(app.state.overlay, None);
+            assert_eq!(app.state.library.len(), 1);
+            assert_eq!(app.state.vespers.settings.verse_translation, None);
+        });
+        cx.run_until_parked();
+        assert!(!platform::own_dir().join("prefs.json").exists(), "nothing old is written back");
+    }
 }
