@@ -1,7 +1,7 @@
 //! What Windows and Linux need beyond what macOS provides: Vesper's own
 //! typefaces and, on Linux, an icon and at times a title bar.
 
-use gpui::App;
+use gpui::{App, Bounds, Pixels, Size, px, size};
 use std::borrow::Cow;
 
 macro_rules! fonts {
@@ -37,6 +37,25 @@ pub fn prepare(cx: &mut App) {
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         log::error!("could not install fonts: {err:#}");
     }
+}
+
+/// Where a window of `wanted` size opens: centred, and small enough that its
+/// title bar and edges stay on the screen and clear of the taskbar.
+pub fn opening_bounds(wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let Some(display) = cx.primary_display() else {
+        return Bounds::centered(None, wanted, cx);
+    };
+    fit(wanted, display.visible_bounds())
+}
+
+fn fit(wanted: Size<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    // The system's title bar comes on top of the size asked for.
+    let (side, title_bar) = (px(16.0), px(40.0));
+    let fitted = size(
+        wanted.width.min(screen.size.width - side * 2.0),
+        wanted.height.min(screen.size.height - title_bar * 2.0),
+    );
+    Bounds::centered_at(screen.center(), fitted)
 }
 
 struct Stderr;
@@ -215,5 +234,24 @@ mod linux {
             handle(ResizeEdge::BottomRight, ResizeUpLeftDownRight).bottom_0().right_0().size(corner),
         ]
         .into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    #[test]
+    fn opens_on_the_screen_with_its_title_bar() {
+        let wanted = size(px(1120.0), px(760.0));
+        // 1080p at 150 %, with a taskbar.
+        let small = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(672.0)));
+        let bounds = fit(wanted, small);
+        assert_eq!(bounds.size, size(px(1120.0), px(592.0)));
+        assert_eq!(bounds.origin, point(px(80.0), px(40.0)));
+
+        let large = Bounds::new(point(px(0.0), px(0.0)), size(px(2560.0), px(1400.0)));
+        assert_eq!(fit(wanted, large).size, wanted);
     }
 }

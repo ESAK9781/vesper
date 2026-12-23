@@ -124,16 +124,20 @@ jobs:
           path: old
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -qy xvfb openbox xdotool x11-utils imagemagick weston mesa-vulkan-drivers
+          sudo apt-get install -qy xvfb openbox xdotool wmctrl x11-utils imagemagick weston mesa-vulkan-drivers
           image="$(find new -name "$IMAGE")"
           chmod +x "$image" old/*
           mkdir ready && mv "$image" ready/
       - name: Runs on other distributions
         run: |
-          for system in debian:12 fedora:latest; do
-            docker run --rm -v "$PWD/ready:/app:ro" "$system" sh -c \
-              'cd /tmp && /app/$0 --appimage-extract >/dev/null && ldd squashfs-root/usr/bin/vesper; squashfs-root/AppRun --version' "$IMAGE" || true
-          done
+          # Bare images; libxcb is there on anything with a desktop.
+          try() {
+            docker run --rm -v "$PWD/ready:/app:ro" "$1" sh -c \
+              "$2 >/dev/null 2>&1; cd /tmp && /app/$IMAGE --appimage-extract >/dev/null && squashfs-root/AppRun --version"
+          }
+          try ubuntu:22.04 "apt-get update && apt-get install -y libxcb1"
+          try debian:12 "apt-get update && apt-get install -y libxcb1"
+          try fedora:latest "dnf install -y libxcb"
       - run: scripts/smoke_linux.sh "ready/$IMAGE" pictures
       - name: Update an older version
         run: |

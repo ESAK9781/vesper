@@ -2,7 +2,7 @@
 # Starts a packaged AppImage without a screen or graphics card, under X11 and
 # under Wayland, checks that its window stays, and photographs both.
 #   smoke_linux.sh <AppImage> <folder for the pictures>
-# Needs xvfb openbox xdotool imagemagick weston mesa-vulkan-drivers.
+# Needs xvfb openbox xdotool wmctrl imagemagick weston mesa-vulkan-drivers.
 set -euo pipefail
 image="$(realpath "$1")"
 shots="$2"
@@ -38,7 +38,7 @@ window="$(xdotool search --onlyvisible --name '^Vesper$' | head -1)"
 xdotool getwindowgeometry "$window"
 xprop -id "$window" WM_CLASS _NET_WM_NAME _NET_WM_PID
 photograph x11 "$app"
-xdotool windowclose "$window"
+wmctrl -i -c "$window" # asks, as the close button does
 sleep 3
 if kill -0 "$app" 2>/dev/null; then echo "still running after its window closed"; exit 1; fi
 

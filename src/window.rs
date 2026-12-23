@@ -1,10 +1,14 @@
 //! Opens Vesper's single window, on the desktop or on a browser canvas.
 
 use crate::ui::BibleApp;
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
 pub fn open(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1120.0), px(760.0)), cx);
+    let wanted = size(px(1120.0), px(760.0));
+    #[cfg(any(target_os = "macos", target_family = "wasm"))]
+    let bounds = gpui::Bounds::centered(None, wanted, cx);
+    #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+    let bounds = crate::desktop::opening_bounds(wanted, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(360.0), px(480.0))),
