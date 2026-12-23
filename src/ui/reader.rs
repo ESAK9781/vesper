@@ -440,7 +440,7 @@ impl<'a> PageSheet<'a> {
     }
 
     fn has_margin(&self) -> bool {
-        !self.layout.phone && self.state.typography.style == ReadingStyle::Treveris
+        !self.layout.phone && self.state.typography.style == ReadingStyle::Illuminated
     }
 
     /// Width of the text block: about sixty-five characters.
@@ -561,7 +561,7 @@ impl<'a> PageSheet<'a> {
         let first = range.start == 0;
         let style = self.state.typography.style;
         let numerals = style == ReadingStyle::ClassicParagraph
-            || (style == ReadingStyle::Treveris && self.layout.phone);
+            || (style == ReadingStyle::Illuminated && self.layout.phone);
         let initial = first && style != ReadingStyle::ClassicParagraph;
         let set = blocks(verses.iter().enumerate().map(|(i, verse)| {
             let mut ink = self.ink(verse.number);
@@ -671,7 +671,7 @@ impl<'a> PageSheet<'a> {
         let (total, gap) = if columns {
             self.columns()
         } else {
-            (self.measure() + GUTTER, 0.0)
+            ((self.measure() + GUTTER).min(self.width - 40.0), 0.0)
         };
         let count = if columns { self.sides() + 1 } else { 1 };
         let column_width = (total - GUTTER - gap * (count - 1) as f32) / count as f32;

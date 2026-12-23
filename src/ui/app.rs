@@ -856,6 +856,7 @@ impl Render for BibleApp {
                         .child(
                             div()
                                 .id("toast")
+                                .max_w_full()
                                 .px(px(16.0))
                                 .py(px(9.0))
                                 .rounded(px(10.0))

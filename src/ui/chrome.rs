@@ -53,13 +53,13 @@ impl BibleApp {
         format!("{book} {}", current.chapter)
     }
 
-    /// "KJV", or "CLV ∥ KJV" when reading two together.
+    /// "KJV", or "CLV · KJV" when reading two together.
     fn translation_label(&self) -> String {
         let state = &self.state;
         let mut label = state.current_translation().code.clone();
         if state.is_parallel() {
             for side in &state.sides {
-                label.push_str(" ∥ ");
+                label.push_str(" · ");
                 label.push_str(&side.info.code);
             }
         }

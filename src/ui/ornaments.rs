@@ -60,7 +60,7 @@ pub fn render_corner_rinceaux(size_px: f32) -> impl IntoElement {
 // ---------------------------------------------------------------------------
 // Illuminated initials
 //
-// Eight hand-composed botanical motifs in the manner of a Peter Treveris
+// Eight hand-composed botanical motifs in the manner of an early
 // woodcut herbal. Each motif is two monochrome layers drawn on a shared
 // 120×120 canvas: an antique-gold layer (vines, veined leaves, tendrils,
 // stippling) and a rubric layer (berries, blossoms, buds) composited on top.

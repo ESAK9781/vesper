@@ -41,21 +41,22 @@ impl ThemeMode {
 /// Selectable Bible typesetting styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum ReadingStyle {
-    /// Schuyler Treveris-inspired: flowing paragraphs, embellished rubric drop cap,
-    /// discrete margin verse markers, and serene single-column book typography.
-    #[default]
-    Treveris,
     /// Flowing paragraphs with subtle inline rubric verse numbers.
     ClassicParagraph,
     /// Analytical verse-by-verse layout with aligned margin numbers.
     VerseByVerse,
     /// Pure distraction-free literary prose with embellished drop cap and no verse numbers.
     ReadersPure,
+    /// Flowing paragraphs with an illuminated initial and verse numbers in the
+    /// margin. Settings saved under a name no longer in use also land here.
+    #[default]
+    #[serde(other)]
+    Illuminated,
 }
 
 impl ReadingStyle {
     pub const ALL: [ReadingStyle; 4] = [
-        ReadingStyle::Treveris,
+        ReadingStyle::Illuminated,
         ReadingStyle::ClassicParagraph,
         ReadingStyle::VerseByVerse,
         ReadingStyle::ReadersPure,
@@ -63,7 +64,7 @@ impl ReadingStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            ReadingStyle::Treveris => "Treveris",
+            ReadingStyle::Illuminated => "Illuminated",
             ReadingStyle::ClassicParagraph => "Paragraph",
             ReadingStyle::VerseByVerse => "Verse",
             ReadingStyle::ReadersPure => "Pure",
@@ -72,7 +73,7 @@ impl ReadingStyle {
 
     pub fn description(self) -> &'static str {
         match self {
-            ReadingStyle::Treveris => "Drop cap · Margin refs",
+            ReadingStyle::Illuminated => "Drop cap · Margin refs",
             ReadingStyle::ClassicParagraph => "Inline verse numbers",
             ReadingStyle::VerseByVerse => "Line-by-line study",
             ReadingStyle::ReadersPure => "Pure uninterrupted prose",
@@ -157,7 +158,7 @@ fn default_true() -> bool {
 impl Default for TypographySettings {
     fn default() -> Self {
         Self {
-            style: ReadingStyle::Treveris,
+            style: ReadingStyle::Illuminated,
             font: ReaderFont::IowanOldStyle,
             font_size_px: 18.5,
             red_letter: true,
@@ -224,7 +225,7 @@ pub struct Theme {
     pub text_secondary: Hsla,
     pub text_muted: Hsla,
     pub accent: Hsla,
-    /// Schuyler Treveris-inspired rubric crimson for drop caps, chapter numerals, and fine ornaments.
+    /// Rubric crimson for drop caps, chapter numerals, and fine ornaments.
     pub rubric: Hsla,
     pub rubric_soft: Hsla,
     pub success: Hsla,
