@@ -8,12 +8,13 @@ use crate::theme::{DISPLAY_FONT, Theme};
 use crate::ui::BibleApp;
 use crate::ui::flow::{Column, Type, VerseInk, blocks, rtl_wrapped};
 use crate::ui::kit::{
-    Icon, Layout, Sheet, heading, icon, icon_button, quiet_button, section_label,
+    Icon, Layout, heading, icon, icon_button, quiet_button, section_label,
     segmented, stepper, switch,
 };
 use crate::ui::ornaments::render_foliate_divider;
 use crate::ui::paintings::on_painting;
 use crate::ui::reader::language_name;
+use crate::ui::settings::{link_row, settings_page};
 use crate::ui::study_panels::format_passage_ref;
 use crate::vespers::{DailyVerse, Part, Plan, Preset, Step, office_date, prayer_by_key, verse_of_the_day};
 use chrono::{Local, NaiveDate, Timelike, Utc};
@@ -810,15 +811,8 @@ impl BibleApp {
 
     // ----------------------------------------------------------------- Settings
 
-    pub fn render_vespers_settings_button(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
-        icon_button("vespers-settings", Icon::Settings, "Vespers settings", false, layout, self.state.theme)
-            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                app.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
-            }))
-    }
-
     /// Changes the settings and rearranges what is left of today's office.
-    fn change_vespers(
+    pub(super) fn change_vespers(
         &mut self,
         change: impl FnOnce(&mut crate::vespers::Vespers),
         cx: &mut Context<Self>,
@@ -849,7 +843,7 @@ impl BibleApp {
         self.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
     }
 
-    pub fn render_vespers_settings(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn vespers_page(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         let settings = self.state.vespers.settings.clone();
         let group = |label: &'static str| {
@@ -930,42 +924,19 @@ impl BibleApp {
 
         let chosen = settings.verse_translation.clone();
         let daily = group("Verse of the day").child(
-            div()
-                .id("daily-translation")
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(9.0))
-                .rounded(px(9.0))
-                .bg(theme.bg_app)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_surface_hover))
-                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                    app.open_overlay(Overlay::Translations, window, cx);
-                    app.pick_daily(cx);
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(layout.ui_text())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child(chosen.as_ref().map_or_else(
-                                    || SharedString::from("The translation I’m reading"),
-                                    |t| t.name.clone().into(),
-                                )),
-                        )
-                        .child(note(match &chosen {
-                            Some(t) => language_name(t).into(),
-                            None => "Or choose a favourite to use every day".into(),
-                        })),
-                )
-                .child(icon(Icon::ChevronRight, 16.0, theme.text_muted)),
+            link_row(
+                "daily-translation",
+                chosen.as_ref().map_or_else(|| "The translation I’m reading".into(), |t| t.name.clone()),
+                chosen
+                    .as_ref()
+                    .map_or_else(|| "Or choose a favourite to use every day".into(), language_name),
+                layout,
+                theme,
+            )
+            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                app.open_overlay(Overlay::Translations, window, cx);
+                app.pick_daily(cx);
+            })),
         );
 
         let choice = |id: SharedString, title: SharedString, detail: SharedString, on: bool| {
@@ -1102,31 +1073,32 @@ impl BibleApp {
             )
         });
 
-        let body = div()
-            .id("vespers-settings-body")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(if layout.phone { 18.0 } else { 22.0 }))
-            .pt(px(4.0))
-            .pb(px(28.0))
-            .flex()
-            .flex_col()
+        let prayers = group("Prayers").child(
+            link_row(
+                "vespers-prayers",
+                "Prayers to choose from",
+                match settings.prayer_ids().len() {
+                    0 => "None yet".to_string(),
+                    count => format!("{count} chosen, said in turn"),
+                },
+                layout,
+                theme,
+            )
+            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                app.open_overlay(Overlay::Settings(SettingsTab::Prayers), window, cx);
+            })),
+        );
+
+        settings_page("settings-vespers", layout)
             .gap(px(26.0))
             .child(length)
             .child(daily)
             .child(parts)
             .children(reading)
             .child(amounts)
-            .children(restart);
-        Sheet {
-            id: "vespers-settings-sheet",
-            title: "Vespers".into(),
-            width: 520.0,
-            tall: true,
-            leading: None,
-        }
-        .render(body, layout, theme, cx)
+            .child(prayers)
+            .children(restart)
+            .into_any_element()
     }
 
     fn render_book_choice(&self, chosen: Vec<String>, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {

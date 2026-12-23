@@ -18,9 +18,11 @@
 
 pub mod bundled;
 pub mod cache;
+pub mod catalog;
 pub mod helloao;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
@@ -30,6 +32,7 @@ use crate::models::{Book, Chapter, TranslationInfo};
 
 pub use bundled::DEFAULT_TRANSLATION_ID;
 pub use cache::{DiskCache, SourceConfig};
+pub use catalog::CatalogEntry;
 pub use helloao::{CompleteText, HELLOAO_API_BASE_URL, HelloAoClient, ParsedChapter};
 
 /// Where a loaded document came from.
@@ -73,6 +76,9 @@ pub struct BibleSource {
     /// opens at once, offline too, and search covers the entire Bible.
     complete: Mutex<HashMap<String, Arc<CompleteText>>>,
     indexes: Mutex<HashMap<String, Arc<Vec<IndexedVerse>>>>,
+    /// Set once the reader has erased everything, so that a download still
+    /// under way leaves nothing behind.
+    retired: AtomicBool,
 }
 
 struct IndexedVerse {
@@ -105,6 +111,7 @@ impl BibleSource {
             memo: Mutex::new(HashMap::new()),
             complete: Mutex::new(HashMap::new()),
             indexes: Mutex::new(HashMap::new()),
+            retired: AtomicBool::new(false),
         }
     }
 
@@ -116,6 +123,11 @@ impl BibleSource {
         self.cache.as_ref()
     }
 
+    /// Stops this source from writing to the disk from now on.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+    }
+
     fn mirror_usable(&self) -> Option<&HelloAoClient> {
         self.mirror
             .as_ref()
@@ -123,7 +135,7 @@ impl BibleSource {
     }
 
     fn cache_write(&self, rel: &str, body: &str) {
-        if let Some(cache) = &self.cache {
+        if let Some(cache) = self.cache.as_ref().filter(|_| !self.retired.load(Ordering::SeqCst)) {
             // Caching is best-effort; a read-only disk must not break reading.
             let _ = cache.write(rel, body);
         }
@@ -214,24 +226,24 @@ impl BibleSource {
     ///
     /// Uses a fresh cached index, else the network (API, then mirror), else a
     /// stale cached index. Bundled translations are always included.
-    pub fn list_translations(&self) -> Result<Vec<TranslationInfo>> {
+    pub fn list_catalog(&self) -> Result<Vec<CatalogEntry>> {
         let rel = helloao::translations_path();
         let ttl = self.config.translations_ttl;
         let from_fresh_cache = self
             .cache
             .as_ref()
             .and_then(|c| c.read_fresh(&rel, ttl))
-            .and_then(|b| helloao::parse_translations(&b).ok());
+            .and_then(|b| helloao::parse_catalog(&b).ok());
 
         let mut list = match from_fresh_cache {
             Some(list) => list,
             None => {
-                let api_first = || -> Result<Vec<TranslationInfo>> {
+                let api_first = || -> Result<Vec<CatalogEntry>> {
                     if self.config.offline {
                         return Err(anyhow!("offline"));
                     }
                     let body = self.api.fetch_raw(&rel)?;
-                    let list = helloao::parse_translations(&body)?;
+                    let list = helloao::parse_catalog(&body)?;
                     self.cache_write(&rel, &body);
                     Ok(list)
                 };
@@ -241,24 +253,36 @@ impl BibleSource {
                             .as_ref()
                             .and_then(|c| c.read(&rel))
                             .ok_or_else(|| anyhow!("no cached translation index"))
-                            .and_then(|b| helloao::parse_translations(&b))
+                            .and_then(|b| helloao::parse_catalog(&b))
                     })
                     .or_else(|_| {
                         self.mirror_usable()
                             .ok_or_else(|| anyhow!("no mirror"))
-                            .and_then(|m| m.available_translations())
+                            .and_then(|m| m.catalog())
                     })
                     .unwrap_or_default()
             }
         };
 
-        let known: HashSet<String> = list.iter().map(|t| t.id.to_ascii_lowercase()).collect();
-        let missing: Vec<TranslationInfo> = bundled::bundled_translations()
+        // What Vesper itself calls the translations it ships with.
+        let bundled = bundled::bundled_catalog();
+        for entry in &mut list {
+            if let Some(ours) = bundled.iter().find(|b| b.info.id.eq_ignore_ascii_case(&entry.info.id)) {
+                *entry = ours.clone();
+            }
+        }
+        let known: HashSet<String> = list.iter().map(|t| t.info.id.to_ascii_lowercase()).collect();
+        let missing: Vec<CatalogEntry> = bundled
             .into_iter()
-            .filter(|t| !known.contains(&t.id.to_ascii_lowercase()))
+            .filter(|t| !known.contains(&t.info.id.to_ascii_lowercase()))
             .collect();
         list.splice(0..0, missing);
         Ok(list)
+    }
+
+    /// The translations of [`Self::list_catalog`] without the details.
+    pub fn list_translations(&self) -> Result<Vec<TranslationInfo>> {
+        Ok(self.list_catalog()?.into_iter().map(|e| e.info).collect())
     }
 
     /// Translations whose language matches an ISO 639-3 code (e.g. `deu`).

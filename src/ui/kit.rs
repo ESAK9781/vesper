@@ -277,7 +277,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             div()
                 .id((id, i))
                 .flex_1()
-                .h(if layout.phone { px(38.0) } else { px(28.0) })
+                .h(if layout.phone { px(44.0) } else { px(28.0) })
                 .rounded(px(7.0))
                 .flex()
                 .items_center()

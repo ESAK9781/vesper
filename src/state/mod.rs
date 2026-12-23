@@ -1,11 +1,10 @@
-use crate::bible_api::{DynamicBibleRepository, SourceConfig, bundled};
+use crate::bible_api::{CatalogEntry, DynamicBibleRepository, SourceConfig, bundled};
 use crate::commentary::{ChapterCommentary, CommentaryManager};
 use crate::data::BibleRepository;
 use crate::memorize::{
     ActiveSession, ClozeExercise, FirstLetterExercise, FirstLetterOutcome, FreeplayFilter,
-    LearningStage, MemorizeData, MemorizeStore, MemoryItemKey, PhraseOrderExercise,
+    LearningStage, MemorizeData, MemorizeStore, MemoryItem, MemoryItemKey, PhraseOrderExercise,
     ReferenceQuizExercise, ReviewOutcome, ReviewRating, add_prayer_to_deck, add_verse_to_deck,
-    builtin_prayers,
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{ParallelMode, VersePos};
@@ -187,16 +186,14 @@ pub struct AppState {
     pub study: StudyStore,
     pub note_editor_open: bool,
 
-    // Translation catalog
-    pub catalog_translations: Vec<TranslationInfo>,
+    /// Everything that can be added to the library.
+    pub catalog: Vec<CatalogEntry>,
     pub library_refreshing: bool,
     pub library_status: Option<String>,
 
-    // Commentary side panel (strictly opt-in; no source loaded until enabled in settings)
+    // Commentary side panel (strictly opt-in; no source loaded until added in Settings)
     pub commentary_manager: Arc<Mutex<CommentaryManager>>,
     pub commentary_open: bool,
-    pub commentary_settings_open: bool,
-    pub expanded_commentary_info_id: Option<String>,
     pub active_commentary_source_id: Option<String>,
     pub loaded_commentary: Option<ChapterCommentary>,
     pub commentary_loading: bool,
@@ -206,8 +203,6 @@ pub struct AppState {
     pub memorize_store: MemorizeStore,
     pub memorize_data: MemorizeData,
     pub memorize_filter: MemorizeFilter,
-    pub prayer_picker_open: bool,
-    pub prayer_picker_language: Option<String>,
     pub active_practice: Option<ActivePracticeState>,
 
     // Subtle status / confirmation banner
@@ -223,11 +218,6 @@ impl AppState {
             .clone()
             .map(|p| PassageRef::chapter(p.book_id, p.chapter))
             .unwrap_or_else(|| PassageRef::chapter("GEN", 1));
-
-        let catalog_translations = bundled::bundled_library()
-            .iter()
-            .map(|t| t.info.clone())
-            .collect();
 
         let study = StudyStore::load().unwrap_or_default();
 
@@ -264,13 +254,11 @@ impl AppState {
             typography: prefs.typography,
             study,
             note_editor_open: false,
-            catalog_translations,
+            catalog: bundled::bundled_catalog(),
             library_refreshing: false,
             library_status: None,
             commentary_manager: Arc::new(Mutex::new(commentary_mgr)),
             commentary_open: false,
-            commentary_settings_open: false,
-            expanded_commentary_info_id: None,
             active_commentary_source_id,
             loaded_commentary: None,
             commentary_loading: false,
@@ -278,8 +266,6 @@ impl AppState {
             memorize_store,
             memorize_data,
             memorize_filter: MemorizeFilter::All,
-            prayer_picker_open: false,
-            prayer_picker_language: None,
             active_practice: None,
             toast_message: None,
         }
@@ -375,6 +361,47 @@ impl AppState {
             // Readings of the office are a detour, not the reader's place.
             passage: Some(self.resume_passage.clone().unwrap_or_else(|| self.current.clone())),
         }
+    }
+
+    pub fn in_library(&self, id: &str) -> bool {
+        self.library.iter().any(|t| t.id == id)
+    }
+
+    pub fn add_to_library(&mut self, info: TranslationInfo) {
+        if !self.in_library(&info.id) {
+            self.library.push(info);
+        }
+    }
+
+    /// Takes a translation out of the library and out of use alongside and in
+    /// Vespers. If it is the one being read, returns the one to open instead.
+    /// The last one stays.
+    pub fn remove_from_library(&mut self, id: &str) -> Option<TranslationInfo> {
+        if self.library.len() < 2 {
+            return None;
+        }
+        self.library.retain(|t| t.id != id);
+        self.parallels.retain(|t| t.id != id);
+        if self.vespers.settings.verse_translation.as_ref().is_some_and(|t| t.id == id) {
+            self.vespers.settings.verse_translation = None;
+        }
+        let next = (self.current_translation().id == id)
+            .then(|| self.parallels.first().or(self.library.first()).cloned())
+            .flatten();
+        if let Some(next) = &next {
+            self.parallels.retain(|t| t.id != next.id);
+        }
+        self.parallel_on &= !self.parallels.is_empty();
+        next
+    }
+
+    /// The translation of the library after the one being read, if there is
+    /// another.
+    pub fn next_in_library(&self) -> Option<TranslationInfo> {
+        let own = &self.current_translation().id;
+        let at = self.library.iter().position(|t| t.id == *own).map_or(0, |i| i + 1);
+        let (before, after) = self.library.split_at(at);
+        after.iter().chain(before).find(|t| t.id != *own).cloned()
     }
 
     /// Whether a second translation is on screen right now.
@@ -736,26 +763,19 @@ impl AppState {
         }
     }
 
-    pub fn add_builtin_prayer_by_catalog_id(&mut self, catalog_id: &str) {
-        // catalog_id format: "<prayer_id>::<lang>"
-        let Some((prayer_id, lang_str)) = catalog_id.split_once("::") else {
-            return;
-        };
-        let lang = LanguageCode(lang_str.to_string());
-        match add_prayer_to_deck(&mut self.memorize_data.deck, prayer_id, &lang, Utc::now()) {
-            Ok(_) => {
-                let _ = self.memorize_store.save(&self.memorize_data);
-                let title = builtin_prayers()
-                    .iter()
-                    .find(|p| p.id == prayer_id && p.language == lang_str)
-                    .map(|p| p.title)
-                    .unwrap_or(prayer_id);
-                self.toast_message = Some(format!("Added {title} ({}) to deck", lang.badge()));
-            }
-            Err(err) => {
-                self.toast_message = Some(err.to_string());
-            }
+    /// Puts a prayer in one language into the deck.
+    pub fn memorize_prayer(&mut self, id: &str, language: &str) {
+        let language = LanguageCode(language.into());
+        if add_prayer_to_deck(&mut self.memorize_data.deck, id, &language, Utc::now()).is_ok() {
+            let _ = self.memorize_store.save(&self.memorize_data);
         }
+    }
+
+    /// The deck's entry for a prayer in one language.
+    pub fn memorized_prayer(&self, id: &str, language: &str) -> Option<&MemoryItem> {
+        self.memorize_data
+            .deck
+            .get(&MemoryItemKey::prayer(id, LanguageCode(language.into())))
     }
 
     pub fn remove_memorize_item_by_storage_id(&mut self, storage_id: &str) {
@@ -817,6 +837,48 @@ mod tests {
         assert_eq!(state.neighbour(-1), Some(PassageRef::chapter("GEN", 50)));
         state.current = PassageRef::chapter("REV", 22);
         assert_eq!(state.neighbour(1), None);
+    }
+
+    fn translation(id: &str) -> TranslationInfo {
+        bundled::bundled_translation(id).unwrap().info.clone()
+    }
+
+    fn library(state: &AppState) -> Vec<&str> {
+        state.library.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn library_grows_and_shrinks_but_never_empties() {
+        let mut state = AppState::new();
+        state.library = vec![translation("eng_kjv")];
+        assert_eq!(state.remove_from_library("eng_kjv"), None);
+        assert_eq!(library(&state), ["eng_kjv"]);
+        assert_eq!(state.next_in_library(), None);
+
+        state.add_to_library(translation("lat_clv"));
+        state.add_to_library(translation("lat_clv"));
+        state.add_to_library(translation("deu_l12"));
+        assert_eq!(library(&state), ["eng_kjv", "lat_clv", "deu_l12"]);
+        assert_eq!(state.next_in_library().unwrap().id, "lat_clv");
+    }
+
+    #[test]
+    fn a_removed_translation_is_no_longer_used_anywhere() {
+        let mut state = AppState::new();
+        state.library = ["eng_kjv", "lat_clv", "deu_l12"].map(translation).to_vec();
+        state.parallels = vec![translation("lat_clv")];
+        state.parallel_on = true;
+        state.vespers.settings.verse_translation = Some(translation("lat_clv"));
+        assert_eq!(state.remove_from_library("lat_clv"), None, "another one is being read");
+        assert!(state.parallels.is_empty() && !state.parallel_on);
+        assert_eq!(state.vespers.settings.verse_translation, None);
+
+        // The one alongside takes the place of the one being read.
+        state.parallels = vec![translation("deu_l12")];
+        state.parallel_on = true;
+        assert_eq!(state.remove_from_library("eng_kjv").unwrap().id, "deu_l12");
+        assert_eq!(library(&state), ["deu_l12"]);
+        assert!(!state.is_parallel());
     }
 
     #[test]

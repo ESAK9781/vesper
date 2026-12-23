@@ -11,6 +11,7 @@ use crate::ui::commentary_panel::{COMMENTARY_PANEL_OPEN_WIDTH, panel_width_anima
 use crate::ui::kit::Layout;
 use crate::ui::paintings::Backdrop;
 use crate::ui::reader::ReaderPage;
+use crate::ui::settings::SettingsPlace;
 use crate::ui::sheets::SearchState;
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
 use crate::ui::text_input::{InputEvent, TextInput};
@@ -41,9 +42,11 @@ pub struct BibleApp {
     pub(super) picked_book: Option<String>,
     pub search_input: Entity<TextInput>,
     pub translation_input: Entity<TextInput>,
+    pub(super) language_input: Entity<TextInput>,
     pub note_input: Entity<TextInput>,
     pub(super) search: SearchState,
     pub(super) daily: Option<DailyText>,
+    pub(super) settings: SettingsPlace,
     /// The translation list is choosing for the verse of the day.
     pub(super) picking_daily: bool,
     pub(super) backdrop: Option<Backdrop>,
@@ -55,7 +58,8 @@ impl BibleApp {
         let state = AppState::new();
         let search_input =
             cx.new(|cx| TextInput::new("A passage like John 3:16, or words", false, cx));
-        let translation_input = cx.new(|cx| TextInput::new("Language or name", false, cx));
+        let translation_input = cx.new(|cx| TextInput::new("Find a translation", false, cx));
+        let language_input = cx.new(|cx| TextInput::new("Find a language", false, cx));
         let note_input = cx.new(|cx| TextInput::new("What do you notice here?", true, cx));
         cx.subscribe_in(&search_input, window, |app, _, event, window, cx| match event {
             InputEvent::Changed => app.search_changed(cx),
@@ -63,6 +67,7 @@ impl BibleApp {
         })
         .detach();
         cx.subscribe(&translation_input, |_, _, _, cx| cx.notify()).detach();
+        cx.subscribe(&language_input, |_, _, _, cx| cx.notify()).detach();
         cx.subscribe_in(&note_input, window, |app, _, event, window, cx| {
             if *event == InputEvent::Submitted {
                 app.save_note(window, cx);
@@ -85,22 +90,41 @@ impl BibleApp {
             picked_book: None,
             search_input,
             translation_input,
+            language_input,
             note_input,
             search: SearchState::default(),
             daily: None,
+            settings: SettingsPlace::default(),
             picking_daily: false,
             backdrop: None,
         };
-        app.theme_inputs(cx);
-        // So that the painting is there when Vespers opens.
-        app.prepare_vespers(cx);
-        match crate::prefs::Prefs::load().translation {
-            Some(info) if info.id != app.state.current_translation().id => {
-                app.open_translation(info.id, false, cx);
-            }
-            _ => app.load_passage(cx),
-        }
+        app.begin(cx);
         app
+    }
+
+    /// Opens the page the reader left, or the first one.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.theme_inputs(cx);
+        // So that the painting is there when Vespers opens.
+        self.prepare_vespers(cx);
+        match crate::prefs::Prefs::load().translation {
+            Some(info) if info.id != self.state.current_translation().id => {
+                self.open_translation(info.id, false, cx);
+            }
+            _ => self.load_passage(cx),
+        }
+    }
+
+    /// Shows a state that has just been read anew, leaving nothing of the
+    /// screen before it.
+    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+        self.snap_animations();
+        self.page = ReaderPage::default();
+        self.downloads.clear();
+        self.picked_book = None;
+        self.daily = None;
+        self.picking_daily = false;
+        self.begin(cx);
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -139,7 +163,9 @@ impl BibleApp {
 
     fn theme_inputs(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
-        for input in [&self.search_input, &self.translation_input, &self.note_input] {
+        for input in
+            [&self.search_input, &self.translation_input, &self.language_input, &self.note_input]
+        {
             input.update(cx, |input, _| input.theme = theme);
         }
     }
@@ -175,7 +201,6 @@ impl BibleApp {
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.state.overlay = Some(overlay);
         self.picking_daily = false;
-        let phone = Layout::of(window).phone;
         match overlay {
             Overlay::Passages => self.picked_book = None,
             Overlay::Search => {
@@ -185,16 +210,7 @@ impl BibleApp {
                 });
                 self.search = SearchState::default();
             }
-            Overlay::Translations => {
-                self.translation_input.update(cx, |input, cx| {
-                    input.set_text("", cx);
-                    // On a phone the keyboard would hide the list.
-                    if !phone {
-                        input.focus(window, cx);
-                    }
-                });
-                self.load_catalog(cx);
-            }
+            Overlay::Settings(tab) => self.enter_settings(tab, cx),
             _ => {}
         }
         cx.notify();
@@ -364,9 +380,9 @@ impl BibleApp {
         .detach();
     }
 
-    fn load_catalog(&mut self, cx: &mut Context<Self>) {
-        const ONLY_BUNDLED: usize = 6;
-        if self.state.catalog_translations.len() > ONLY_BUNDLED || self.state.library_refreshing {
+    pub(super) fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        let only_bundled = crate::bible_api::bundled::bundled_library().len();
+        if self.state.catalog.len() > only_bundled || self.state.library_refreshing {
             return;
         }
         self.state.library_refreshing = true;
@@ -376,22 +392,16 @@ impl BibleApp {
             source.ensure_catalog().await;
             let list = cx
                 .background_executor()
-                .spawn(async move { source.list_translations() })
+                .spawn(async move { source.list_catalog() })
                 .await
                 .unwrap_or_default();
             let _ = this.update(cx, |app, cx| {
                 app.state.library_refreshing = false;
-                if list.len() > ONLY_BUNDLED {
-                    app.state.catalog_translations = list
-                        .into_iter()
-                        .map(|t| match crate::bible_api::bundled::bundled_translation(&t.id) {
-                            Some(bundled) => bundled.info.clone(),
-                            None => t,
-                        })
-                        .collect();
+                if list.len() > only_bundled {
+                    app.state.catalog = list;
                 } else {
                     app.state.library_status =
-                        Some("You’re offline. These translations are on this device.".into());
+                        Some("You’re offline, so only a few translations are listed.".into());
                 }
                 cx.notify();
             });
@@ -423,7 +433,7 @@ impl BibleApp {
         }
     }
 
-    fn open_translation(&mut self, id: String, announce: bool, cx: &mut Context<Self>) {
+    pub(super) fn open_translation(&mut self, id: String, announce: bool, cx: &mut Context<Self>) {
         self.load_turn += 1;
         let turn = self.load_turn;
         self.state.chapter_loading = true;
@@ -453,10 +463,13 @@ impl BibleApp {
                             *current = PassageRef::chapter(current.book_id.clone(), *chapter);
                         }
                         app.state.bible_repo.apply_translation(info, books);
-                        app.save_prefs();
                     }
                     Err(_) => app.toast("That translation couldn’t be opened. Are you online?", cx),
                 }
+                // What is being read is always among the reader's own, also
+                // when it was to be replaced and that failed.
+                app.state.add_to_library(app.state.current_translation().clone());
+                app.save_prefs();
                 app.load_passage(cx);
             });
         })
@@ -471,7 +484,7 @@ impl BibleApp {
         if showing {
             state.parallels.retain(|p| p.id != id);
         } else {
-            let Some(info) = state.catalog_translations.iter().find(|t| t.id == id).cloned() else {
+            let Some(info) = state.library.iter().find(|t| t.id == id).cloned() else {
                 return;
             };
             if !state.parallel_on {
@@ -487,22 +500,18 @@ impl BibleApp {
         self.load_passage(cx);
     }
 
-    /// Turns reading two together on or off. The first time, it starts with a
-    /// likely partner: Latin beside English, English beside anything else.
-    pub fn toggle_parallel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let state = &mut self.state;
-        if state.parallels.is_empty() {
-            let own = state.current_translation();
-            let partner = if own.language == "eng" { "lat_clv" } else { "eng_kjv" };
-            let Some(bundled) = crate::bible_api::bundled::bundled_translation(partner) else {
+    /// Turns reading two together on or off. The first time, it takes the next
+    /// of the reader's translations, or offers to add a second one.
+    pub fn toggle_parallel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.parallels.is_empty() {
+            let Some(partner) = self.state.next_in_library() else {
+                self.offer_translations(true, window, cx);
                 return;
             };
-            let name = bundled.info.name.clone();
-            state.parallels = vec![bundled.info.clone()];
-            state.parallel_on = true;
-            self.toast(format!("With the {name}. Choose another from the label above."), cx);
+            self.state.parallels = vec![partner];
+            self.state.parallel_on = true;
         } else {
-            state.parallel_on = !state.parallel_on;
+            self.state.parallel_on = !self.state.parallel_on;
         }
         self.save_prefs();
         self.load_passage(cx);
@@ -608,14 +617,20 @@ impl BibleApp {
             window.prevent_default();
             return;
         }
+        if command && key == "," {
+            self.open_settings(window, cx);
+            window.prevent_default();
+            return;
+        }
         if key == "escape" {
-            if self.state.overlay.is_some() {
-                self.close_overlay(window, cx);
+            if let Some(overlay) = self.state.overlay {
+                let settings = matches!(overlay, Overlay::Settings(_));
+                if !(settings && self.settings_back(Layout::of(window).phone, cx)) {
+                    self.close_overlay(window, cx);
+                }
             } else if self.state.note_editor_open {
                 self.state.note_editor_open = false;
                 self.focus_page(window, cx);
-            } else if self.state.prayer_picker_open {
-                self.state.prayer_picker_open = false;
             } else if self.state.current.verse.is_some() {
                 self.state.select_verse(None, false);
             } else if self.state.office_place.is_some() {

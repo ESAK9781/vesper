@@ -10,6 +10,7 @@ pub mod ornaments;
 pub mod paintings;
 pub mod panels;
 pub mod reader;
+pub mod settings;
 pub mod sheets;
 pub mod sidebar;
 pub mod study_panels;

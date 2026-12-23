@@ -36,6 +36,11 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// Where Vesper keeps everything it saves, and nothing else is.
+pub fn own_dir() -> PathBuf {
+    data_dir().unwrap_or_else(temp_dir).join("bible-app")
+}
+
 /// Scratch directory used when no data directory exists.
 pub fn temp_dir() -> PathBuf {
     #[cfg(not(target_family = "wasm"))]

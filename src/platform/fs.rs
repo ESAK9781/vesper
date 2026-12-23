@@ -35,6 +35,59 @@ mod imp {
     pub fn is_dir(path: &Path) -> bool {
         path.is_dir()
     }
+
+    /// Deletes a directory with everything in it. Links are removed, never
+    /// followed, and `dir` itself may not be one, so that nothing outside of
+    /// it can be reached.
+    pub fn erase_dir(dir: &Path) -> io::Result<()> {
+        // A download may still be writing its last file.
+        const TRIES: usize = 3;
+        let mut result = Ok(());
+        for _ in 0..TRIES {
+            result = match std::fs::symlink_metadata(dir) {
+                Ok(found) if found.is_dir() => std::fs::remove_dir_all(dir),
+                Ok(_) => return Err(io::Error::from(io::ErrorKind::NotADirectory)),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(err) => Err(err),
+            };
+        }
+        result
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::fs;
+
+        #[test]
+        fn erasing_stays_inside_the_directory() {
+            let root = std::env::temp_dir().join(format!("vesper-erase-{}", std::process::id()));
+            let (own, other) = (root.join("bible-app"), root.join("other-app"));
+            fs::create_dir_all(own.join("cache/BSB")).unwrap();
+            fs::create_dir_all(&other).unwrap();
+            fs::write(own.join("prefs.json"), "{}").unwrap();
+            fs::write(own.join("cache/BSB/books.json"), "{}").unwrap();
+            fs::write(other.join("keep.txt"), "mine").unwrap();
+            fs::write(root.join("beside.txt"), "mine").unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&other, own.join("link")).unwrap();
+
+            erase_dir(&own).unwrap();
+            assert!(!own.exists());
+            assert_eq!(fs::read_to_string(other.join("keep.txt")).unwrap(), "mine");
+            assert!(root.join("beside.txt").exists());
+            erase_dir(&own).expect("nothing left to erase is fine");
+
+            // Neither a file nor a link in its place is touched.
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&other, &own).unwrap();
+                assert!(erase_dir(&own).is_err());
+                assert!(other.join("keep.txt").exists());
+            }
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
 }
 
 #[cfg(target_family = "wasm")]
@@ -50,6 +103,8 @@ mod imp {
     // the reader's own work (notes, highlights, deck, preferences) and is
     // mirrored to localStorage. Downloaded texts are kept by the service worker.
     thread_local! {
+        /// Set by `erase_dir`: what is still in memory must not be saved again.
+        static SEALED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static FILES: RefCell<BTreeMap<String, (String, Instant)>> = const { RefCell::new(BTreeMap::new()) };
     }
 
@@ -85,6 +140,9 @@ mod imp {
     }
 
     pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+        if SEALED.get() {
+            return Ok(());
+        }
         let k = key(path.as_ref());
         let body = String::from_utf8_lossy(contents.as_ref()).into_owned();
         if persists(&k) {
@@ -144,6 +202,25 @@ mod imp {
 
     pub fn is_dir(path: &Path) -> bool {
         !child_names(path).is_empty()
+    }
+
+    /// Forgets everything under `dir`, and ignores writes from then on: the
+    /// page is about to be reloaded. Other pages of the same site keep theirs.
+    pub fn erase_dir(dir: &Path) -> io::Result<()> {
+        SEALED.set(true);
+        FILES.with_borrow_mut(BTreeMap::clear);
+        let Some(s) = storage() else {
+            return Ok(());
+        };
+        let prefix = format!("{PREFIX}{}/", key(dir));
+        let ours: Vec<String> = (0..s.length().unwrap_or(0))
+            .filter_map(|i| s.key(i).ok().flatten())
+            .filter(|k| k.starts_with(&prefix))
+            .collect();
+        for k in ours {
+            let _ = s.remove_item(&k);
+        }
+        Ok(())
     }
 }
 

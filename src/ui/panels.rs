@@ -2,11 +2,11 @@
 
 use crate::commentary::CommentaryManager;
 use crate::memorize::{
-    FreeplayFilter, SessionMode, builtin_prayers,
+    FreeplayFilter, SessionMode,
     stages::{ClozeSegment, QuizDirection, TokenKind},
 };
-use crate::models::{LanguageCode, PassageRef};
-use crate::state::{ActiveExercise, learning_to_practice_stage};
+use crate::models::PassageRef;
+use crate::state::{ActiveExercise, Overlay, SettingsTab, learning_to_practice_stage};
 use crate::ui::BibleApp;
 use crate::ui::commentary_panel::{
     CommentaryCardView, CommentaryPanelCallbacks, CommentaryPanelView, CommentarySourceItem,
@@ -20,8 +20,7 @@ use crate::ui::memorize_session::{
     SessionCompleteView, SessionContentView, render_memorize_session,
 };
 use crate::ui::memorize_view::{
-    DeckCardView, MemorizeDashboardCallbacks, MemorizeDashboardView, PrayerCatalogItemView,
-    render_memorize_dashboard,
+    DeckCardView, MemorizeDashboardCallbacks, MemorizeDashboardView, render_memorize_dashboard,
 };
 use crate::ui::study_panels::format_passage_ref;
 use chrono::Utc;
@@ -45,42 +44,18 @@ impl BibleApp {
             .state
             .commentary_manager
             .lock()
-            .map(|mgr| {
-                mgr.sources()
-                    .all()
-                    .iter()
+            .map(|manager| {
+                manager
+                    .enabled_sources()
+                    .into_iter()
                     .filter(|s| CommentaryManager::is_available(s))
-                    .map(|s| {
-                        let (fallback_trad, fallback_sum) =
-                            crate::commentary::config::default_theological_info(&s.id);
-                        CommentarySourceItem {
-                            id: s.id.clone(),
-                            name: s.name.clone(),
-                            short_name: s
-                                .name
-                                .split(" — ")
-                                .next()
-                                .unwrap_or(&s.name)
-                                .to_string(),
-                            enabled: s.enabled,
-                            is_custom: s.provider
-                                == crate::commentary::CommentaryProviderKind::CustomJsonUrl,
-                            url_template: s.url_template.clone(),
-                            tradition: if s.tradition.is_empty() {
-                                fallback_trad.into()
-                            } else {
-                                s.tradition.clone()
-                            },
-                            theological_summary: if s.theological_summary.is_empty() {
-                                fallback_sum.into()
-                            } else {
-                                s.theological_summary.clone()
-                            },
-                        }
+                    .map(|s| CommentarySourceItem {
+                        id: s.id.clone(),
+                        short_name: s.name.split(" — ").next().unwrap_or(&s.name).to_string(),
                     })
                     .collect()
             })
-            .unwrap_or_else(|_| CommentaryPanelView::default_sources());
+            .unwrap_or_default();
 
         let cards: Vec<CommentaryCardView> = match &self.state.loaded_commentary {
             Some(comm) => {
@@ -111,15 +86,10 @@ impl BibleApp {
                 .clone()
                 .unwrap_or_default(),
             sources,
-            settings_open: self.state.commentary_settings_open,
-            expanded_info_source_id: self.state.expanded_commentary_info_id.clone(),
             is_loading: self.state.commentary_loading,
             is_offline: self.state.commentary_error.is_some() && cards.is_empty(),
             status_message: self.state.commentary_error.clone(),
             cards,
-            custom_url_template: Some(
-                "https://enduringword.com/bible-commentary/{book}-{chapter}/".into(),
-            ),
         }
     }
 
@@ -131,19 +101,15 @@ impl BibleApp {
         let e_close = entity.clone();
         let e_settings = entity.clone();
         let e_select = entity.clone();
-        let e_toggle = entity.clone();
-        let e_info = entity.clone();
         let e_retry = entity.clone();
 
         let comm_cbs = CommentaryPanelCallbacks {
             on_close: Some(Rc::new(move |_w, cx| {
                 e_close.update(cx, |app, cx| app.toggle_commentary_panel(cx));
             })),
-            on_toggle_settings: Some(Rc::new(move |_w, cx| {
+            on_open_settings: Some(Rc::new(move |window, cx| {
                 e_settings.update(cx, |app, cx| {
-                    app.state.commentary_settings_open =
-                        !app.state.commentary_settings_open;
-                    cx.notify();
+                    app.open_overlay(Overlay::Settings(SettingsTab::Commentaries), window, cx);
                 });
             })),
             on_select_source: Some(Rc::new(move |id, _w, cx| {
@@ -151,41 +117,6 @@ impl BibleApp {
                     app.state.active_commentary_source_id = Some(id);
                     app.state.loaded_commentary = None;
                     app.refresh_commentary_if_needed(cx);
-                    cx.notify();
-                });
-            })),
-            on_toggle_source_enabled: Some(Rc::new(move |id, _w, cx| {
-                e_toggle.update(cx, |app, cx| {
-                    let mut now_enabled = false;
-                    let mut next_default = None;
-                    if let Ok(mut mgr) = app.state.commentary_manager.lock() {
-                        if let Ok(enabled) = mgr.toggle_source(&id) {
-                            now_enabled = enabled;
-                        }
-                        next_default = mgr.default_source().map(|s| s.id.clone());
-                    }
-                    if now_enabled {
-                        app.state.active_commentary_source_id = Some(id);
-                        app.state.loaded_commentary = None;
-                        app.refresh_commentary_if_needed(cx);
-                    } else if app.state.active_commentary_source_id.as_deref()
-                        == Some(id.as_str())
-                    {
-                        app.state.active_commentary_source_id = next_default;
-                        app.state.loaded_commentary = None;
-                        app.refresh_commentary_if_needed(cx);
-                    }
-                    cx.notify();
-                });
-            })),
-            on_toggle_source_info: Some(Rc::new(move |id, _w, cx| {
-                e_info.update(cx, |app, cx| {
-                    if app.state.expanded_commentary_info_id.as_deref() == Some(id.as_str())
-                    {
-                        app.state.expanded_commentary_info_id = None;
-                    } else {
-                        app.state.expanded_commentary_info_id = Some(id);
-                    }
                     cx.notify();
                 });
             })),
@@ -236,22 +167,6 @@ impl BibleApp {
             })
             .collect();
 
-        let prayer_catalog = builtin_prayers()
-            .iter()
-            .map(|p| {
-                let lang = LanguageCode(p.language.to_string());
-                let key = crate::memorize::MemoryItemKey::prayer(p.id, lang.clone());
-                let preview: String = p.text.chars().take(90).collect();
-                PrayerCatalogItemView {
-                    id: format!("{}::{}", p.id, p.language),
-                    title: p.title.into(),
-                    language_badge: lang.badge(),
-                    preview: format!("{preview}…"),
-                    already_in_deck: deck.contains(&key),
-                }
-            })
-            .collect();
-
         MemorizeDashboardView {
             phone: layout.phone,
             daily_due_count,
@@ -260,9 +175,6 @@ impl BibleApp {
             overall_mastery,
             deck_items,
             active_filter: self.state.memorize_filter,
-            prayer_catalog,
-            prayer_picker_open: self.state.prayer_picker_open,
-            prayer_picker_language: self.state.prayer_picker_language.clone(),
         }
     }
 
@@ -632,9 +544,7 @@ impl BibleApp {
         let e_flt = entity.clone();
         let e_prac = entity.clone();
         let e_rem = entity.clone();
-        let e_pick = entity.clone();
-        let e_plang = entity.clone();
-        let e_padd = entity.clone();
+        let e_prayers = entity.clone();
 
         let cbs = MemorizeDashboardCallbacks::new()
             .on_start_daily(move |_w, cx| {
@@ -667,22 +577,9 @@ impl BibleApp {
                     cx.notify();
                 });
             })
-            .on_toggle_prayer_picker(move |open, _w, cx| {
-                e_pick.update(cx, |app, cx| {
-                    app.state.prayer_picker_open = open;
-                    cx.notify();
-                });
-            })
-            .on_filter_prayer_language(move |lang, _w, cx| {
-                e_plang.update(cx, |app, cx| {
-                    app.state.prayer_picker_language = lang;
-                    cx.notify();
-                });
-            })
-            .on_add_prayer(move |id, _w, cx| {
-                e_padd.update(cx, |app, cx| {
-                    app.state.add_builtin_prayer_by_catalog_id(&id);
-                    cx.notify();
+            .on_open_prayers(move |window, cx| {
+                e_prayers.update(cx, |app, cx| {
+                    app.open_overlay(Overlay::Settings(SettingsTab::Prayers), window, cx);
                 });
             });
         render_memorize_dashboard(&view, self.state.theme, &cbs).into_any_element()

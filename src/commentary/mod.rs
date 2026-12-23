@@ -18,6 +18,8 @@ pub mod helloao;
 
 use crate::platform::{self, fs, http::Agent};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -304,11 +306,19 @@ pub fn default_cache_root() -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct CommentaryCache {
     root: PathBuf,
+    /// Shared with every copy; see [`Self::retire`].
+    retired: Arc<AtomicBool>,
 }
 
 impl CommentaryCache {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self { root: root.into(), retired: Arc::default() }
+    }
+
+    /// Stops this cache and its copies from writing, once the reader has
+    /// erased everything.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
     }
 
     pub fn default_location() -> Self {
@@ -346,6 +356,9 @@ impl CommentaryCache {
     }
 
     pub fn put(&self, key: &str, contents: &str) -> Result<()> {
+        if self.retired.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let path = self.path_for(key);
         write_atomic(&path, contents.as_bytes())
     }

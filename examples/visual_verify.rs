@@ -3,7 +3,8 @@
 //!
 //!     VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- out [desktop|phone] [width height]
 
-use bible_app::models::{AppTab, PassageRef};
+use bible_app::bible_api::bundled::bundled_translation;
+use bible_app::models::{AppTab, PassageRef, TranslationInfo};
 use bible_app::parallel::ParallelMode;
 use bible_app::state::{Overlay, SettingsTab};
 use bible_app::theme::ThemeMode;
@@ -21,10 +22,11 @@ type Step = (&'static str, fn(&mut BibleApp, &mut Window, &mut Context<BibleApp>
 const STEPS: &[Step] = &[
     ("read", |_, _, _| {}),
     ("verse", |app, _, cx| app.tap_verse(3, false, cx)),
-    ("parallel", |app, w, cx| {
+    ("parallel-needs-second", |app, w, cx| {
         app.state.select_verse(None, false);
         app.toggle_parallel(w, cx);
     }),
+    ("parallel", |app, w, cx| app.add_translation(bundled("lat_clv"), w, cx)),
     ("parallel-shot", |app, _, cx| {
         app.state.toast_message = None;
         cx.notify();
@@ -58,6 +60,35 @@ const STEPS: &[Step] = &[
         app.state.hide_tab_labels = true;
         cx.notify();
     }),
+    ("settings", |app, w, cx| {
+        app.state.hide_tab_labels = false;
+        app.open_settings(w, cx);
+    }),
+    ("settings-reading", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Reading), w, cx)),
+    ("settings-translations", |app, w, cx| {
+        app.open_overlay(Overlay::Settings(SettingsTab::Translations), w, cx);
+    }),
+    ("settings-available", |app, _, cx| app.show_available(Some("eng"), "", cx)),
+    ("settings-available-all", |app, _, cx| app.show_available(None, "", cx)),
+    ("settings-available-none", |app, _, cx| app.show_available(Some("eng"), "luther", cx)),
+    ("settings-languages", |app, _, cx| app.choose_language(cx)),
+    ("settings-languages-light", |app, _, cx| app.set_paper(ThemeMode::Light, cx)),
+    ("settings-commentaries", |app, w, cx| {
+        app.set_commentary("john-calvin", true, cx);
+        app.open_overlay(Overlay::Settings(SettingsTab::Commentaries), w, cx);
+    }),
+    ("settings-commentaries-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
+    ("settings-prayers", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Prayers), w, cx)),
+    ("settings-prayer", |app, _, cx| app.open_prayer("lords-prayer", "eng", cx)),
+    ("settings-prayer-latin", |app, _, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        app.open_prayer("nicene-creed", "lat", cx);
+    }),
+    ("settings-data", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Data), w, cx)),
+    ("settings-data-confirm", |app, _, cx| {
+        app.set_paper(ThemeMode::Dark, cx);
+        app.ask_to_erase(cx);
+    }),
     ("search", |app, w, cx| {
         app.open_overlay(Overlay::Search, w, cx);
         app.search_input.update(cx, |input, cx| {
@@ -81,9 +112,7 @@ const STEPS: &[Step] = &[
         cx.notify();
     }),
     ("vespers-latin", |app, w, cx| {
-        app.state.hide_tab_labels = false;
-        let latin = app.state.catalog_translations.iter().find(|t| t.id == "lat_clv").cloned();
-        app.choose_daily_translation(latin, w, cx);
+        app.choose_daily_translation(Some(bundled("lat_clv")), w, cx);
         app.close_overlay(w, cx);
     }),
     ("daily-choice", |app, w, cx| {
@@ -101,12 +130,11 @@ const STEPS: &[Step] = &[
     ("office-5", |app, _, cx| app.advance_office(cx)),
     ("office-6", |app, _, cx| app.advance_office(cx)),
     ("memorize", |app, w, cx| app.select_tab(AppTab::Memorize, w, cx)),
-    ("prayers", |app, _, cx| {
-        app.state.prayer_picker_open = true;
+    ("memorize-deck", |app, _, cx| {
+        app.state.memorize_prayer("lords-prayer", "eng");
         cx.notify();
     }),
     ("first-letter", |app, _, cx| {
-        app.state.prayer_picker_open = false;
         app.state.start_daily_memorize_session();
         app.state.practice_select_stage(PracticeStage::FirstLetter);
         for letter in "ofw".chars() {
@@ -125,7 +153,12 @@ const STEPS: &[Step] = &[
         app.switch_translation("arb_vdv".into(), cx);
     }),
     ("chinese", |app, _, cx| app.switch_translation("cmn_cuv".into(), cx)),
+    ("erased", |app, w, cx| app.erase_everything(w, cx)),
 ];
+
+fn bundled(id: &str) -> TranslationInfo {
+    bundled_translation(id).expect("a bundled translation").info.clone()
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
