@@ -6,9 +6,10 @@
 //! divides parts of Job and Daniel elsewhere. Each verse is converted to one
 //! shared reference, and verses that share a reference sit side by side.
 
-use crate::models::Chapter;
+use crate::models::{Chapter, PassageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// How a second translation is shown next to the one being read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -146,6 +147,50 @@ pub fn counterpart_chapters(from: &str, to: &str, book_id: &str, chapter: u16) -
         .collect();
     out.dedup();
     if out.is_empty() { vec![chapter] } else { out }
+}
+
+/// Chapters of `to` that hold a passage of `from`, which may be a part of a
+/// chapter.
+pub fn counterpart_chapters_of(from: &str, to: &str, passage: &PassageRef) -> Vec<u16> {
+    let chapters = counterpart_chapters(from, to, &passage.book_id, passage.chapter);
+    let Some((start, end)) = passage.selected_range().filter(|_| chapters.len() > 1) else {
+        return chapters;
+    };
+    let (from, to) = (Numbering::of(from), Numbering::of(to));
+    let book = passage.book_id.to_ascii_uppercase();
+    let wanted: Vec<Shared> =
+        (start..=end).filter_map(|v| to_shared(from, &book, passage.chapter, v, 0)).collect();
+    let holds = |chapter: &u16| {
+        // Two that end within a psalm of the Hebrew numbering.
+        let last = match (book.as_str(), chapter) {
+            ("PSA", 114) if to != Numbering::Hebrew => 9,
+            ("PSA", 146) if to != Numbering::Hebrew => 11,
+            _ => 200,
+        };
+        (1..=last).any(|v| to_shared(to, &book, *chapter, v, 0).is_some_and(|s| wanted.contains(&s)))
+    };
+    let found: Vec<u16> = chapters.iter().copied().filter(holds).collect();
+    if found.is_empty() { chapters } else { found }
+}
+
+/// Which verses of `chapter` belong to a passage numbered as in `from`, by
+/// position. The title of a psalm goes with its first verse, and whatever a
+/// translation has beyond `last`, the passage's last verse, with that one.
+/// `None` if there are none, or all of them belong to it.
+pub fn portion(from: &str, passage: &PassageRef, last: u16, id: &str, chapter: &Chapter) -> Option<Range<usize>> {
+    let (start, end) = passage.selected_range()?;
+    let (from, to) = (Numbering::of(from), Numbering::of(id));
+    let book = chapter.book_id.to_ascii_uppercase();
+    let count = chapter.verses.len() as u16;
+    let place = |verse| to_shared(from, &book, passage.chapter, verse, last);
+    let (start_at, end_at) = (place(start)?, place(end)?);
+    let inside = |number: u16| match to_shared(to, &book, chapter.number, number, count) {
+        Some(at) => at >= start_at && (at <= end_at || end == last && at.0 == end_at.0),
+        None => start == 1,
+    };
+    let first = chapter.verses.iter().position(|v| inside(v.number))?;
+    let end = chapter.verses.iter().rposition(|v| inside(v.number))? + 1;
+    (first > 0 || end < chapter.verses.len()).then_some(first..end)
 }
 
 fn shared_chapters(n: Numbering, book: &str, chapter: u16) -> Vec<u16> {
@@ -329,5 +374,24 @@ mod tests {
             beside(("lat_clv", &lat), ("eng_kjv", &[eng]), 31),
             ["5:31", "5:32"]
         );
+    }
+
+    #[test]
+    fn a_part_of_a_chapter_is_found_in_other_numberings() {
+        let luke = PassageRef::verse_range("LUK", 1, 39, 80);
+        assert_eq!(portion("eng_kjv", &luke, 80, "BSB", &chapter("LUK", 1, 80)), Some(38..80));
+        // Psalm 78 is the 77th in Latin, with its title as the first verse.
+        let latin = chapter("PSA", 77, 73);
+        let psalm = |a, b| PassageRef::verse_range("PSA", 78, a, b);
+        assert_eq!(counterpart_chapters_of("eng_kjv", "lat_clv", &psalm(1, 35)), [77]);
+        assert_eq!(portion("eng_kjv", &psalm(1, 35), 72, "lat_clv", &latin), Some(0..36));
+        assert_eq!(portion("eng_kjv", &psalm(36, 72), 72, "lat_clv", &latin), Some(36..73));
+        // Psalm 147 is two in Latin; each part is in only one of them.
+        let late = PassageRef::verse_range("PSA", 147, 12, 20);
+        assert_eq!(counterpart_chapters_of("eng_kjv", "lat_clv", &late), [147]);
+        // Verses beyond the last of the King James go with that one.
+        let john = PassageRef::verse_range("3JN", 1, 9, 14);
+        assert_eq!(portion("eng_kjv", &john, 14, "BSB", &chapter("3JN", 1, 15)), Some(8..15));
+        assert_eq!(portion("eng_kjv", &PassageRef::chapter("LUK", 1), 80, "BSB", &chapter("LUK", 1, 80)), None);
     }
 }

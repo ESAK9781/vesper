@@ -52,7 +52,8 @@ enum Parallel {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Item {
-    Masthead,
+    /// With the first and last verse, if the page has only a part of the chapter.
+    Masthead(Option<(u16, u16)>),
     ColumnTitles,
     Paragraph(Range<usize>),
     Verse(usize),
@@ -67,6 +68,8 @@ struct PageKey {
     chapter: u16,
     arrangement: Arrangement,
     sides: usize,
+    /// The verses on the page, if not all of them.
+    portion: Option<(usize, usize)>,
     /// Changes when only the measurements do.
     measure: (u32, &'static str, ReadingStyle, usize),
 }
@@ -230,6 +233,7 @@ fn arrangement(state: &AppState, layout: Layout) -> Arrangement {
 impl BibleApp {
     /// Brings the list of items up to date with the state.
     fn lay_out_page(&mut self, layout: Layout) {
+        let portion = self.office_portion();
         let state = &self.state;
         let Some(chapter) = state.current_chapter() else {
             return;
@@ -247,6 +251,7 @@ impl BibleApp {
             chapter: chapter.number,
             arrangement,
             sides: state.sides.len(),
+            portion: portion.as_ref().map(|p| (p.start, p.end)),
             measure: (
                 (typo.font_size_px * 10.0) as u32,
                 typo.font.family_name(),
@@ -262,7 +267,8 @@ impl BibleApp {
         }) else {
             return;
         };
-        let same_place = old.book == key.book && old.chapter == key.chapter;
+        let same_place =
+            old.book == key.book && old.chapter == key.chapter && old.portion == key.portion;
         if same_place
             && !page.items.is_empty()
             && (old.arrangement, old.sides, &old.translation)
@@ -282,16 +288,18 @@ impl BibleApp {
             Some(Item::Verse(index)) => Some(*index),
             _ => None,
         };
-        let count = chapter.verses.len();
-        page.items = vec![Item::Masthead];
+        let shown = portion.clone().unwrap_or(0..chapter.verses.len());
+        page.items = vec![Item::Masthead(portion.map(|p| {
+            (chapter.verses[p.start].number, chapter.verses[p.end - 1].number)
+        }))];
         if arrangement.parallel == Parallel::Columns {
             page.items.push(Item::ColumnTitles);
         }
         if arrangement.by_verse {
-            page.items.extend((0..count).map(Item::Verse));
+            page.items.extend(shown.map(Item::Verse));
         } else {
-            page.items
-                .extend(paragraphs(&chapter.verses).into_iter().map(Item::Paragraph));
+            let within = |p: Range<usize>| Item::Paragraph(p.start + shown.start..p.end + shown.start);
+            page.items.extend(paragraphs(&chapter.verses[shown.clone()]).into_iter().map(within));
         }
         page.items.push(Item::Colophon);
         page.list.reset(page.items.len());
@@ -505,7 +513,7 @@ impl BibleApp {
         });
         let sheet = PageSheet::new(&self.state, &chapter, sides, !past, layout, width);
         let body = match item {
-            Item::Masthead => sheet.masthead().into_any_element(),
+            Item::Masthead(portion) => sheet.masthead(portion).into_any_element(),
             Item::ColumnTitles => sheet.column_titles().into_any_element(),
             Item::Paragraph(range) => {
                 let drops = self.dropdowns(&sheet, range.clone(), &on_tap, window);
@@ -885,7 +893,7 @@ impl<'a> PageSheet<'a> {
         }
     }
 
-    fn masthead(&self) -> impl IntoElement {
+    fn masthead(&self, portion: Option<(u16, u16)>) -> impl IntoElement {
         let (theme, chapter) = (self.theme, self.chapter);
         let phone = self.layout.phone;
         let font = self.ty.font;
@@ -930,14 +938,18 @@ impl<'a> PageSheet<'a> {
                     .line_height(px(if phone { 36.0 } else { 42.0 }))
                     .text_center()
                     .text_color(theme.text_primary)
-                    .child(format!("{} {}", chapter.book_name, chapter.number)),
+                    .child(match portion {
+                        Some((a, b)) if a < b => format!("{} {}:{a}–{b}", chapter.book_name, chapter.number),
+                        Some((a, _)) => format!("{} {}:{a}", chapter.book_name, chapter.number),
+                        None => format!("{} {}", chapter.book_name, chapter.number),
+                    }),
             )
             .child(render_foliate_divider((self.width - 90.0).min(290.0)))
             // Columns are headed by their own titles.
             .when(self.arrangement.parallel != Parallel::Columns, |d| {
                 d.child(small(edition, theme.text_muted).text_center())
             })
-            .when_some(chapter.subtitle.clone(), |d, subtitle| {
+            .when_some(chapter.subtitle.clone().filter(|_| portion.is_none_or(|(first, _)| first == 1)), |d, subtitle| {
                 d.child(
                     div()
                         .pt(px(8.0))
@@ -1003,9 +1015,10 @@ impl<'a> PageSheet<'a> {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(-56.0))
+                        // Wide enough for 121–123 on one line.
+                        .left(px(-70.0))
                         .top_0()
-                        .w(px(42.0))
+                        .w(px(56.0))
                         .text_right()
                         .font_family(self.ty.font)
                         .text_size(px(12.0))

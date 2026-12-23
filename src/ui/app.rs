@@ -6,6 +6,7 @@ use crate::models::{AppTab, Book, Chapter, PassageRef, TranslationInfo};
 use crate::parallel::{align, counterpart_chapters};
 use crate::state::{AppState, Overlay, Side, SideText};
 use crate::theme::{ThemeMode, TypographySettings};
+use crate::ui::activity::Activity;
 use crate::ui::animation::AnimatedValue;
 use crate::ui::commentary_panel::{COMMENTARY_PANEL_OPEN_WIDTH, panel_width_animation};
 use crate::ui::kit::Layout;
@@ -17,6 +18,7 @@ use crate::ui::search::SearchState;
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::vespers_view::{DailyText, Turn};
+use crate::vespers::TimeOfDay;
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
     ParentElement, Render, Styled, WeakEntity, Window, div, prelude::*, px,
@@ -70,6 +72,9 @@ pub struct BibleApp {
     pub(super) turn: Turn,
     /// How many parts of the office are filled in at the top.
     pub(super) office_fill: AnimatedValue,
+    pub(super) activity: Activity,
+    /// Shown instead of the real one, for screenshots.
+    pub time_shown: Option<TimeOfDay>,
 }
 
 impl BibleApp {
@@ -124,6 +129,8 @@ impl BibleApp {
             tonight: Tonight::default(),
             turn: Turn::default(),
             office_fill: AnimatedValue::for_progress(0.0),
+            activity: Activity::new(window, cx),
+            time_shown: None,
         };
         app.begin(cx);
         app
@@ -222,6 +229,7 @@ impl BibleApp {
     // ------------------------------------------------------------- Navigation
 
     pub fn select_tab(&mut self, tab: AppTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_time();
         self.close_overlay(window, cx);
         if self.state.within_vespers() {
             self.back_to_tonight(cx);
@@ -275,6 +283,7 @@ impl BibleApp {
 
     /// Opens a passage the reader asked for.
     pub fn go_to(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
+        self.count_time();
         let detour = self.end_detour().is_some();
         self.state.active_tab = AppTab::Read;
         self.open_passage(passage, cx);
@@ -317,6 +326,7 @@ impl BibleApp {
 
     /// Returns to tonight's page, and the reader to where it was before.
     pub fn back_to_tonight(&mut self, cx: &mut Context<Self>) {
+        self.count_time();
         if let Some(passage) = self.end_detour() {
             if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
                 self.load_passage(cx);
@@ -329,6 +339,7 @@ impl BibleApp {
     }
 
     pub(super) fn open_passage(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
+        self.count_time();
         self.keep_note(cx);
         if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
             self.load_passage(cx);
@@ -1083,6 +1094,7 @@ impl Render for BibleApp {
             .flex_col()
             .bg(theme.bg_app)
             .text_color(theme.text_primary)
+            .child(self.activity.watch())
             .when(show_header, |d| d.child(self.render_header(layout, cx)))
             .when(layout.phone && practising && !within_vespers, |d| d.pt(layout.insets.top))
             .child(

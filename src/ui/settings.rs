@@ -168,6 +168,10 @@ fn section_detail(tab: SettingsTab, state: &AppState) -> String {
             let settings = &state.vespers.settings;
             format!("{} · {}", settings.preset.label(), settings.plan.label())
         }
+        SettingsTab::Activity => {
+            let streak = state.streak();
+            streak.line().unwrap_or_else(|| "Time spent, and days in a row".into())
+        }
         SettingsTab::Data => "Version, and starting over".into(),
     }
 }
@@ -230,6 +234,7 @@ impl BibleApp {
                 SettingsTab::Commentaries => self.commentaries_page(layout, cx),
                 SettingsTab::Prayers => self.prayers_page(layout, cx),
                 SettingsTab::Vespers => self.vespers_page(layout, cx),
+                SettingsTab::Activity => self.activity_page(layout, cx),
                 SettingsTab::Data => self.data_page(layout, cx),
             }
         };
@@ -1077,14 +1082,14 @@ impl BibleApp {
             .child(
                 group("What you have made here")
                     .child(text(
-                        "Your notes, highlights, bookmarks, memory deck and settings are kept only on this device, \
+                        "Your notes, highlights, bookmarks, memory deck, activity and settings are kept only on this device, \
                          together with the texts it has downloaded."
                             .into(),
                     ))
                     .child(if self.settings.confirming {
                         self.confirmation(
                             "Erase everything?",
-                            "Your notes, highlights, bookmarks, memory deck, progress in Vespers, settings and \
+                            "Your notes, highlights, bookmarks, memory deck, progress in Vespers, activity, settings and \
                              downloaded texts are removed from this device. This cannot be undone.",
                             "Erase everything",
                             layout,
@@ -1324,16 +1329,20 @@ mod tests {
             app.add_translation(latin.clone(), window, cx);
             app.set_favourite(Some(latin), cx);
             app.state.memorize_prayer("glory-be", "eng");
+            app.state.usage.finish_office(crate::vespers::today());
+            app.state.usage.save(crate::vespers::today());
             app.set_paper(crate::theme::ThemeMode::Light, cx);
             app.open_overlay(Overlay::Settings(SettingsTab::Data), window, cx);
             app.erase_everything(window, cx);
             assert_eq!(app.state.theme_mode, crate::theme::ThemeMode::Dark);
             assert!(app.state.memorize_data.deck.is_empty());
             assert_eq!(app.state.overlay, None);
+            assert_eq!(app.state.usage.streak(crate::vespers::today()).longest, 0);
             assert_eq!(app.state.library.len(), 1);
             assert_eq!(app.state.vespers.settings.verse_translation, None);
         });
         cx.run_until_parked();
         assert!(!platform::own_dir().join("prefs.json").exists(), "nothing old is written back");
+        assert!(!platform::own_dir().join("usage.json").exists());
     }
 }

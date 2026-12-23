@@ -14,7 +14,8 @@ use crate::study::StudyStore;
 use crate::theme::{Theme, ThemeMode, TypographySettings};
 use crate::ui::memorize_session::{Follow, PracticeStage};
 use crate::ui::memorize_view::MemorizeFilter;
-use crate::vespers::Vespers;
+use crate::usage::{Streak, Usage};
+use crate::vespers::{Vespers, today};
 use chrono::Utc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
@@ -132,16 +133,18 @@ pub enum SettingsTab {
     Commentaries,
     Prayers,
     Vespers,
+    Activity,
     Data,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         SettingsTab::Reading,
         SettingsTab::Translations,
         SettingsTab::Commentaries,
         SettingsTab::Prayers,
         SettingsTab::Vespers,
+        SettingsTab::Activity,
         SettingsTab::Data,
     ];
 
@@ -152,6 +155,7 @@ impl SettingsTab {
             SettingsTab::Commentaries => "Commentaries",
             SettingsTab::Prayers => "Prayers",
             SettingsTab::Vespers => "Vespers",
+            SettingsTab::Activity => "Activity",
             SettingsTab::Data => "Your data",
         }
     }
@@ -292,6 +296,8 @@ pub struct AppState {
     pub overlay: Option<Overlay>,
 
     pub vespers: Vespers,
+    /// Time spent and days in a row.
+    pub usage: Usage,
     /// Set while the office is being prayed.
     pub office_place: Option<OfficePlace>,
     /// The chapter around the verse of the day is open.
@@ -377,6 +383,7 @@ impl AppState {
             side_pick: None,
             overlay: None,
             vespers: Vespers::load(),
+            usage: Usage::load(),
             office_place: None,
             daily_chapter: false,
             resume_passage: None,
@@ -407,6 +414,10 @@ impl AppState {
         if let Some(favourite) = state.vespers.settings.verse_translation.clone() {
             state.add_to_library(favourite);
         }
+        // Whatever was finished before there was a record of it counts too.
+        let practised = &state.memorize_data.streak;
+        state.usage.adopt_offices(state.vespers.history.keys());
+        state.usage.adopt_memorize(practised.current, practised.longest, practised.last_completed, today());
         state
     }
 
@@ -581,6 +592,33 @@ impl AppState {
     /// Memory items waiting for review.
     pub fn due_count(&self) -> usize {
         self.memorize_data.deck.due_count(Utc::now())
+    }
+
+    /// Days in a row, whichever part of Vesper kept them.
+    pub fn streak(&self) -> Streak {
+        self.usage.streak(today())
+    }
+
+    /// Whether today already counts for the streak.
+    pub fn day_kept(&self) -> bool {
+        self.usage.kept(today())
+    }
+
+    /// Whether today's office is still to be prayed or finished.
+    pub fn office_left(&self) -> bool {
+        let finished = self.vespers.today.as_ref().is_some_and(|t| t.date == today() && t.finished);
+        !finished && !self.vespers.settings.parts.is_empty()
+    }
+
+    /// How many seconds each passage of the office's memory part should take.
+    pub fn review_times(&self) -> Vec<u32> {
+        let items = &self.memorize_data.deck.items;
+        let most = self.vespers.settings.memory_items as usize;
+        SessionPlanner::build_daily_interleaved(items, Utc::now(), most)
+            .iter()
+            .filter_map(|key| self.memorize_data.deck.get(key))
+            .map(expected_seconds)
+            .collect()
     }
 
     /// Items a daily session of at most `max` would hold: those due, and some
@@ -923,6 +961,10 @@ impl AppState {
             &mut self.memorize_data.streak,
         );
         practice.slips = 0;
+        if matches!(outcome, ReviewOutcome::DailyComplete { .. } | ReviewOutcome::FreeplayComplete { .. }) {
+            self.usage.finish_session(today(), practice.session.distinct_reviewed());
+            self.usage.save(today());
+        }
         practice.result = Some(PracticeResult { tally, outcome });
         let _ = self.memorize_store.save(&self.memorize_data);
     }
@@ -953,7 +995,7 @@ impl AppState {
             items_reviewed: practice.session.distinct_reviewed(),
             right_pct: (practice.accuracy_count > 0)
                 .then(|| (practice.accuracy_sum / practice.accuracy_count as f32 * 100.0).round() as u32),
-            streak_days: self.memorize_data.streak.current,
+            streak_days: self.usage.streak(today()).current,
         };
         practice.turn = next_turn();
         practice.follow = Follow::default();
@@ -993,6 +1035,14 @@ impl Default for AppState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// How long going over a passage should take: a look at it, then an answer for
+/// about every word.
+fn expected_seconds(item: &MemoryItem) -> u32 {
+    const WORDS_PER_MINUTE: usize = 80;
+    let words = item.text.split_whitespace().count();
+    (20 + words * 60 / WORDS_PER_MINUTE).clamp(30, 180) as u32
 }
 
 /// Selects a verse, extends the selection to it, or lets go of it again.
@@ -1339,6 +1389,8 @@ mod tests {
             practice(&state).exercise,
             ActiveExercise::Complete { was_daily: true, items_reviewed: 2, right_pct: Some(67), .. }
         ));
+        assert!(state.day_kept());
+        assert_eq!((state.streak().current, state.usage.day(today()).passages), (1, 2));
         // Nothing is due any more, yet there is something to go over.
         assert_eq!(state.due_count(), 0);
         assert_eq!(state.review_count(1), 1);

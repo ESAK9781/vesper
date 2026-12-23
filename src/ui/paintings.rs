@@ -52,6 +52,8 @@ pub fn on_painting() -> Hsla {
     rgb(0xFBF6EC).into()
 }
 
+/// Like the verse, the same for everyone on a calendar day, as long as the list
+/// keeps its length and order.
 pub fn painting_for(date: NaiveDate) -> &'static Painting {
     &PAINTINGS[date.num_days_from_ce().rem_euclid(PAINTINGS.len() as i32) as usize]
 }
@@ -84,7 +86,7 @@ impl BibleApp {
     pub fn hang_painting(&mut self, name: &str) {
         if let Some(painting) = PAINTINGS.iter().find(|p| p.file.starts_with(name)) {
             let image = Image::from_bytes(ImageFormat::Webp, painting.bytes.to_vec());
-            self.backdrop = Some(Backdrop { date: super::vespers_view::today(), painting, image: Some(Arc::new(image)) });
+            self.backdrop = Some(Backdrop { date: super::vespers_view::calendar_day(), painting, image: Some(Arc::new(image)) });
         }
     }
 
@@ -120,6 +122,15 @@ impl BibleApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyone_has_the_same_painting_on_a_day() {
+        let on = |y, m, d| painting_for(NaiveDate::from_ymd_opt(y, m, d).unwrap()).file;
+        assert_eq!(
+            [on(2026, 12, 23), on(2026, 12, 24), on(2026, 12, 25), on(2027, 1, 1), on(2028, 2, 29)],
+            ["florence.webp", "yosemite.webp", "autumn-day.webp", "point-judith.webp", "hampstead.webp"]
+        );
+    }
 
     #[test]
     fn every_painting_opens_and_takes_its_turn() {

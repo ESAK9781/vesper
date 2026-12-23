@@ -5,7 +5,8 @@ use crate::models::{AppTab, PassageRef};
 use crate::state::OfficePlace;
 use crate::ui::BibleApp;
 use crate::ui::pager::{GLIDE, Page};
-use crate::vespers::{Part, Vespers, verse_of_the_day};
+use crate::usage::Area;
+use crate::vespers::{Part, Preset, Vespers, verse_of_the_day};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
     VisualTestContext, point, px, size,
@@ -27,7 +28,7 @@ impl<'a> Reader<'a> {
         cx.simulate_resize(size(px(width), px(height)));
         app.update(cx, |app, cx| {
             app.state.vespers = Vespers::default();
-            app.state.vespers.prepare(super::vespers_view::today(), 0);
+            app.state.vespers.prepare(crate::vespers::today(), &[]);
             app.go_to(PassageRef::chapter("ROM", 8), cx);
         });
         let mut reader = Self { app, cx };
@@ -211,7 +212,7 @@ fn an_office_is_taken_up_at_the_same_page(cx: &mut TestAppContext) {
     let mut reader = Reader::new(cx, PHONE);
     reader.act(|app, _, _| {
         app.state.vespers.settings.toggle_prayer("lords-prayer", "lat");
-        app.state.vespers.rearrange(super::vespers_view::today(), 0);
+        app.state.vespers.rearrange(crate::vespers::today(), &[]);
     });
     reader.vespers();
     reader.begin();
@@ -332,7 +333,7 @@ fn pages_come_in_smoothly_and_then_rest(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_longest_verse_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
-    let day = super::vespers_view::today();
+    let day = super::vespers_view::calendar_day();
     let longest = (0..1000)
         .map(|i| &verse_of_the_day(day + chrono::Days::new(i)).text)
         .max_by_key(|text| text.len())
@@ -361,4 +362,76 @@ fn the_longest_verse_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+#[gpui::test]
+fn a_part_of_a_chapter_is_all_there_is_on_the_page(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, PHONE);
+    reader.act(|app, _, _| {
+        let vespers = &mut app.state.vespers;
+        vespers.settings.apply_preset(Preset::Brief);
+        (vespers.plan_position, vespers.plan_verse) = (44, 39);
+        vespers.rearrange(crate::vespers::today(), &[]);
+    });
+    reader.vespers();
+    reader.begin();
+    assert_eq!(reader.part(), Some(Part::Reading));
+    let (current, _) = reader.places();
+    assert_eq!((current.book_id.as_str(), current.chapter, current.verse), ("LUK", 1, None));
+    // The King James text comes with the app, so the page is there.
+    if let Some(range) = reader.see(|app| app.office_portion()) {
+        assert_eq!((range.start, range.end), (38, 80));
+    }
+    reader.advance();
+    assert_eq!(reader.see(|app| (app.state.vespers.plan_position, app.state.vespers.plan_verse)), (45, 0));
+    assert_eq!(reader.see(|app| app.state.usage.day(crate::vespers::today()).chapters), 1);
+    reader.act(|app, window, cx| app.select_tab(AppTab::Read, window, cx));
+    assert!(reader.see(|app| app.office_portion().is_none()));
+}
+
+#[gpui::test]
+fn time_goes_to_the_part_on_screen(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    let spent = |app: &BibleApp| -> Vec<u32> {
+        app.state.vespers.today.as_ref().unwrap().steps.iter().map(|s| s.spent).collect()
+    };
+    reader.vespers();
+    reader.act(|app, _, _| app.book_time(Area::Vespers, 25));
+    assert_eq!(reader.see(spent)[..2], [25, 0]);
+    reader.begin();
+    reader.act(|app, _, _| app.book_time(Area::Vespers, 40));
+    assert_eq!(reader.see(spent)[..2], [25, 40]);
+    // Neither the settings nor another tab counts as prayer.
+    reader.act(|app, window, cx| {
+        app.open_settings(window, cx);
+        app.book_time(Area::Vespers, 60);
+        app.select_tab(AppTab::Read, window, cx);
+        app.book_time(Area::Read, 300);
+    });
+    assert_eq!(reader.see(spent)[..2], [25, 40]);
+    let day = reader.see(|app| app.state.usage.day(crate::vespers::today()));
+    assert_eq!((day.vespers, day.read, day.memorize), (125, 300, 0));
+    assert!(reader.see(|app| app.state.day_kept() && app.state.office_left()));
+
+    // What has been spent is still there after a sudden end.
+    reader.act(|app, _, _| app.save_activity());
+    assert_eq!(Vespers::load().today.unwrap().steps[1].spent, 40);
+    assert_eq!(crate::usage::Usage::load().day(crate::vespers::today()), day);
+
+    reader.vespers();
+    reader.begin();
+    for _ in 0..9 {
+        reader.advance();
+    }
+    assert!(!reader.see(|app| app.state.office_left()));
+    assert_eq!(reader.see(|app| app.state.streak().current), 1);
+}
+
+#[gpui::test]
+fn a_window_in_the_background_counts_nothing(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.cx.deactivate_window();
+    std::thread::sleep(Duration::from_millis(1100));
+    reader.act(|app, _, _| app.count_time());
+    assert_eq!(reader.see(|app| app.state.usage.day(crate::vespers::today()).seconds()), 0);
 }

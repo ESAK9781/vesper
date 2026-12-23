@@ -16,6 +16,8 @@ use bible_app::ui::BibleApp;
 use bible_app::ui::memorize_session::{PracticeAction, PracticeStage};
 use bible_app::ui::pager::Page;
 use bible_app::ui::text_input::InputEvent;
+use bible_app::usage::{Area, Span, Usage};
+use bible_app::vespers::{self, TimeOfDay};
 use gpui::{
     App, AppContext, Bounds, Context, PlatformInput, QuitMode, ScrollDelta, ScrollEvent, TouchPhase,
     Window, WindowBounds, WindowOptions, point, px, size,
@@ -75,6 +77,36 @@ fn answer(app: &mut BibleApp, right: bool, times: usize, cx: &mut Context<BibleA
         };
         app.practice_act(action, cx);
     }
+}
+
+/// Half a year of use, with a week away and now and then a missed day.
+fn fill_usage(app: &mut BibleApp) {
+    let today = vespers::today();
+    let mut usage = Usage::default();
+    for back in 0..190_u32 {
+        let date = today - chrono::Days::new(back.into());
+        if (60..67).contains(&back) || back % 9 == 4 {
+            continue;
+        }
+        usage.add_time(date, Area::Vespers, 600 + back * 131 % 420);
+        usage.add_time(date, Area::Read, (back * 577 % 1500).saturating_sub(back * 3));
+        usage.add_time(date, Area::Memorize, back * 89 % 240);
+        usage.add_chapters(date, (back % 4) as usize);
+        if back > 0 {
+            usage.finish_office(date);
+            usage.finish_session(date, 3);
+        }
+    }
+    app.state.usage = usage;
+}
+
+fn fresh_office(app: &mut BibleApp, psalm: usize, verse: u16) {
+    let reviews = app.state.review_times();
+    let v = &mut app.state.vespers;
+    v.today = None;
+    (v.psalm_position, v.psalm_verse) = (psalm, verse);
+    (v.plan_position, v.plan_verse) = if verse > 0 { (44, 39) } else { (43, 0) };
+    v.rearrange(vespers::today(), &reviews);
 }
 
 const STEPS: &[Step] = &[
@@ -222,8 +254,8 @@ const STEPS: &[Step] = &[
         app.state.memorize_prayer("glory-be", "eng");
         app.state.toast_message = None;
         app.state.vespers.settings.toggle_prayer("lords-prayer", "lat");
-        let (today, due) = (app.state.vespers.today.as_ref().map(|t| t.date), app.state.due_count());
-        app.state.vespers.rearrange(today.expect("arranged"), due);
+        let reviews = app.state.review_times();
+        app.state.vespers.rearrange(vespers::today(), &reviews);
         app.begin_office(cx);
     }),
     ("office-2", |app, _, cx| app.advance_office(cx)),
@@ -344,6 +376,54 @@ const STEPS: &[Step] = &[
         app.switch_translation("arb_vdv".into(), cx);
     }),
     ("chinese", |app, _, cx| app.switch_translation("cmn_cuv".into(), cx)),
+    ("activity-empty", |app, w, cx| {
+        app.state.active_practice = None;
+        app.state.usage = Usage::default();
+        app.set_paper(ThemeMode::Dark, cx);
+        app.open_overlay(Overlay::Settings(SettingsTab::Activity), w, cx);
+    }),
+    ("activity-week", |app, _, cx| {
+        fill_usage(app);
+        cx.notify();
+    }),
+    ("activity-week-light", |app, _, cx| app.set_paper(ThemeMode::Light, cx)),
+    ("activity-month", |app, _, cx| app.show_activity(Span::Month, cx)),
+    ("activity-year", |app, _, cx| {
+        app.set_paper(ThemeMode::Dark, cx);
+        app.show_activity(Span::Year, cx);
+    }),
+    ("morning", |app, w, cx| {
+        app.time_shown = Some(TimeOfDay::Morning);
+        app.close_overlay(w, cx);
+        fill_usage(app);
+        fresh_office(app, 0, 0);
+        app.select_tab(AppTab::Vespers, w, cx);
+        app.show_tonight(Page::Verse, cx);
+    }),
+    ("morning-schedule", |app, _, cx| app.show_tonight(Page::Schedule, cx)),
+    ("morning-settings", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Vespers), w, cx)),
+    ("evening", |app, w, cx| {
+        app.time_shown = Some(TimeOfDay::Evening);
+        app.close_overlay(w, cx);
+        app.show_tonight(Page::Verse, cx);
+    }),
+    ("evening-schedule", |app, _, cx| {
+        // The third part of Psalm 119, and Luke from the visitation on.
+        fresh_office(app, 118, 121);
+        app.show_tonight(Page::Schedule, cx);
+    }),
+    ("evening-psalm", |app, _, cx| {
+        app.begin_office(cx);
+        // Past the opening prayer.
+        app.advance_office(cx);
+    }),
+    ("evening-reading", |app, _, cx| app.advance_office(cx)),
+    ("evening-done", |app, _, cx| {
+        while app.state.office_place.is_some() {
+            app.advance_office(cx);
+        }
+    }),
+    ("evening-done-verse", |app, _, cx| app.show_tonight(Page::Verse, cx)),
     ("erased", |app, w, cx| app.erase_everything(w, cx)),
 ];
 
