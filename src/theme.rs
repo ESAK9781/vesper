@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 /// User-selectable color theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
-    #[default]
     Light,
     Sepia,
+    #[default]
     Dark,
 }
 

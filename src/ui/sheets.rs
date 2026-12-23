@@ -41,7 +41,7 @@ impl BibleApp {
             Overlay::Appearance => self.render_appearance(layout, cx),
             Overlay::Search => self.render_search(layout, window, cx),
             Overlay::Saved => self.render_saved(layout, cx),
-            Overlay::VespersSettings => self.render_vespers_settings(layout, cx),
+            Overlay::Settings(_) => self.render_vespers_settings(layout, cx),
         })
     }
 

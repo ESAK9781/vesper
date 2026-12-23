@@ -1,10 +1,9 @@
 //! Vespers on screen: tonight's page, the office itself, and its settings.
 
-use crate::memorize::prayers::{builtin_prayers, find_prayer};
 use crate::memorize::scheduler::ActiveSession;
-use crate::models::{AppTab, LanguageCode, PassageRef, TranslationInfo, Verse};
+use crate::models::{AppTab, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{align, counterpart_chapters};
-use crate::state::{ActiveExercise, OfficePlace, Overlay};
+use crate::state::{ActiveExercise, OfficePlace, Overlay, SettingsTab};
 use crate::theme::{DISPLAY_FONT, Theme};
 use crate::ui::BibleApp;
 use crate::ui::flow::{Column, Type, VerseInk, blocks, rtl_wrapped};
@@ -16,7 +15,7 @@ use crate::ui::ornaments::render_foliate_divider;
 use crate::ui::paintings::on_painting;
 use crate::ui::reader::language_name;
 use crate::ui::study_panels::format_passage_ref;
-use crate::vespers::{DailyVerse, Part, Plan, Preset, Step, office_date, verse_of_the_day};
+use crate::vespers::{DailyVerse, Part, Plan, Preset, Step, office_date, prayer_by_key, verse_of_the_day};
 use chrono::{Local, NaiveDate, Timelike, Utc};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
@@ -130,7 +129,7 @@ impl BibleApp {
     fn office_pages(&self, step: &Step) -> usize {
         match step.part {
             Part::Psalm | Part::Reading => self.office_passages(step).len().max(1),
-            Part::Prayer => step.prayers.len().max(1),
+            Part::OpeningPrayer | Part::Prayer => step.prayers.len().max(1),
             Part::Verse | Part::Memory => 1,
         }
     }
@@ -200,7 +199,7 @@ impl BibleApp {
                 }
                 self.state.init_practice_from_session(session);
             }
-            Part::Verse | Part::Prayer => {}
+            Part::Verse | Part::OpeningPrayer | Part::Prayer => {}
         }
         cx.notify();
     }
@@ -510,7 +509,7 @@ impl BibleApp {
             Some(
                 quiet_button("vespers-choose", "Choose what to include", layout, theme)
                     .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                        app.open_overlay(Overlay::VespersSettings, window, cx);
+                        app.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
                     }))
                     .into_any_element(),
             )
@@ -588,19 +587,13 @@ impl BibleApp {
                     .min(self.state.due_count().max(1) as u32);
                 if count == 1 { "1 passage to review".into() } else { format!("{count} passages to review") }
             }
-            Part::Prayer => step
+            Part::OpeningPrayer | Part::Prayer => step
                 .prayers
                 .iter()
-                .map(|id| self.prayer(id).map_or(id.as_str(), |p| p.title))
+                .map(|id| prayer_by_key(id).map_or(id.as_str(), |p| p.title))
                 .collect::<Vec<_>>()
                 .join(", "),
         }
-    }
-
-    /// A prayer in the chosen language, or in English where it has none.
-    fn prayer(&self, id: &str) -> Option<&'static crate::memorize::prayers::BuiltinPrayer> {
-        find_prayer(id, &self.state.vespers.settings.prayer_language)
-            .or_else(|| find_prayer(id, &LanguageCode::english()))
     }
 
     // --------------------------------------------------------------- The office
@@ -660,7 +653,7 @@ impl BibleApp {
         let content = match step.part {
             Part::Psalm | Part::Reading => self.render_reader(layout, layout.width, cx),
             Part::Memory => self.render_practice(layout, cx),
-            Part::Verse | Part::Prayer => self.render_office_text(&step, place, layout, window, cx),
+            Part::Verse | Part::OpeningPrayer | Part::Prayer => self.render_office_text(&step, place, layout, window, cx),
         };
         let content = div()
             .relative()
@@ -693,8 +686,8 @@ impl BibleApp {
         };
         let next_page = (place.page + 1 < self.office_pages(&step)).then_some(place.page + 1);
         let label = match (next_page, step.part) {
-            (Some(page), Part::Prayer) => {
-                step.prayers.get(page).and_then(|id| self.prayer(id)).map(|p| p.title.to_string())
+            (Some(page), Part::OpeningPrayer | Part::Prayer) => {
+                step.prayers.get(page).and_then(|id| prayer_by_key(id)).map(|p| p.title.to_string())
             }
             (Some(page), _) => self.office_passages(&step).get(page).map(|p| {
                 let book = self.state.books().iter().find(|b| b.id == p.book_id);
@@ -768,7 +761,7 @@ impl BibleApp {
                 .into_any_element();
         }
         let (title, text, source): (SharedString, SharedString, String) = {
-            let Some(prayer) = step.prayers.get(place.page).and_then(|id| self.prayer(id)) else {
+            let Some(prayer) = step.prayers.get(place.page).and_then(|id| prayer_by_key(id)) else {
                 return div().flex_1().into_any_element();
             };
             (prayer.title.into(), prayer.text.into(), prayer.subtitle.to_string())
@@ -820,7 +813,7 @@ impl BibleApp {
     pub fn render_vespers_settings_button(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         icon_button("vespers-settings", Icon::Settings, "Vespers settings", false, layout, self.state.theme)
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                app.open_overlay(Overlay::VespersSettings, window, cx);
+                app.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
             }))
     }
 
@@ -853,7 +846,7 @@ impl BibleApp {
     ) {
         self.change_vespers(|v| v.settings.verse_translation = info, cx);
         self.load_daily_verse(cx);
-        self.open_overlay(Overlay::VespersSettings, window, cx);
+        self.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
     }
 
     pub fn render_vespers_settings(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
@@ -1079,8 +1072,8 @@ impl BibleApp {
                     },
                 )))
             })
-            .when(settings.has(Part::Prayer), |d| {
-                d.child(row("Prayers each day").child(stepper(
+            .when(settings.has(Part::Prayer) || settings.has(Part::OpeningPrayer), |d| {
+                d.child(row("Prayers each time").child(stepper(
                     "prayers-per-day",
                     settings.prayers_per_day.to_string().into(),
                     layout,
@@ -1089,7 +1082,7 @@ impl BibleApp {
                     |app, step, cx| {
                         app.change_vespers(
                             |v| {
-                                let most = v.settings.prayers.len().max(1) as i32;
+                                let most = v.settings.prayer_ids().len().max(1) as i32;
                                 let now = v.settings.prayers_per_day as i32;
                                 v.settings.prayers_per_day = (now + step).clamp(1, most) as u32;
                                 v.settings.preset = Preset::Custom;
@@ -1099,47 +1092,6 @@ impl BibleApp {
                     },
                 )))
             });
-
-        let prayers = settings.has(Part::Prayer).then(|| {
-            let languages = [
-                (0usize, "English".into()),
-                (1, "Latin".into()),
-                (2, "German".into()),
-            ];
-            let codes = ["eng", "lat", "deu"];
-            let selected = codes
-                .iter()
-                .position(|c| *c == settings.prayer_language.0)
-                .unwrap_or(0);
-            group("Prayers")
-                .child(segmented(
-                    "prayer-language",
-                    &languages,
-                    selected,
-                    layout,
-                    theme,
-                    cx,
-                    move |app, i, cx| {
-                        app.change_vespers(
-                            |v| v.settings.prayer_language = LanguageCode(codes[i].into()),
-                            cx,
-                        );
-                    },
-                ))
-                .child(div().flex().flex_col().gap(px(2.0)).children(
-                    builtin_prayers().iter().filter(|p| p.language == "eng").map(|english| {
-                        let id = english.id;
-                        let shown = self.prayer(id).unwrap_or(english);
-                        let on = settings.prayers.iter().any(|p| p == id);
-                        choice(id.into(), shown.title.into(), shown.subtitle.into(), on).on_click(
-                            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                app.change_vespers(|v| v.settings.toggle_prayer(id), cx);
-                            }),
-                        )
-                    }),
-                ))
-                .child(note("The prayers you pick take turns.".into()))
-        });
 
         let (read, _) = self.state.vespers.plan_progress();
         let restart = (read > 0).then(|| {
@@ -1166,7 +1118,6 @@ impl BibleApp {
             .child(parts)
             .children(reading)
             .child(amounts)
-            .children(prayers)
             .children(restart);
         Sheet {
             id: "vespers-settings-sheet",

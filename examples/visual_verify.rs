@@ -5,7 +5,7 @@
 
 use bible_app::models::{AppTab, PassageRef};
 use bible_app::parallel::ParallelMode;
-use bible_app::state::Overlay;
+use bible_app::state::{Overlay, SettingsTab};
 use bible_app::theme::ThemeMode;
 use bible_app::ui::BibleApp;
 use bible_app::ui::memorize_session::PracticeStage;
@@ -90,7 +90,7 @@ const STEPS: &[Step] = &[
         app.open_overlay(Overlay::Translations, w, cx);
         app.pick_daily(cx);
     }),
-    ("vespers-settings", |app, w, cx| app.open_overlay(Overlay::VespersSettings, w, cx)),
+    ("vespers-settings", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Vespers), w, cx)),
     ("office-1", |app, w, cx| {
         app.close_overlay(w, cx);
         app.begin_office(cx);

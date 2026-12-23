@@ -5,7 +5,7 @@
 //! office is finished rather than with the calendar, so a missed day is simply
 //! picked up again instead of piling up.
 
-use crate::memorize::prayers::find_prayer;
+use crate::memorize::prayers::{BuiltinPrayer, find_prayer};
 use crate::models::{LanguageCode, PassageRef, TranslationInfo};
 use crate::platform::{self, fs};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
@@ -59,6 +59,8 @@ impl Preset {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Part {
     Verse,
+    /// A prayer to begin with; `Prayer` ends the office.
+    OpeningPrayer,
     Psalm,
     Reading,
     Memory,
@@ -66,8 +68,9 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 5] = [
+    pub const ALL: [Part; 6] = [
         Part::Verse,
+        Part::OpeningPrayer,
         Part::Psalm,
         Part::Reading,
         Part::Memory,
@@ -80,7 +83,8 @@ impl Part {
             Part::Psalm => "Evening psalm",
             Part::Reading => "Reading",
             Part::Memory => "Memory",
-            Part::Prayer => "Prayer",
+            Part::OpeningPrayer => "Opening prayer",
+            Part::Prayer => "Closing prayer",
         }
     }
 }
@@ -177,10 +181,13 @@ pub struct Settings {
     /// How long the reading should take; whole chapters are chosen to fit.
     pub reading_minutes: u32,
     pub memory_items: u32,
-    /// Prayers to choose from, by id.
+    /// Prayers to choose from, each in one language, as `id::language`. The
+    /// languages of one prayer are said together.
     pub prayers: Vec<String>,
     pub prayers_per_day: u32,
-    pub prayer_language: LanguageCode,
+    /// Only read, from settings that had one language for every prayer.
+    #[serde(skip_serializing)]
+    prayer_language: Option<LanguageCode>,
     /// For the verse of the day; follows the reader when not set.
     pub verse_translation: Option<TranslationInfo>,
 }
@@ -194,10 +201,10 @@ impl Default for Settings {
             reading_minutes: 0,
             memory_items: 0,
             prayers: ["lords-prayer", "glory-be", "st-francis", "apostles-creed"]
-                .map(String::from)
+                .map(|id| prayer_key(id, "eng"))
                 .to_vec(),
             prayers_per_day: 1,
-            prayer_language: LanguageCode::english(),
+            prayer_language: None,
             verse_translation: None,
         };
         settings.apply_preset(Preset::Standard);
@@ -210,8 +217,8 @@ impl Settings {
     pub fn apply_preset(&mut self, preset: Preset) {
         let (parts, reading, memory, prayers) = match preset {
             Preset::Brief => (vec![Part::Verse, Part::Reading, Part::Prayer], 3, 0, 1),
-            Preset::Standard => (Part::ALL.to_vec(), 8, 2, 1),
-            Preset::Full => (Part::ALL.to_vec(), 18, 5, 2),
+            Preset::Standard => (Part::ALL.to_vec(), 7, 2, 1),
+            Preset::Full => (Part::ALL.to_vec(), 16, 5, 2),
             Preset::Custom => {
                 self.preset = Preset::Custom;
                 return;
@@ -238,14 +245,44 @@ impl Settings {
         }
     }
 
-    /// Adds or removes a prayer; the last one stays.
-    pub fn toggle_prayer(&mut self, id: &str) {
-        if !self.prayers.iter().any(|p| p == id) {
-            self.prayers.push(id.to_string());
-        } else if self.prayers.len() > 1 {
-            self.prayers.retain(|p| p != id);
+    pub fn has_prayer(&self, id: &str, language: &str) -> bool {
+        self.prayers.contains(&prayer_key(id, language))
+    }
+
+    /// Adds or removes a prayer in one language.
+    pub fn toggle_prayer(&mut self, id: &str, language: &str) {
+        let key = prayer_key(id, language);
+        if self.prayers.contains(&key) {
+            self.prayers.retain(|p| *p != key);
+        } else {
+            self.prayers.push(key);
         }
-        self.prayers_per_day = self.prayers_per_day.min(self.prayers.len() as u32);
+    }
+
+    /// The chosen prayers without their languages, in the order added.
+    pub fn prayer_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for key in &self.prayers {
+            let id = key.split("::").next().unwrap_or(key);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// Brings settings from earlier versions up to date.
+    fn migrate(&mut self) {
+        if let Some(language) = self.prayer_language.take() {
+            for key in &mut self.prayers {
+                if !key.contains("::") {
+                    let known = find_prayer(key, &language).is_some();
+                    *key = prayer_key(key, if known { &language.0 } else { "eng" });
+                }
+            }
+        }
+        // The timed presets now begin with a prayer as well.
+        self.apply_preset(self.preset);
     }
 
     /// Moves a part one place earlier or later.
@@ -265,6 +302,15 @@ impl Settings {
 // Today's office
 // ---------------------------------------------------------------------------
 
+pub fn prayer_key(id: &str, language: &str) -> String {
+    format!("{id}::{language}")
+}
+
+pub fn prayer_by_key(key: &str) -> Option<&'static BuiltinPrayer> {
+    let (id, language) = key.split_once("::")?;
+    find_prayer(id, &LanguageCode(language.into()))
+}
+
 /// What one part asks for today.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
@@ -273,7 +319,7 @@ pub struct Step {
     /// Chapters to read, in King James numbering.
     #[serde(default)]
     pub passages: Vec<PassageRef>,
-    /// Prayer ids.
+    /// Prayers as in [`Settings::prayers`].
     #[serde(default)]
     pub prayers: Vec<String>,
     #[serde(default)]
@@ -342,8 +388,20 @@ impl Vespers {
     pub fn load() -> Self {
         fs::read_to_string(Self::path())
             .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
+            .and_then(|json| Self::from_json(&json))
             .unwrap_or_default()
+    }
+
+    fn from_json(json: &str) -> Option<Self> {
+        let mut vespers: Self = serde_json::from_str(json).ok()?;
+        vespers.settings.migrate();
+        // An office arranged by an earlier version names prayers differently.
+        if vespers.today.as_ref().is_some_and(|t| {
+            t.steps.iter().flat_map(|s| &s.prayers).any(|p| !p.contains("::"))
+        }) {
+            vespers.today = None;
+        }
+        Some(vespers)
     }
 
     pub fn save(&self) {
@@ -415,17 +473,16 @@ impl Vespers {
                         }
                         step.seconds = items * SECONDS_PER_REVIEW;
                     }
-                    Part::Prayer => {
-                        step.prayers = self.prayers_for_today();
+                    Part::OpeningPrayer | Part::Prayer => {
+                        step.prayers = self.prayers_for_today(part);
                         if step.prayers.is_empty() {
                             return None;
                         }
                         step.seconds = step
                             .prayers
                             .iter()
-                            .map(|id| {
-                                let text = find_prayer(id, &LanguageCode::english())
-                                    .map_or("", |p| p.text);
+                            .map(|key| {
+                                let text = prayer_by_key(key).map_or("", |p| p.text);
                                 PAUSE_SECONDS + seconds_for(count_words(text))
                             })
                             .sum();
@@ -467,11 +524,20 @@ impl Vespers {
         (passages, words)
     }
 
-    fn prayers_for_today(&self) -> Vec<String> {
-        let all = &self.settings.prayers;
-        let count = (self.settings.prayers_per_day as usize).min(all.len());
+    /// The next prayers in turn, in every language chosen for them. The office
+    /// opens and closes with different ones where there are enough.
+    fn prayers_for_today(&self, part: Part) -> Vec<String> {
+        let ids = self.settings.prayer_ids();
+        let count = (self.settings.prayers_per_day as usize).min(ids.len());
+        let both = self.settings.has(Part::OpeningPrayer) && self.settings.has(Part::Prayer);
+        let per_office = if both { 2 * count } else { count };
+        let from = self.offices * per_office + if both && part == Part::Prayer { count } else { 0 };
         (0..count)
-            .map(|i| all[(self.offices * count + i) % all.len()].clone())
+            .map(|i| ids[(from + i) % ids.len()])
+            .flat_map(|id| {
+                let ours = move |key: &&String| key.split("::").next() == Some(id);
+                self.settings.prayers.iter().filter(ours).cloned()
+            })
             .collect()
     }
 
@@ -668,8 +734,8 @@ mod tests {
         let mut v = Vespers::default();
         v.prepare(day(1), 5);
         v.complete_step(0);
-        let reading = v.today.clone().unwrap().steps[2].clone();
-        assert_eq!(v.prepare(day(1), 0).steps[2], reading);
+        let reading = v.today.clone().unwrap().steps[3].clone();
+        assert_eq!(v.prepare(day(1), 0).steps[3], reading);
         v.settings.toggle_part(Part::Memory);
         v.rearrange(day(1), 5);
         let today = v.today.as_ref().unwrap();
@@ -699,9 +765,32 @@ mod tests {
     fn parts_can_be_reordered() {
         let mut s = Settings::default();
         s.move_part(Part::Prayer, false);
-        assert_eq!(s.parts[3], Part::Prayer);
+        assert_eq!(s.parts[4], Part::Prayer);
         s.move_part(Part::Verse, false);
         assert_eq!(s.parts[0], Part::Verse);
+    }
+
+    #[test]
+    fn office_opens_and_closes_with_prayer() {
+        let mut v = Vespers::default();
+        let steps = v.prepare(day(1), 5).steps.clone();
+        assert_eq!((steps[1].part, steps.last().unwrap().part), (Part::OpeningPrayer, Part::Prayer));
+        assert_eq!(steps[1].prayers, ["lords-prayer::eng"]);
+        assert_eq!(steps.last().unwrap().prayers, ["glory-be::eng"]);
+        v.settings.toggle_prayer("lords-prayer", "lat");
+        v.rearrange(day(1), 5);
+        assert_eq!(v.today.unwrap().steps[1].prayers, ["lords-prayer::eng", "lords-prayer::lat"]);
+    }
+
+    #[test]
+    fn older_settings_are_carried_over() {
+        let old = r#"{"settings":{"preset":"Standard","parts":["Verse","Psalm","Reading","Memory","Prayer"],
+            "prayers":["lords-prayer","glory-be"],"prayer_language":"lat"},"plan_position":7}"#;
+        let v = Vespers::from_json(old).unwrap();
+        assert_eq!(v.settings.prayers, ["lords-prayer::lat", "glory-be::lat"]);
+        assert_eq!(v.settings.parts, Part::ALL);
+        assert_eq!(v.plan_position, 7);
+        assert_eq!(Vespers::from_json(&serde_json::to_string(&v).unwrap()), Some(v));
     }
 
     #[test]

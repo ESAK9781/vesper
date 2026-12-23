@@ -69,7 +69,40 @@ pub enum Overlay {
     Appearance,
     Search,
     Saved,
-    VespersSettings,
+    Settings(SettingsTab),
+}
+
+/// The pages of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    Reading,
+    Translations,
+    Commentaries,
+    Prayers,
+    Vespers,
+    Data,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 6] = [
+        SettingsTab::Reading,
+        SettingsTab::Translations,
+        SettingsTab::Commentaries,
+        SettingsTab::Prayers,
+        SettingsTab::Vespers,
+        SettingsTab::Data,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Reading => "Reading",
+            SettingsTab::Translations => "Translations",
+            SettingsTab::Commentaries => "Commentaries",
+            SettingsTab::Prayers => "Prayers",
+            SettingsTab::Vespers => "Vespers",
+            SettingsTab::Data => "Your data",
+        }
+    }
 }
 
 /// Where the reader is in tonight's office.
@@ -122,6 +155,8 @@ pub struct AppState {
     /// Set when the chapter could not be loaded.
     pub chapter_error: Option<String>,
 
+    /// Translations added in Settings, the only ones offered elsewhere.
+    pub library: Vec<TranslationInfo>,
     /// Translations picked to read alongside, and what they say here.
     pub parallels: Vec<TranslationInfo>,
     pub parallel_on: bool,
@@ -202,34 +237,7 @@ impl AppState {
             .map(|s| s.id.clone());
 
         let memorize_store = MemorizeStore::open_default();
-        let mut memorize_data = memorize_store.load().unwrap_or_default();
-        if memorize_data.deck.is_empty() {
-            let now = Utc::now();
-            // Seed a calm, immediately demonstrable multilingual starter deck
-            // (English + Latin Lord's Prayer as distinct items, plus John 1:1 EN)
-            let _ = add_prayer_to_deck(
-                &mut memorize_data.deck,
-                "lords-prayer",
-                &LanguageCode::english(),
-                now,
-            );
-            let _ = add_prayer_to_deck(
-                &mut memorize_data.deck,
-                "lords-prayer",
-                &LanguageCode::latin(),
-                now,
-            );
-            let _ = add_verse_to_deck(
-                &mut memorize_data.deck,
-                &PassageRef::verse("JHN", 1, 1),
-                "John 1:1",
-                "BSB",
-                &LanguageCode::english(),
-                "In the beginning was the Word, and the Word was with God, and the Word was God.",
-                now,
-            );
-            let _ = memorize_store.save(&memorize_data);
-        }
+        let memorize_data = memorize_store.load().unwrap_or_default();
 
         Self {
             bible_repo,
@@ -238,6 +246,7 @@ impl AppState {
             current_chapter_data: None,
             chapter_loading: true,
             chapter_error: None,
+            library: prefs.library(),
             parallels: prefs.parallels,
             parallel_on: prefs.parallel_on,
             hide_tab_labels: prefs.hide_tab_labels,
@@ -358,6 +367,7 @@ impl AppState {
             theme: self.theme_mode,
             typography: self.typography,
             translation: Some(self.current_translation().clone()),
+            library: Some(self.library.clone()),
             parallels: self.parallels.clone(),
             parallel_on: self.parallel_on,
             hide_tab_labels: self.hide_tab_labels,

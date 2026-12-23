@@ -1,6 +1,7 @@
 //! What Vesper remembers between visits: appearance, translations and the
 //! place last read.
 
+use crate::bible_api::bundled::bundled_translation;
 use crate::models::{PassageRef, TranslationInfo};
 use crate::parallel::ParallelMode;
 use crate::platform::{self, fs};
@@ -14,6 +15,9 @@ pub struct Prefs {
     pub theme: ThemeMode,
     pub typography: TypographySettings,
     pub translation: Option<TranslationInfo>,
+    /// Translations the reader has added in Settings; the only ones offered
+    /// elsewhere. `None` in files from before there was such a list.
+    pub library: Option<Vec<TranslationInfo>>,
     /// Translations shown next to the main one, and whether they are showing.
     pub parallels: Vec<TranslationInfo>,
     pub parallel_on: bool,
@@ -23,6 +27,21 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    /// The reader's translations. The King James Version is there from the
+    /// start; whatever older settings had in use is carried over.
+    pub fn library(&self) -> Vec<TranslationInfo> {
+        let mut library = self.library.clone().unwrap_or_default();
+        if self.library.as_ref().is_none_or(Vec::is_empty) {
+            library.extend(bundled_translation("eng_kjv").map(|t| t.info.clone()));
+        }
+        for used in self.translation.iter().chain(&self.parallels) {
+            if !library.iter().any(|t| t.id == used.id) {
+                library.push(used.clone());
+            }
+        }
+        library
+    }
+
     fn path() -> PathBuf {
         platform::data_dir()
             .unwrap_or_else(platform::temp_dir)
@@ -58,5 +77,21 @@ pub fn write_json(path: &Path, value: &impl Serialize) {
     };
     if let Err(err) = write() {
         log::warn!("could not save {}: {err:#}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_starts_with_the_king_james_and_keeps_what_was_in_use() {
+        let ids = |p: &Prefs| p.library().into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(&Prefs::default()), ["eng_kjv"]);
+        let latin = bundled_translation("lat_clv").unwrap().info.clone();
+        let old = Prefs { parallels: vec![latin.clone()], ..Prefs::default() };
+        assert_eq!(ids(&old), ["eng_kjv", "lat_clv"]);
+        let chosen = Prefs { library: Some(vec![latin]), ..Prefs::default() };
+        assert_eq!(ids(&chosen), ["lat_clv"]);
     }
 }
