@@ -429,13 +429,17 @@ name = "bible-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "futures",
  "gpui",
  "gpui_platform",
  "js-sys",
+ "libc",
  "log",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "unicode-segmentation",
