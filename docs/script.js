@@ -207,7 +207,7 @@
   };
 
   const LAYOUT_LABELS = {
-    treveris: 'Treveris',
+    manuscript: 'Manuscript',
     paragraph: 'Paragraph',
     verse: 'Verse-by-Verse',
   };
@@ -223,7 +223,7 @@
 
   const state = {
     theme: 'parchment',
-    layout: 'treveris',
+    layout: 'manuscript',
     passage: 'mark-en',
     redLetter: true,
   };
@@ -269,12 +269,12 @@
 
     readerBody.innerHTML = '';
 
-    if (state.layout === 'treveris') {
+    if (state.layout === 'manuscript') {
       const wrapper = document.createElement('div');
-      wrapper.className = 'treveris-prose';
+      wrapper.className = 'manuscript-prose';
 
       const marginRefs = document.createElement('div');
-      marginRefs.className = 'treveris-margin-refs';
+      marginRefs.className = 'manuscript-margin-refs';
       marginRefs.setAttribute('aria-hidden', 'true');
       data.verses.forEach((v) => {
         const num = document.createElement('span');
@@ -283,11 +283,11 @@
       });
 
       const para = document.createElement('p');
-      para.className = 'treveris-paragraph';
+      para.className = 'manuscript-paragraph';
 
       const firstChar = data.verses[0].segments[0].text.charAt(0);
       const dropCap = document.createElement('span');
-      dropCap.className = 'treveris-dropcap';
+      dropCap.className = 'manuscript-dropcap';
       dropCap.textContent = firstChar;
       para.appendChild(dropCap);
 
@@ -303,7 +303,7 @@
       readerBody.appendChild(wrapper);
     } else if (state.layout === 'paragraph') {
       const para = document.createElement('p');
-      para.className = 'treveris-paragraph';
+      para.className = 'manuscript-paragraph';
 
       data.verses.forEach((v, idx) => {
         if (idx > 0) {

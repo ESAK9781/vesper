@@ -429,21 +429,20 @@ body::after {
   position: relative;
   z-index: 1;
   width: 100%;
-  -webkit-mask-image: radial-gradient(ellipse 68% 70% at 50% 48%, #000 44%, rgba(0, 0, 0, 0.72) 64%, transparent 93%);
-  mask-image: radial-gradient(ellipse 68% 70% at 50% 48%, #000 44%, rgba(0, 0, 0, 0.72) 64%, transparent 93%);
   transition: transform 420ms var(--ease-out);
 }
 
 .hero-icon-plate:hover .icon-blend-wrap {
-  transform: scale(1.025);
+  transform: translateY(-4px) scale(1.02);
 }
 
 .hero-icon-img {
   width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  mix-blend-mode: lighten;
-  filter: contrast(1.06) brightness(1.02);
+  height: auto;
+  display: block;
+  filter:
+    drop-shadow(0 20px 36px rgba(0, 0, 0, 0.75))
+    drop-shadow(0 0 30px rgba(217, 172, 98, 0.26));
 }
 
 .hero-icon-caption {
@@ -748,12 +747,12 @@ body::after {
   position: relative;
   overflow: hidden;
   -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, #000 13%, #000 87%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
+    linear-gradient(to right, transparent 2%, #000 18%, #000 82%, transparent 98%),
+    linear-gradient(to bottom, transparent 2%, #000 18%, #000 82%, transparent 98%);
   -webkit-mask-composite: source-in;
   mask-image:
-    linear-gradient(to right, transparent 0%, #000 13%, #000 87%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
+    linear-gradient(to right, transparent 2%, #000 18%, #000 82%, transparent 98%),
+    linear-gradient(to bottom, transparent 2%, #000 18%, #000 82%, transparent 98%);
   mask-composite: intersect;
 }
 
@@ -1061,13 +1060,13 @@ body::after {
   min-height: 230px;
 }
 
-/* Illuminated Treveris Drop Cap */
-.treveris-prose {
+/* Illuminated Manuscript Drop Cap */
+.manuscript-prose {
   position: relative;
   padding-left: 3.1rem;
 }
 
-.treveris-margin-refs {
+.manuscript-margin-refs {
   position: absolute;
   left: 0;
   top: 0.25rem;
@@ -1083,7 +1082,7 @@ body::after {
   user-select: none;
 }
 
-.treveris-dropcap {
+.manuscript-dropcap {
   float: left;
   font-family: var(--font-inscript);
   font-size: 3.15rem;
@@ -1101,7 +1100,7 @@ body::after {
   border-radius: 3px;
 }
 
-.treveris-paragraph {
+.manuscript-paragraph {
   margin: 0;
 }
 
@@ -1835,11 +1834,11 @@ body::after {
     grid-column: span 1;
   }
 
-  .treveris-prose {
+  .manuscript-prose {
     padding-left: 0;
   }
 
-  .treveris-margin-refs {
+  .manuscript-margin-refs {
     display: none;
   }
 
