@@ -122,7 +122,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         page?.onResume()
-        if (page != null) updates.look()
+        if (page != null) {
+            updates.returned()
+            updates.look()
+        }
         Reminders.inFront = true
         tell("vesperAttend(true)")
     }
@@ -139,6 +142,11 @@ class MainActivity : ComponentActivity() {
         tell("vesperAttend(false)")
         page?.onPause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (page != null) updates.left()
     }
 
     override fun onDestroy() {
@@ -299,6 +307,7 @@ class MainActivity : ComponentActivity() {
                 if (question.optBoolean("notifications")) askForNotifications(answer) else answer()
                 return
             }
+            question.has("update") -> return updates.lookNow { give(it) }
             question.has("time") -> return pickTime(question.optInt("time")) { give(it?.toString().orEmpty()) }
         }
         background.execute {

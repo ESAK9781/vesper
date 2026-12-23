@@ -8,6 +8,7 @@
 pub mod fs;
 pub mod http;
 pub mod reminders;
+pub mod updates;
 
 use std::path::PathBuf;
 

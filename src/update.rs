@@ -92,6 +92,9 @@ pub enum UpdateState {
 pub struct Updater {
     state: UpdateState,
     bundle: Option<PathBuf>,
+    busy: bool,
+    /// Whether the last look, by itself or by hand, reached the releases.
+    reached: Option<bool>,
 }
 
 impl Global for Updater {}
@@ -171,10 +174,12 @@ pub fn start(cx: &mut App) {
         };
         cx.update(|cx| cx.global_mut::<Updater>().bundle = Some(bundle.clone()));
         loop {
-            let state = update_once(&bundle, cx).await;
+            let state = one_at_a_time(&bundle, cx).await;
             #[cfg(debug_assertions)]
-            let ready = matches!(state, UpdateState::Ready { .. });
-            show(cx, state);
+            let ready = matches!(state, Some(UpdateState::Ready { .. }));
+            if let Some(state) = state {
+                show(cx, state);
+            }
             // For `scripts/test_update.py`, which has nobody to press the button.
             #[cfg(debug_assertions)]
             if ready && std::env::var_os("VESPER_UPDATE_RESTART").is_some() {
@@ -187,6 +192,39 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Whether there is anything for [`check_now`] to do.
+pub fn can_check(cx: &App) -> bool {
+    cx.try_global::<Updater>().is_some_and(|updater| updater.bundle.is_some())
+}
+
+/// Looks for an update because the reader asked.
+pub fn check_now(cx: &mut App) {
+    let Some(bundle) = cx.try_global::<Updater>().and_then(|u| u.bundle.clone()) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        if let Some(state) = one_at_a_time(&bundle, cx).await {
+            show(cx, state);
+        }
+    })
+    .detach();
+}
+
+/// What came of the last look: `true` if the releases were reached.
+pub fn reached(cx: &App) -> Option<bool> {
+    cx.try_global::<Updater>().and_then(|updater| updater.reached)
+}
+
+/// `None` if a look is under way already.
+async fn one_at_a_time(bundle: &Path, cx: &mut AsyncApp) -> Option<UpdateState> {
+    if cx.update(|cx| std::mem::replace(&mut cx.global_mut::<Updater>().busy, true)) {
+        return None;
+    }
+    let state = update_once(bundle, cx).await;
+    cx.update(|cx| cx.global_mut::<Updater>().busy = false);
+    Some(state)
 }
 
 pub fn state(cx: &App) -> UpdateState {
@@ -224,6 +262,8 @@ async fn update_once(bundle: &Path, cx: &mut AsyncApp) -> UpdateState {
 
     let path = bundle.to_path_buf();
     let found = background.spawn(async move { check(&path) }).await;
+    let reached = found.is_ok();
+    cx.update(|cx| cx.global_mut::<Updater>().reached = Some(reached));
     let (manifest, current) = match found {
         Ok(Check::Newer { manifest, current }) => (manifest, current),
         Ok(Check::Installed(version)) => {

@@ -87,6 +87,14 @@
         ? 'Vesper could not start.<br>Update Android System WebView in the Play Store, then open Vesper again.'
         : 'Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the app</a>.');
     }
+    // For the button in the settings; the Android app brings its own.
+    if (!inApp) window.vesperCheckUpdate = async () => {
+      const response = await fetch(`sw.js?v=${Date.now()}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(response.status);
+      const newest = (await response.text()).includes('__VERSION__');
+      if (!newest) setTimeout(() => location.reload(), 600);
+      return { body: new TextEncoder().encode(JSON.stringify(newest ? { state: 'newest' } : { state: 'newer', version: '' })) };
+    };
     if (!inApp && 'serviceWorker' in navigator && location.hostname !== 'localhost') {
       navigator.serviceWorker.register('sw.js').then(keepTexts, console.warn);
     }

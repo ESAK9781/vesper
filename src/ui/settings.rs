@@ -40,6 +40,9 @@ pub struct SettingsPlace {
     found: Option<(CatalogQuery, Rc<[CatalogEntry]>)>,
     /// Something is about to be removed for good, if the reader agrees.
     pub(super) confirming: bool,
+    /// What came of looking for an update by hand, on the web and on Android.
+    #[cfg(target_family = "wasm")]
+    update_note: Option<String>,
 }
 
 impl Default for SettingsPlace {
@@ -52,6 +55,8 @@ impl Default for SettingsPlace {
             language: Some("eng".into()),
             found: None,
             confirming: false,
+            #[cfg(target_family = "wasm")]
+            update_note: None,
         }
     }
 }
@@ -892,13 +897,21 @@ impl BibleApp {
         let group = |label: &'static str| {
             div().flex().flex_col().gap(px(8.0)).child(section_label(label, layout, theme))
         };
-        let (version, updates) = version_note(cx);
+        let (version, updates) = self.version_note(cx);
         settings_page("settings-data", layout)
             .child(
                 group("This app")
                     .child(heading(version, 20.0, theme))
                     .child(text(updates.into()))
-                    .children(self.render_update_notice(layout, cx).map(|b| div().flex().child(b))),
+                    .children(match self.render_update_notice(layout, cx) {
+                        Some(restart) => Some(div().flex().child(restart)),
+                        None => self.can_check_for_updates(cx).then(|| {
+                            div().flex().child(
+                                quiet_button("check-updates", "Check for updates", layout, theme)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.check_for_updates(cx))),
+                            )
+                        }),
+                    }),
             )
             .child(
                 group("What you have made here")
@@ -926,6 +939,76 @@ impl BibleApp {
                     }),
             )
             .into_any_element()
+    }
+
+    fn can_check_for_updates(&self, cx: &App) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = cx;
+            platform::updates::can_check()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        crate::update::can_check(cx)
+    }
+
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        crate::update::check_now(cx);
+        #[cfg(target_family = "wasm")]
+        {
+            use crate::platform::updates::{Answer, check};
+            if self.settings.update_note.as_deref() == Some(LOOKING) {
+                return;
+            }
+            self.settings.update_note = Some(LOOKING.into());
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let note = match check().await {
+                    Answer::Newest => "You have the newest version.".to_string(),
+                    Answer::Newer { version } if version.is_empty() => "Opening the new version…".into(),
+                    Answer::Newer { version } => format!("Version {version} is available. Tap Update below."),
+                    Answer::Busy => "An update is being downloaded.".into(),
+                    Answer::Unreached => COULD_NOT_LOOK.into(),
+                };
+                let _ = this.update(cx, |app, cx| {
+                    app.settings.update_note = Some(note);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The version, and how updates stand.
+    fn version_note(&self, cx: &App) -> (&'static str, String) {
+        let version = concat!("Vesper ", env!("CARGO_PKG_VERSION"));
+        #[cfg(target_family = "wasm")]
+        let updates = {
+            let _ = cx;
+            let usual = if platform::reminders::delivery() == platform::reminders::Delivery::App {
+                "Vesper looks for updates by itself."
+            } else {
+                "The newest version opens by itself when you are online."
+            };
+            self.settings.update_note.clone().unwrap_or_else(|| usual.into())
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let updates = {
+            use crate::update::{MOVE_HINT, UpdateState, reached, state};
+            match state(cx) {
+                UpdateState::Idle => match reached(cx) {
+                    Some(true) => "You have the newest version. Updates arrive by themselves.".into(),
+                    Some(false) => COULD_NOT_LOOK.into(),
+                    None => "Updates arrive by themselves.".into(),
+                },
+                UpdateState::Checking => LOOKING.into(),
+                UpdateState::Downloading => "Downloading an update…".into(),
+                UpdateState::Ready { version } => format!("Version {version} opens the next time you start Vesper."),
+                UpdateState::NeedsMove => MOVE_HINT.into(),
+                UpdateState::Failed(why) => why,
+            }
+        };
+        (version, updates)
     }
 
     pub fn ask_to_erase(&mut self, cx: &mut Context<Self>) {
@@ -1039,28 +1122,8 @@ fn language_row(
         }))
 }
 
-/// The version, and how updates stand.
-fn version_note(cx: &App) -> (&'static str, String) {
-    let version = concat!("Vesper ", env!("CARGO_PKG_VERSION"));
-    #[cfg(target_family = "wasm")]
-    let updates = {
-        let _ = cx;
-        "The newest version opens by itself when you are online.".to_string()
-    };
-    #[cfg(not(target_family = "wasm"))]
-    let updates = {
-        use crate::update::{MOVE_HINT, UpdateState, state};
-        match state(cx) {
-            UpdateState::Idle => "Updates arrive by themselves.".into(),
-            UpdateState::Checking => "Looking for an update…".into(),
-            UpdateState::Downloading => "Downloading an update…".into(),
-            UpdateState::Ready { version } => format!("Version {version} opens the next time you start Vesper."),
-            UpdateState::NeedsMove => MOVE_HINT.into(),
-            UpdateState::Failed(why) => why,
-        }
-    };
-    (version, updates)
-}
+const LOOKING: &str = "Looking for an update…";
+const COULD_NOT_LOOK: &str = "Vesper could not look for updates. Check your connection.";
 
 #[cfg(test)]
 mod tests {

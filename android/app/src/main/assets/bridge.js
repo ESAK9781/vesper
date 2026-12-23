@@ -9,6 +9,8 @@
 //   vesperNotificationSettings()      opens the phone's settings for them
 //   vesperPickTime(minutes)           a clock to choose a time of day with:
 //                                     Promise<{body}>, empty if none was chosen
+//   vesperCheckUpdate()               looks for a newer version now, and offers it:
+//                                     Promise<{body}> of JSON; see src/platform/updates.rs
 //   vesperReady()      says that `vesperOpen` can be called
 // And calls what Vesper offers (src/web.rs):
 //   vesperBack()       the back button; whether there was anything to leave
@@ -43,6 +45,7 @@
   window.vesperNotifications = (asking) => ask({ notifications: Boolean(asking) });
   window.vesperNotificationSettings = () => tell({ notificationSettings: true });
   window.vesperPickTime = (minutes) => ask({ time: Number(minutes) });
+  window.vesperCheckUpdate = () => ask({ update: true });
   window.vesperReady = () => tell({ ready: true });
   const paper = (color) => native.postMessage(JSON.stringify({ paper: color }));
   window.vesperPaper = (name) => paper(name === 'dark' ? '#151311' : '#F3ECE0');

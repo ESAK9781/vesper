@@ -16,7 +16,7 @@ Practice with the sword of the Spirit. Vesper helps you make a habit of studying
 | iPhone and iPad | Open the web version in Safari, tap Share, then Add to Home Screen |
 | Android (8 or later) | [Vesper.apk](https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.apk) |
 
-Installed apps keep themselves up to date. On Android, Vesper offers the update and Android asks before installing it.
+Installed apps keep themselves up to date. On Android, Vesper offers the update and Android asks before installing it. Once you have allowed that, Android 12 and later let Vesper install updates by itself, a little after you leave it. You can also look for one in the settings, under Your data.
 
 Everything is in every version, except that browsers may not read the Enduring Word commentary from its site; the apps can.
 

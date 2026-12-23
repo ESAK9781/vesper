@@ -53,6 +53,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - `data/vespers/verses.json` and the list of paintings decide who sees what on which day. Replace an entry, never add or remove one or change the order, or every day moves and copies of different versions disagree.
 - `vespers::today()` changes at four in the morning. Use it for anything counted by day, and never the UTC date.
 - A prayer in `data/prayers/library.txt` is copied from a public-domain source, never written from memory. Its id is stored in people's settings and decks, so it never changes. See `data/LICENSES.md`.
+- An Android update ends the app at once, and the web page may take seconds to save. `Updates.kt` therefore installs only two minutes after the reader has left.
 - Copies of 0.1.0 still read `latest.json`. Its name and form have to stay.
 
 ## Releasing

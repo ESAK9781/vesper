@@ -49,12 +49,12 @@ mod imp {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
 
-    fn host(name: &str) -> Option<Function> {
+    pub(in crate::platform) fn host(name: &str) -> Option<Function> {
         Reflect::get(&web_sys::window()?.into(), &name.into()).ok()?.dyn_into().ok()
     }
 
     /// Asks the app something and waits for its answer.
-    async fn ask(name: &str, what: JsValue) -> Option<Vec<u8>> {
+    pub(in crate::platform) async fn ask(name: &str, what: JsValue) -> Option<Vec<u8>> {
         let promise: Promise = host(name)?.call1(&JsValue::NULL, &what).ok()?.dyn_into().ok()?;
         let answer = JsFuture::from(promise).await.ok()?;
         Some(Uint8Array::new(&Reflect::get(&answer, &"body".into()).ok()?).to_vec())
@@ -88,4 +88,6 @@ mod imp {
     }
 }
 
-pub use imp::*;
+#[cfg(target_family = "wasm")]
+pub(super) use imp::{ask, host};
+pub use imp::{access, delivery, hand_over, open_phone_settings, pick_time};
