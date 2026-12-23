@@ -149,6 +149,47 @@ impl BibleSource {
         Err(anyhow!("could not load {rel}: {}", errors.join("; ")))
     }
 
+    /// Downloads a document into the cache if it is not there yet. Only does
+    /// anything in the browser, where the blocking loaders below cannot reach
+    /// the network themselves.
+    #[cfg_attr(not(target_family = "wasm"), allow(unused_variables, clippy::unused_async))]
+    async fn ensure_cached(&self, rel: &str) {
+        #[cfg(target_family = "wasm")]
+        if let Some(cache) = &self.cache
+            && !cache.contains(rel)
+            && let Ok(body) =
+                crate::platform::http::fetch_text(&format!("{}/{rel}", self.config.api_base_url))
+                    .await
+        {
+            self.cache_write(rel, &body);
+        }
+    }
+
+    /// Makes a chapter available to [`Self::load_chapter`] in the browser.
+    pub async fn ensure_chapter(&self, translation_id: &str, book_id: &str, chapter: u16) {
+        if self
+            .load_chapter_local(translation_id, book_id, chapter)
+            .is_none()
+            && let Ok(rel) = helloao::chapter_path(translation_id, book_id, chapter)
+        {
+            self.ensure_cached(&rel).await;
+        }
+    }
+
+    /// Makes a book list available to [`Self::prepare_translation`] in the browser.
+    pub async fn ensure_books(&self, translation_id: &str) {
+        if bundled::bundled_translation(translation_id).is_none()
+            && let Ok(rel) = helloao::books_path(translation_id)
+        {
+            self.ensure_cached(&rel).await;
+        }
+    }
+
+    /// Makes the catalog available to [`Self::list_translations`] in the browser.
+    pub async fn ensure_catalog(&self) {
+        self.ensure_cached(&helloao::translations_path()).await;
+    }
+
     /// All available translations (1,500+ when online).
     ///
     /// Uses a fresh cached index, else the network (API, then mirror), else a

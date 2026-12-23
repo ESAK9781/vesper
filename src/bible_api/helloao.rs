@@ -6,7 +6,7 @@
 //! `http(s)://` URL, a `file://` URL, or a plain local directory path.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use crate::platform::{fs, http::Agent};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -530,7 +530,7 @@ fn collapse_whitespace(s: &str) -> String {
 #[derive(Clone)]
 pub struct HelloAoClient {
     base: Base,
-    agent: ureq::Agent,
+    agent: Agent,
 }
 
 #[derive(Clone, Debug)]
@@ -570,12 +570,10 @@ impl HelloAoClient {
         } else {
             Base::Dir(PathBuf::from(trimmed))
         };
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(8))
-            .timeout(Duration::from_secs(30))
-            .user_agent(concat!("bible-app/", env!("CARGO_PKG_VERSION")))
-            .build();
-        Self { base, agent }
+        Self {
+            base,
+            agent: Agent::new(),
+        }
     }
 
     /// Human-readable base (URL or directory).
@@ -599,18 +597,11 @@ impl HelloAoClient {
         }
         match &self.base {
             Base::Http(base) => {
-                let url = format!("{base}/{rel}");
-                let resp = self
-                    .agent
-                    .get(&url)
-                    .call()
-                    .map_err(|e| anyhow!("GET {url} failed: {e}"))?;
-                resp.into_string()
-                    .with_context(|| format!("reading body of {url}"))
+                self.agent.get_text(&format!("{base}/{rel}"))
             }
             Base::Dir(dir) => {
                 let path = dir.join(rel);
-                std::fs::read_to_string(&path)
+                fs::read_to_string(&path)
                     .with_context(|| format!("reading {}", path.display()))
             }
         }

@@ -333,7 +333,7 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
         )
         .child(
             div()
-                .font_family("Iowan Old Style")
+                .font_family(crate::theme::DISPLAY_FONT)
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)

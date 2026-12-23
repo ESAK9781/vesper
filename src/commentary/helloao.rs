@@ -127,7 +127,7 @@ pub fn parse_available_commentaries(raw: &str) -> Result<Vec<HelloAoCommentaryIn
 
 /// Fetches (or reads from cache) the list of HelloAO commentaries.
 pub fn fetch_available_commentaries(
-    agent: &ureq::Agent,
+    agent: &crate::platform::http::Agent,
     cache: &CommentaryCache,
 ) -> Result<Vec<HelloAoCommentaryInfo>> {
     if let Some(raw) = cache.get(AVAILABLE_CACHE_KEY)
@@ -315,14 +315,14 @@ pub fn parse_chapter_json(
 
 /// Provider for one HelloAO commentary.
 pub struct HelloAoProvider {
-    agent: ureq::Agent,
+    agent: crate::platform::http::Agent,
     cache: CommentaryCache,
     commentary_id: String,
     name: String,
 }
 
 impl HelloAoProvider {
-    pub fn new(agent: ureq::Agent, cache: CommentaryCache, commentary_id: &str, name: &str) -> Self {
+    pub fn new(agent: crate::platform::http::Agent, cache: CommentaryCache, commentary_id: &str, name: &str) -> Self {
         Self {
             agent,
             cache,
@@ -331,7 +331,7 @@ impl HelloAoProvider {
         }
     }
 
-    fn cache_key(&self, book_id: &str, chapter: u16) -> String {
+    pub fn cache_key(&self, book_id: &str, chapter: u16) -> String {
         format!(
             "helloao/{}/{}/{}.json",
             self.commentary_id,

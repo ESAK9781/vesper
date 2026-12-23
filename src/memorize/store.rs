@@ -1,11 +1,11 @@
 //! JSON persistence for the memorization deck and daily streak, stored at
-//! `dirs::data_dir()/bible-app/memorize.json`.
+//! `platform::data_dir()/bible-app/memorize.json`.
 
 use super::{Deck, scheduler::DailyStreak};
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use crate::platform::{self, fs};
 use std::path::{Path, PathBuf};
 
 pub const CURRENT_VERSION: u32 = 1;
@@ -51,7 +51,7 @@ pub struct MemorizeStore {
 impl MemorizeStore {
     /// `<data_dir>/bible-app/memorize.json`, if the platform has a data dir.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::data_dir().map(|d| d.join("bible-app").join("memorize.json"))
+        platform::data_dir().map(|d| d.join("bible-app").join("memorize.json"))
     }
 
     /// Store at the default location (falls back to the current directory).
@@ -69,7 +69,7 @@ impl MemorizeStore {
 
     /// Load data; a missing file yields empty defaults.
     pub fn load(&self) -> Result<MemorizeData> {
-        if !self.path.exists() {
+        if !fs::exists(&self.path) {
             return Ok(MemorizeData::default());
         }
         let raw = fs::read_to_string(&self.path)
@@ -98,6 +98,7 @@ impl MemorizeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::memorize::{
         MemoryItemKey, ReviewRating, add_custom_prayer, add_prayer_to_deck, add_verse_to_deck,
     };

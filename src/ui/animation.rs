@@ -1,5 +1,5 @@
 use gpui::Window;
-use std::time::{Duration, Instant};
+use crate::platform::time::{Duration, Instant};
 
 /// Standard animation durations aligned with `DESIGN.md`.
 pub const DURATION_MICRO: Duration = Duration::from_millis(140);

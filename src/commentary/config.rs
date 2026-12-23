@@ -1,7 +1,7 @@
 //! User-configurable commentary sources, persisted to
 //! `dirs::data_dir()/bible-app/commentary_sources.json`.
 
-use std::fs;
+use crate::platform::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -231,7 +231,7 @@ pub fn default_theological_info(id: &str) -> (&'static str, &'static str) {
 impl CommentarySources {
     /// Loads from `path`; a missing file yields the defaults.
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        if !fs::exists(path) {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(path)
@@ -373,6 +373,7 @@ impl CommentarySources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn ids(list: &CommentarySources) -> Vec<&str> {
         list.all().iter().map(|s| s.id.as_str()).collect()

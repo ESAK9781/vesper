@@ -431,11 +431,19 @@ dependencies = [
  "anyhow",
  "chrono",
  "dirs",
+ "futures",
  "gpui",
  "gpui_platform",
+ "js-sys",
+ "log",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]

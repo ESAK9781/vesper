@@ -16,9 +16,8 @@ pub mod config;
 pub mod guzik;
 pub mod helloao;
 
-use std::fs;
+use crate::platform::{self, fs, http::Agent};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -290,13 +289,13 @@ pub fn collapse_whitespace(text: &str) -> String {
 
 /// Root application data directory: `dirs::data_dir()/bible-app`.
 pub fn app_data_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("bible-app"))
+    platform::data_dir().map(|d| d.join("bible-app"))
 }
 
 /// Default commentary cache root: `dirs::data_dir()/bible-app/cache/commentary`.
 pub fn default_cache_root() -> PathBuf {
     app_data_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("bible-app"))
+        .unwrap_or_else(|| platform::temp_dir().join("bible-app"))
         .join("cache")
         .join("commentary")
 }
@@ -376,26 +375,12 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Shared HTTP agent with sane timeouts for commentary fetching.
-pub fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .user_agent(concat!(
-            "BibleApp/",
-            env!("CARGO_PKG_VERSION"),
-            " (personal Bible study desktop app)"
-        ))
-        .build()
+pub fn http_agent() -> Agent {
+    Agent::new()
 }
 
-pub(crate) fn http_get_string(agent: &ureq::Agent, url: &str) -> Result<String> {
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|e| anyhow!("request to {url} failed: {e}"))?;
-    response
-        .into_string()
-        .with_context(|| format!("reading response body from {url}"))
+pub(crate) fn http_get_string(agent: &Agent, url: &str) -> Result<String> {
+    agent.get_text(url)
 }
 
 /// Anything that can produce commentary for a chapter.
@@ -529,12 +514,14 @@ pub fn offline_preview(book_id: &str, chapter: u16) -> Option<ChapterCommentary>
 // ---------------------------------------------------------------------------
 
 /// Owns the configured sources, the cache and the HTTP agent; dispatches
-/// fetches to the right provider.
+/// fetches to the right provider. Cheap to clone, so a background fetch can
+/// work from its own copy without holding the shared lock.
+#[derive(Clone)]
 pub struct CommentaryManager {
     sources: CommentarySources,
     config_path: Option<PathBuf>,
     cache: CommentaryCache,
-    agent: ureq::Agent,
+    agent: Agent,
 }
 
 impl CommentaryManager {
@@ -657,6 +644,50 @@ impl CommentaryManager {
         }
     }
 
+    /// Whether a source can be used on this platform. Enduring Word serves web
+    /// pages that browsers may not read from another site, so it is native only.
+    pub fn is_available(source: &CommentarySourceConfig) -> bool {
+        !platform::IS_WEB || source.provider != CommentaryProviderKind::EnduringWord
+    }
+
+    /// URL and cache key of the raw document behind a chapter, for platforms
+    /// that must download it asynchronously before calling [`Self::fetch`].
+    pub fn raw_document(
+        &self,
+        source_id: &str,
+        book_id: &str,
+        chapter: u16,
+    ) -> Option<(String, String)> {
+        let source = self.sources.get(source_id)?;
+        match source.provider {
+            CommentaryProviderKind::EnduringWord => None,
+            CommentaryProviderKind::HelloAo => {
+                let provider = helloao::HelloAoProvider::new(
+                    self.agent.clone(),
+                    self.cache.clone(),
+                    &source.id,
+                    &source.name,
+                );
+                Some((
+                    helloao::chapter_url(&source.id, book_id, chapter),
+                    provider.cache_key(book_id, chapter),
+                ))
+            }
+            CommentaryProviderKind::CustomJsonUrl => {
+                let provider = CustomJsonProvider::new(
+                    self.agent.clone(),
+                    self.cache.clone(),
+                    source.clone(),
+                )
+                .ok()?;
+                Some((
+                    provider.url_for(book_id, chapter),
+                    provider.cache_key(book_id, chapter),
+                ))
+            }
+        }
+    }
+
     /// Fetches commentary from a configured source (cache first, then network).
     pub fn fetch(&self, source_id: &str, book_id: &str, chapter: u16) -> Result<ChapterCommentary> {
         let source = self
@@ -740,7 +771,7 @@ impl CommentaryManager {
 /// `{chapter}`. The response may be either this app's [`ChapterCommentary`]
 /// JSON or HelloAO's chapter commentary JSON.
 pub struct CustomJsonProvider {
-    agent: ureq::Agent,
+    agent: Agent,
     cache: CommentaryCache,
     source: CommentarySourceConfig,
     template: String,
@@ -748,7 +779,7 @@ pub struct CustomJsonProvider {
 
 impl CustomJsonProvider {
     pub fn new(
-        agent: ureq::Agent,
+        agent: Agent,
         cache: CommentaryCache,
         source: CommentarySourceConfig,
     ) -> Result<Self> {
@@ -847,6 +878,7 @@ pub fn parse_custom_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn section(start: Option<u16>, end: Option<u16>) -> CommentarySection {
         CommentarySection {

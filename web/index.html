@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <title>Vesper</title>
+  <meta name="description" content="Read, compare, study and memorize Scripture in many languages, set like an illuminated manuscript.">
+  <meta name="theme-color" content="#F3ECE0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Vesper">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="modulepreload" href="vesper.js">
+  <link rel="preload" href="vesper_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="preload" href="fonts/EBGaramond-400.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="fonts/IBMPlexSans-500.ttf" as="fetch" crossorigin>
+  <style>
+    :root { --paper: #F3ECE0; --ink: #201B16; --rubric: #8F2424; --muted: #887C6B; }
+    html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--paper); }
+    body { position: fixed; inset: 0; }
+    #loading {
+      position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 18px;
+      padding: 24px; text-align: center; background: var(--paper); color: var(--ink); font: 17px/1.5 Georgia, serif;
+      transition: opacity .25s ease-out;
+    }
+    #loading svg { width: 64px; height: 64px; color: var(--rubric); }
+    #loading p { margin: 0; color: var(--muted); }
+    #loading a { color: var(--rubric); }
+    [data-ready] #loading { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="loading" role="status">
+    <!--LOGO-->
+    <p id="loading-text">Opening Vesper…</p>
+  </div>
+  <script>
+    // Match the paper colour of the reader's last theme so opening doesn't flash.
+    try {
+      const paper = localStorage.getItem('vesper-paper');
+      if (paper === 'dark') {
+        const s = document.documentElement.style;
+        s.setProperty('--paper', '#151311'); s.setProperty('--ink', '#ECE4D6'); s.setProperty('--rubric', '#CE5E58');
+        document.querySelector('meta[name=theme-color]').content = '#151311';
+      }
+    } catch {}
+  </script>
+  <script type="module">
+    const say = (html) => { document.getElementById('loading-text').innerHTML = html; };
+    try {
+      const { default: init } = await import('./vesper.js');
+      await init({ module_or_path: 'vesper_bg.wasm' });
+    } catch (err) {
+      console.error(err);
+      say('Vesper could not start in this browser.<br>Check your connection and reload, or <a href="about/#download">get the Mac app</a>.');
+    }
+    if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+  <noscript>Vesper needs JavaScript. <a href="about/">Read about it here</a>.</noscript>
+</body>
+</html>

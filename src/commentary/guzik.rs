@@ -683,12 +683,12 @@ pub fn chapter_from_html(html: &str, book_id: &str, chapter: u16) -> ChapterComm
 
 /// Fetches Enduring Word chapters live and caches the parsed result locally.
 pub struct EnduringWordProvider {
-    agent: ureq::Agent,
+    agent: crate::platform::http::Agent,
     cache: CommentaryCache,
 }
 
 impl EnduringWordProvider {
-    pub fn new(agent: ureq::Agent, cache: CommentaryCache) -> Self {
+    pub fn new(agent: crate::platform::http::Agent, cache: CommentaryCache) -> Self {
         Self { agent, cache }
     }
 

@@ -761,7 +761,7 @@ fn render_offline_or_empty_state(
                 )
                 .child(
                     div()
-                        .font_family("Iowan Old Style")
+                        .font_family(crate::theme::DISPLAY_FONT)
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
@@ -863,7 +863,7 @@ fn render_commentary_card(
                 .when_some(card.heading.clone(), |d, heading| {
                     d.child(
                         div()
-                            .font_family("Iowan Old Style")
+                            .font_family(crate::theme::DISPLAY_FONT)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
+use crate::platform::{self, fs};
 use std::path::{Path, PathBuf};
 
 /// Maximum number of deduplicated recent passages kept in reading history.
@@ -61,7 +61,7 @@ impl StudyStore {
 
     /// Default persistence path: `dirs::data_dir()/bible-app/study.json`.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::data_dir().map(|dir| dir.join("bible-app").join("study.json"))
+        platform::data_dir().map(|dir| dir.join("bible-app").join("study.json"))
     }
 
     /// Load the store from the default data directory, returning an empty store
@@ -76,7 +76,7 @@ impl StudyStore {
     /// Load the store from an explicit JSON file path, returning an empty store
     /// if the file does not exist.
     pub fn load_from_path(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        if !fs::exists(path) {
             return Ok(Self::new());
         }
         let raw = fs::read_to_string(path)
@@ -288,6 +288,7 @@ impl StudyStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_path(name: &str) -> PathBuf {

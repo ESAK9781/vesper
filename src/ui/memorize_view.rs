@@ -472,7 +472,7 @@ fn render_daily_hero_card(
                 )
                 .child(
                     div()
-                        .font_family("Iowan Old Style")
+                        .font_family(crate::theme::DISPLAY_FONT)
                         .text_2xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)

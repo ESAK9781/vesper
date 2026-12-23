@@ -7,10 +7,9 @@
 //! so chapters and book lists are cached indefinitely; the translation index
 //! is refreshed when older than [`SourceConfig::translations_ttl`].
 
-use std::fs;
-use std::io::Write;
+use crate::platform::{self, fs};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
@@ -71,7 +70,7 @@ pub struct DiskCache {
 impl DiskCache {
     /// `dirs::data_dir()/bible-app/cache`.
     pub fn default_dir() -> Option<PathBuf> {
-        dirs::data_dir().map(|d| d.join("bible-app").join("cache"))
+        platform::data_dir().map(|d| d.join("bible-app").join("cache"))
     }
 
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -100,11 +99,7 @@ impl DiskCache {
     /// Reads a cached document only if it is younger than `max_age`.
     pub fn read_fresh(&self, relative_path: &str, max_age: Duration) -> Option<String> {
         let path = self.path_for(relative_path)?;
-        let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-        let age = SystemTime::now()
-            .duration_since(modified)
-            .unwrap_or(Duration::ZERO);
-        if age <= max_age {
+        if fs::age(&path).ok()? <= max_age {
             fs::read_to_string(path).ok()
         } else {
             None
@@ -122,25 +117,20 @@ impl DiskCache {
         let tmp = parent.join(format!(
             ".{}.{}.tmp",
             path.file_name().and_then(|n| n.to_str()).unwrap_or("doc"),
-            std::process::id()
+            platform::process_id()
         ));
-        {
-            let mut f = fs::File::create(&tmp)
-                .with_context(|| format!("creating {}", tmp.display()))?;
-            f.write_all(contents.as_bytes())?;
-            f.sync_all().ok();
-        }
+        fs::write(&tmp, contents).with_context(|| format!("creating {}", tmp.display()))?;
         fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))?;
         Ok(())
     }
 
     pub fn contains(&self, relative_path: &str) -> bool {
-        self.path_for(relative_path).is_some_and(|p| p.is_file())
+        self.path_for(relative_path).is_some_and(|p| fs::exists(&p) && !fs::is_dir(&p))
     }
 
     /// Removes a cached document (no error if absent).
     pub fn remove(&self, relative_path: &str) -> Result<()> {
-        if let Some(p) = self.path_for(relative_path).filter(|p| p.exists()) {
+        if let Some(p) = self.path_for(relative_path).filter(|p| fs::exists(p)) {
             fs::remove_file(p)?;
         }
         Ok(())
@@ -148,9 +138,9 @@ impl DiskCache {
 
     /// Translation ids that have at least a cached `books.json` or chapter.
     pub fn cached_translations(&self) -> Vec<String> {
-        let mut out: Vec<String> = read_dir_names(&self.root)
+        let mut out: Vec<String> = fs::child_names(&self.root)
             .into_iter()
-            .filter(|name| self.root.join(name).is_dir())
+            .filter(|name| fs::is_dir(&self.root.join(name)))
             .collect();
         out.sort();
         out
@@ -164,12 +154,12 @@ impl DiskCache {
         };
         let tdir = self.root.join(tid);
         let mut out = Vec::new();
-        for book in read_dir_names(&tdir) {
+        for book in fs::child_names(&tdir) {
             let bdir = tdir.join(&book);
-            if !bdir.is_dir() {
+            if !fs::is_dir(&bdir) {
                 continue;
             }
-            for file in read_dir_names(&bdir) {
+            for file in fs::child_names(&bdir) {
                 if let Some(n) = file
                     .strip_suffix(".json")
                     .and_then(|n| n.parse::<u16>().ok())
@@ -181,17 +171,6 @@ impl DiskCache {
         out.sort_by_key(|(b, c)| (helloao::canonical_book_order(b), b.clone(), *c));
         out
     }
-}
-
-fn read_dir_names(dir: &Path) -> Vec<String> {
-    fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| !n.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -240,7 +219,7 @@ mod tests {
         // Overwrite is atomic and leaves no temp files behind.
         cache.write("BSB/JHN/3.json", "v2").unwrap();
         assert_eq!(cache.read("BSB/JHN/3.json").as_deref(), Some("v2"));
-        let leftovers: Vec<_> = fs::read_dir(tmp.0.join("BSB/JHN"))
+        let leftovers: Vec<_> = std::fs::read_dir(tmp.0.join("BSB/JHN"))
             .unwrap()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))

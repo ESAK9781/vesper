@@ -101,25 +101,44 @@ impl ReaderFont {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            ReaderFont::IowanOldStyle => "Iowan",
-            ReaderFont::Baskerville => "Baskerville",
-            ReaderFont::HoeflerText => "Hoefler",
-            ReaderFont::Georgia => "Georgia",
-            ReaderFont::SystemSans => "Sans",
-        }
+        self.face().0
     }
 
     pub fn family_name(self) -> &'static str {
+        self.face().1
+    }
+
+    /// (label, installed family). macOS uses its own book faces. The web build
+    /// ships an open counterpart for each, since a page cannot rely on them.
+    #[cfg(not(target_family = "wasm"))]
+    fn face(self) -> (&'static str, &'static str) {
         match self {
-            ReaderFont::IowanOldStyle => "Iowan Old Style",
-            ReaderFont::Baskerville => "Baskerville",
-            ReaderFont::HoeflerText => "Hoefler Text",
-            ReaderFont::Georgia => "Georgia",
-            ReaderFont::SystemSans => ".SystemUIFont",
+            ReaderFont::IowanOldStyle => ("Iowan", "Iowan Old Style"),
+            ReaderFont::Baskerville => ("Baskerville", "Baskerville"),
+            ReaderFont::HoeflerText => ("Hoefler", "Hoefler Text"),
+            ReaderFont::Georgia => ("Georgia", "Georgia"),
+            ReaderFont::SystemSans => ("Sans", ".SystemUIFont"),
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn face(self) -> (&'static str, &'static str) {
+        match self {
+            ReaderFont::IowanOldStyle => ("Garamond", "EB Garamond"),
+            ReaderFont::Baskerville => ("Baskerville", "Libre Baskerville"),
+            ReaderFont::HoeflerText => ("Cormorant", "Cormorant Garamond"),
+            ReaderFont::Georgia => ("Gelasio", "Gelasio"),
+            ReaderFont::SystemSans => ("Sans", ".SystemUIFont"),
         }
     }
 }
+
+/// Serif used for the wordmark and headings outside the reader.
+pub const DISPLAY_FONT: &str = if cfg!(target_family = "wasm") {
+    "EB Garamond"
+} else {
+    "Iowan Old Style"
+};
 
 /// User-customizable typesetting preferences for the Scripture reader.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
