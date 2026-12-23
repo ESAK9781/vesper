@@ -1,26 +1,70 @@
-//! Built-in library of traditional, public-domain common prayers in English
-//! (`eng`), German (`deu`) and Latin (`lat`), plus helpers for adding prayers
-//! and verses to the deck.
+//! The library of traditional prayers that comes with the app, and helpers for
+//! adding prayers and verses to the deck.
 //!
-//! Texts follow long-established traditional forms (Book of Common Prayer,
-//! Luther's catechism / Book of Concord German, the Latin liturgy and the
-//! Clementine Vulgate) which are in the public domain; see `data/LICENSES.md`.
+//! The texts are in `data/prayers/library.txt`; all are in the public domain
+//! and copied from the sources named there and in `data/LICENSES.md`. The file
+//! is plain text, read when it is first needed:
+//!
+//! ```text
+//! %source | Name of a source
+//!
+//! # id | tradition | categories | other names; first words; ...
+//! == language | Title | Subtitle | source
+//! The text. A single line break is a line of verse, an empty line parts
+//! paragraphs, petitions or stanzas.
+//! ```
 
+use super::stages::fold_char;
 use super::{Deck, DeckError, MemoryItem, MemoryItemKey, normalize_language};
 use crate::models::{LanguageCode, PassageRef};
 use chrono::{DateTime, Utc};
+use std::sync::LazyLock;
 
 /// A prayer shipped with the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltinPrayer {
     /// Canonical id shared by all languages (e.g. `lords-prayer`).
     pub id: &'static str,
-    /// ISO 639-3 code: `eng`, `deu` or `lat`.
+    /// ISO 639-3 code: `eng`, `deu`, `lat` or `grc`.
     pub language: &'static str,
     pub title: &'static str,
+    /// Who wrote it, or what it belongs to.
     pub subtitle: &'static str,
     pub text: &'static str,
+    /// The part of the Church it comes from, such as `Anglican`.
+    pub tradition: &'static str,
+    /// Keys of [`CATEGORIES`], separated by spaces.
+    pub categories: &'static str,
+    /// Other names and first words to find it by, separated by `;`.
+    pub names: &'static str,
+    /// The book the text was copied from.
+    pub source: &'static str,
 }
+
+/// What prayers can be looked through by: a key and its name.
+pub const CATEGORIES: &[(&str, &str)] = &[
+    ("known", "Best known"),
+    ("morning", "Morning"),
+    ("evening", "Evening"),
+    ("meals", "At meals"),
+    ("praise", "Praise and thanks"),
+    ("repentance", "Repentance"),
+    ("trust", "Faith and love"),
+    ("guidance", "Guidance"),
+    ("comfort", "In trouble"),
+    ("work", "Work and study"),
+    ("home", "Home and travel"),
+    ("peace", "Peace and nation"),
+    ("church", "The Church"),
+    ("departed", "The departed"),
+    ("creeds", "Creeds"),
+    ("canticles", "Canticles and psalms"),
+    ("hymns", "Hymns"),
+    ("spirit", "Holy Spirit"),
+    ("communion", "Communion"),
+    ("saints", "Mary and the saints"),
+    ("seasons", "Through the year"),
+];
 
 impl BuiltinPrayer {
     pub fn language_code(&self) -> LanguageCode {
@@ -31,169 +75,196 @@ impl BuiltinPrayer {
         MemoryItemKey::prayer(self.id, self.language_code())
     }
 
+    pub fn is_in(&self, category: &str) -> bool {
+        self.categories.split(' ').any(|c| c == category)
+    }
+
     pub fn to_item(&self, now: DateTime<Utc>) -> MemoryItem {
         MemoryItem::new(self.key(), self.title, self.subtitle, self.text, now)
     }
 }
 
-const BCP: &str = "Traditional (Book of Common Prayer)";
-const TRAD_DE: &str = "Traditionelle Fassung";
-const TRAD_LA: &str = "Traditional Latin";
+static LIBRARY: LazyLock<Vec<BuiltinPrayer>> =
+    LazyLock::new(|| read_library(include_str!("../../data/prayers/library.txt")));
 
-static PRAYERS: &[BuiltinPrayer] = &[
-    // ---------------------------------------------------------------- Lord's Prayer
-    BuiltinPrayer {
-        id: "lords-prayer",
-        language: "eng",
-        title: "The Lord's Prayer",
-        subtitle: BCP,
-        text: "Our Father, who art in heaven, hallowed be thy Name. Thy kingdom come, thy will be done, on earth as it is in heaven. Give us this day our daily bread. And forgive us our trespasses, as we forgive those who trespass against us. And lead us not into temptation, but deliver us from evil. For thine is the kingdom, and the power, and the glory, for ever and ever. Amen.",
-    },
-    BuiltinPrayer {
-        id: "lords-prayer",
-        language: "deu",
-        title: "Vaterunser",
-        subtitle: "Traditionelle Fassung (Luther)",
-        text: "Vater unser, der du bist im Himmel. Geheiligt werde dein Name. Dein Reich komme. Dein Wille geschehe, wie im Himmel, also auch auf Erden. Unser täglich Brot gib uns heute. Und vergib uns unsere Schuld, wie wir unsern Schuldigern vergeben. Und führe uns nicht in Versuchung, sondern erlöse uns von dem Übel. Denn dein ist das Reich und die Kraft und die Herrlichkeit in Ewigkeit. Amen.",
-    },
-    BuiltinPrayer {
-        id: "lords-prayer",
-        language: "lat",
-        title: "Pater Noster",
-        subtitle: TRAD_LA,
-        text: "Pater noster, qui es in caelis, sanctificetur nomen tuum. Adveniat regnum tuum. Fiat voluntas tua, sicut in caelo et in terra. Panem nostrum quotidianum da nobis hodie, et dimitte nobis debita nostra, sicut et nos dimittimus debitoribus nostris. Et ne nos inducas in tentationem, sed libera nos a malo. Amen.",
-    },
-    // ---------------------------------------------------------------- Apostles' Creed
-    BuiltinPrayer {
-        id: "apostles-creed",
-        language: "eng",
-        title: "Apostles' Creed",
-        subtitle: BCP,
-        text: "I believe in God the Father Almighty, Maker of heaven and earth: And in Jesus Christ his only Son our Lord, Who was conceived by the Holy Ghost, Born of the Virgin Mary, Suffered under Pontius Pilate, Was crucified, dead, and buried: He descended into hell; The third day he rose again from the dead; He ascended into heaven, And sitteth on the right hand of God the Father Almighty; From thence he shall come to judge the quick and the dead. I believe in the Holy Ghost; The holy Catholic Church; The Communion of Saints; The Forgiveness of sins; The Resurrection of the body, And the Life everlasting. Amen.",
-    },
-    BuiltinPrayer {
-        id: "apostles-creed",
-        language: "deu",
-        title: "Apostolisches Glaubensbekenntnis",
-        subtitle: "Traditionelle Fassung (Kleiner Katechismus)",
-        text: "Ich glaube an Gott den Vater, den Allmächtigen, Schöpfer Himmels und der Erde. Und an Jesum Christum, seinen eingeborenen Sohn, unsern Herrn, der empfangen ist von dem Heiligen Geist, geboren von der Jungfrau Maria, gelitten unter Pontio Pilato, gekreuziget, gestorben und begraben, niedergefahren zur Hölle, am dritten Tage wieder auferstanden von den Toten, aufgefahren gen Himmel, sitzend zur Rechten Gottes, des allmächtigen Vaters, von dannen er kommen wird, zu richten die Lebendigen und die Toten. Ich glaube an den Heiligen Geist, eine heilige christliche Kirche, die Gemeinde der Heiligen, Vergebung der Sünden, Auferstehung des Fleisches und ein ewiges Leben. Amen.",
-    },
-    BuiltinPrayer {
-        id: "apostles-creed",
-        language: "lat",
-        title: "Symbolum Apostolorum",
-        subtitle: TRAD_LA,
-        text: "Credo in Deum Patrem omnipotentem, Creatorem caeli et terrae. Et in Iesum Christum, Filium eius unicum, Dominum nostrum, qui conceptus est de Spiritu Sancto, natus ex Maria Virgine, passus sub Pontio Pilato, crucifixus, mortuus, et sepultus, descendit ad inferos, tertia die resurrexit a mortuis, ascendit ad caelos, sedet ad dexteram Dei Patris omnipotentis, inde venturus est iudicare vivos et mortuos. Credo in Spiritum Sanctum, sanctam Ecclesiam catholicam, sanctorum communionem, remissionem peccatorum, carnis resurrectionem, vitam aeternam. Amen.",
-    },
-    // ---------------------------------------------------------------- Glory Be
-    BuiltinPrayer {
-        id: "glory-be",
-        language: "eng",
-        title: "Glory Be",
-        subtitle: BCP,
-        text: "Glory be to the Father, and to the Son, and to the Holy Ghost; as it was in the beginning, is now, and ever shall be, world without end. Amen.",
-    },
-    BuiltinPrayer {
-        id: "glory-be",
-        language: "deu",
-        title: "Ehre sei dem Vater",
-        subtitle: TRAD_DE,
-        text: "Ehre sei dem Vater und dem Sohne und dem Heiligen Geiste, wie es war im Anfang, jetzt und immerdar und von Ewigkeit zu Ewigkeit. Amen.",
-    },
-    BuiltinPrayer {
-        id: "glory-be",
-        language: "lat",
-        title: "Gloria Patri",
-        subtitle: TRAD_LA,
-        text: "Gloria Patri, et Filio, et Spiritui Sancto. Sicut erat in principio, et nunc, et semper, et in saecula saeculorum. Amen.",
-    },
-    // ---------------------------------------------------------------- Psalm 23
-    BuiltinPrayer {
-        id: "psalm-23",
-        language: "eng",
-        title: "Psalm 23",
-        subtitle: "King James Version",
-        text: "The LORD is my shepherd; I shall not want. He maketh me to lie down in green pastures: he leadeth me beside the still waters. He restoreth my soul: he leadeth me in the paths of righteousness for his name's sake. Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me. Thou preparest a table before me in the presence of mine enemies: thou anointest my head with oil; my cup runneth over. Surely goodness and mercy shall follow me all the days of my life: and I will dwell in the house of the LORD for ever.",
-    },
-    BuiltinPrayer {
-        id: "psalm-23",
-        language: "deu",
-        title: "Psalm 23 (Luther)",
-        subtitle: "Lutherbibel 1912",
-        text: "Der HERR ist mein Hirte; mir wird nichts mangeln. Er weidet mich auf einer grünen Aue und führet mich zum frischen Wasser. Er erquicket meine Seele; er führet mich auf rechter Straße um seines Namens willen. Und ob ich schon wanderte im finstern Tal, fürchte ich kein Unglück; denn du bist bei mir, dein Stecken und Stab trösten mich. Du bereitest vor mir einen Tisch im Angesicht meiner Feinde. Du salbest mein Haupt mit Öl und schenkest mir voll ein. Gutes und Barmherzigkeit werden mir folgen mein Leben lang, und ich werde bleiben im Hause des HERRN immerdar.",
-    },
-    BuiltinPrayer {
-        id: "psalm-23",
-        language: "lat",
-        title: "Psalmus 22 (Vulgate)",
-        subtitle: "Clementine Vulgate",
-        text: "Dominus regit me, et nihil mihi deerit: in loco pascuae ibi me collocavit. Super aquam refectionis educavit me, animam meam convertit. Deduxit me super semitas justitiae, propter nomen suum. Nam, et si ambulavero in medio umbrae mortis, non timebo mala, quoniam tu mecum es. Virga tua, et baculus tuus, ipsa me consolata sunt. Parasti in conspectu meo mensam adversus eos qui tribulant me; impinguasti in oleo caput meum: et calix meus inebrians, quam praeclarus est! Et misericordia tua subsequetur me omnibus diebus vitae meae: et ut inhabitem in domo Domini in longitudinem dierum.",
-    },
-    // ---------------------------------------------------------------- Nicene Creed
-    BuiltinPrayer {
-        id: "nicene-creed",
-        language: "eng",
-        title: "Nicene Creed",
-        subtitle: BCP,
-        text: "I believe in one God the Father Almighty, Maker of heaven and earth, And of all things visible and invisible: And in one Lord Jesus Christ, the only-begotten Son of God, Begotten of his Father before all worlds, God of God, Light of Light, Very God of very God, Begotten, not made, Being of one substance with the Father; By whom all things were made: Who for us men and for our salvation came down from heaven, And was incarnate by the Holy Ghost of the Virgin Mary, And was made man, And was crucified also for us under Pontius Pilate. He suffered and was buried, And the third day he rose again according to the Scriptures, And ascended into heaven, And sitteth on the right hand of the Father. And he shall come again with glory to judge both the quick and the dead: Whose kingdom shall have no end. And I believe in the Holy Ghost, The Lord and giver of life, Who proceedeth from the Father and the Son, Who with the Father and the Son together is worshipped and glorified, Who spake by the Prophets. And I believe one Catholic and Apostolic Church. I acknowledge one Baptism for the remission of sins. And I look for the Resurrection of the dead, And the life of the world to come. Amen.",
-    },
-    BuiltinPrayer {
-        id: "nicene-creed",
-        language: "deu",
-        title: "Nicänisches Glaubensbekenntnis",
-        subtitle: "Traditionelle Fassung (Konkordienbuch)",
-        text: "Ich glaube an einen einigen Gott, den allmächtigen Vater, Schöpfer Himmels und der Erde, alles, das sichtbar und unsichtbar ist. Und an einen einigen Herrn Jesum Christum, Gottes einigen Sohn, der vom Vater geboren ist vor der ganzen Welt, Gott von Gott, Licht vom Licht, wahrhaftigen Gott vom wahrhaftigen Gott, geboren, nicht geschaffen, mit dem Vater in einerlei Wesen, durch welchen alles geschaffen ist; welcher um uns Menschen und um unserer Seligkeit willen vom Himmel kommen ist und leibhaftig worden durch den Heiligen Geist von der Jungfrau Maria und Mensch worden, auch für uns gekreuziget unter Pontio Pilato, gelitten und begraben, und am dritten Tage auferstanden nach der Schrift, und ist aufgefahren gen Himmel und sitzet zur Rechten des Vaters und wird wiederkommen mit Herrlichkeit, zu richten die Lebendigen und die Toten, des Reich kein Ende haben wird. Und an den Herrn, den Heiligen Geist, der da lebendig macht, der vom Vater und dem Sohne ausgehet, der mit dem Vater und dem Sohne zugleich angebetet und zugleich geehret wird, der durch die Propheten geredet hat. Und eine einige, heilige, christliche, apostolische Kirche. Ich bekenne eine einige Taufe zur Vergebung der Sünden und warte auf die Auferstehung der Toten und ein Leben der zukünftigen Welt. Amen.",
-    },
-    BuiltinPrayer {
-        id: "nicene-creed",
-        language: "lat",
-        title: "Symbolum Nicaenum",
-        subtitle: TRAD_LA,
-        text: "Credo in unum Deum, Patrem omnipotentem, factorem caeli et terrae, visibilium omnium et invisibilium. Et in unum Dominum Iesum Christum, Filium Dei unigenitum, et ex Patre natum ante omnia saecula. Deum de Deo, lumen de lumine, Deum verum de Deo vero, genitum, non factum, consubstantialem Patri: per quem omnia facta sunt. Qui propter nos homines et propter nostram salutem descendit de caelis. Et incarnatus est de Spiritu Sancto ex Maria Virgine, et homo factus est. Crucifixus etiam pro nobis sub Pontio Pilato; passus et sepultus est, et resurrexit tertia die, secundum Scripturas, et ascendit in caelum, sedet ad dexteram Patris. Et iterum venturus est cum gloria, iudicare vivos et mortuos, cuius regni non erit finis. Et in Spiritum Sanctum, Dominum et vivificantem: qui ex Patre Filioque procedit. Qui cum Patre et Filio simul adoratur et conglorificatur: qui locutus est per prophetas. Et unam, sanctam, catholicam et apostolicam Ecclesiam. Confiteor unum baptisma in remissionem peccatorum. Et exspecto resurrectionem mortuorum, et vitam venturi saeculi. Amen.",
-    },
-    // ---------------------------------------------------------------- Prayer of St. Francis
-    BuiltinPrayer {
-        id: "st-francis",
-        language: "eng",
-        title: "Prayer of St. Francis",
-        subtitle: "Traditional (1920s English)",
-        text: "Lord, make me an instrument of your peace: where there is hatred, let me sow love; where there is injury, pardon; where there is doubt, faith; where there is despair, hope; where there is darkness, light; where there is sadness, joy. O divine Master, grant that I may not so much seek to be consoled as to console, to be understood as to understand, to be loved as to love. For it is in giving that we receive, it is in pardoning that we are pardoned, and it is in dying that we are born to eternal life. Amen.",
-    },
-    BuiltinPrayer {
-        id: "st-francis",
-        language: "deu",
-        title: "Gebet des heiligen Franziskus",
-        subtitle: TRAD_DE,
-        text: "Herr, mache mich zu einem Werkzeug deines Friedens, dass ich liebe, wo man hasst; dass ich verzeihe, wo man beleidigt; dass ich verbinde, wo Streit ist; dass ich die Wahrheit sage, wo der Irrtum herrscht; dass ich den Glauben bringe, wo der Zweifel drückt; dass ich die Hoffnung wecke, wo Verzweiflung quält; dass ich ein Licht anzünde, wo die Finsternis regiert; dass ich Freude bringe, wo der Kummer wohnt. Herr, lass mich trachten, nicht, dass ich getröstet werde, sondern dass ich tröste; nicht, dass ich verstanden werde, sondern dass ich verstehe; nicht, dass ich geliebt werde, sondern dass ich liebe. Denn wer da hingibt, der empfängt; wer sich selbst vergisst, der findet; wer verzeiht, dem wird verziehen; und wer stirbt, der erwacht zum ewigen Leben. Amen.",
-    },
-];
+/// Puts nothing on the heap but the list itself: every field is a piece of `data`.
+fn read_library(data: &'static str) -> Vec<BuiltinPrayer> {
+    fn fields<const N: usize>(line: &'static str) -> [&'static str; N] {
+        let mut parts = line.split('|').map(str::trim);
+        std::array::from_fn(|_| parts.next().unwrap_or_default())
+    }
+    let mut blocks = data.split("\n# ");
+    let sources: Vec<[&str; 2]> = blocks
+        .next()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix('%'))
+        .map(fields)
+        .collect();
+    let mut library = Vec::new();
+    for block in blocks {
+        let mut versions = block.split("\n== ");
+        let [id, tradition, categories, names] = fields(versions.next().unwrap_or_default());
+        for version in versions {
+            let (head, text) = version.split_once('\n').unwrap_or_default();
+            let [language, title, subtitle, source] = fields(head);
+            let source = sources.iter().find(|s| s[0] == source).map_or("", |s| s[1]);
+            library.push(BuiltinPrayer {
+                id,
+                language,
+                title,
+                subtitle,
+                text: text.trim(),
+                tradition,
+                categories,
+                names,
+                source,
+            });
+        }
+    }
+    library
+}
 
-/// Every built-in prayer, grouped by prayer and ordered `eng`, `deu`, `lat`.
+/// Every built-in prayer. The versions of one prayer stand together, in the
+/// order `eng`, `deu`, `lat`, `grc`; the best known prayers come first.
 pub fn builtin_prayers() -> &'static [BuiltinPrayer] {
-    PRAYERS
+    &LIBRARY
+}
+
+/// The few everybody knows, where all of the library would be too much.
+pub fn common_prayers() -> &'static [BuiltinPrayer] {
+    let end = LIBRARY.iter().rposition(|p| p.id == "psalm-23").map_or(0, |i| i + 1);
+    &LIBRARY[..end]
 }
 
 /// Look up a built-in prayer by canonical id and language (`en`/`eng`, ...).
 pub fn find_prayer(id: &str, language: &LanguageCode) -> Option<&'static BuiltinPrayer> {
     let lang = normalize_language(language);
-    PRAYERS.iter().find(|p| p.id == id && p.language == lang.0)
+    LIBRARY.iter().find(|p| p.id == id && p.language == lang.0)
 }
 
 /// All built-in prayers available in one language.
 pub fn prayers_for_language(language: &LanguageCode) -> impl Iterator<Item = &'static BuiltinPrayer> {
     let lang = normalize_language(language);
-    PRAYERS.iter().filter(move |p| p.language == lang.0)
+    LIBRARY.iter().filter(move |p| p.language == lang.0)
 }
 
 /// Distinct canonical prayer ids, in library order.
 pub fn prayer_ids() -> Vec<&'static str> {
-    let mut ids: Vec<&'static str> = Vec::new();
-    for p in PRAYERS {
-        if !ids.contains(&p.id) {
-            ids.push(p.id);
+    let mut ids: Vec<&'static str> = LIBRARY.iter().map(|p| p.id).collect();
+    ids.dedup();
+    ids
+}
+
+/// Words as they are compared: small letters without accents, one space before
+/// each. Latin `j` is an `i`, and German `ß` is `ss`.
+fn folded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    let mut within = false;
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            if !within {
+                out.push(' ');
+            }
+            match fold_char(c) {
+                _ if c == 'ß' => out.push_str("ss"),
+                'j' => out.push('i'),
+                c => out.push(c),
+            }
+            within = true;
+        } else if !matches!(c, '\'' | '’') {
+            within = false;
         }
     }
-    ids
+    out
+}
+
+/// What there is to find of a prayer, folded.
+struct Findable {
+    title: String,
+    names: Vec<String>,
+    /// Author, tradition and categories.
+    about: String,
+    text: String,
+}
+
+static FINDABLE: LazyLock<Vec<Findable>> = LazyLock::new(|| {
+    let findable = |p: &BuiltinPrayer| {
+        let categories = CATEGORIES.iter().filter(|(key, _)| p.is_in(key)).map(|(_, name)| *name);
+        Findable {
+            title: folded(p.title),
+            names: p.names.split(';').map(folded).filter(|n| !n.is_empty()).collect(),
+            about: folded(&format!(
+                "{} {} {}",
+                p.subtitle,
+                p.tradition,
+                categories.collect::<Vec<_>>().join(" ")
+            )),
+            text: folded(p.text),
+        }
+    };
+    LIBRARY.iter().map(findable).collect()
+});
+
+impl Findable {
+    /// How well this answers `query`, 0 being best.
+    fn rank(&self, query: &str, by_name: bool) -> Option<u8> {
+        let names: &[String] = if by_name { &self.names } else { &[] };
+        let all_words = |with_text: bool| {
+            query.split_inclusive(' ').map(str::trim).filter(|w| !w.is_empty()).all(|word| {
+                let word = format!(" {word}");
+                self.title.contains(&word)
+                    || self.about.contains(&word)
+                    || names.iter().any(|n| n.contains(&word))
+                    || with_text && self.text.contains(&word)
+            })
+        };
+        if self.title == query || names.iter().any(|n| n == query) {
+            Some(0)
+        } else if self.title.starts_with(query) || names.iter().any(|n| n.starts_with(query)) {
+            Some(1)
+        } else if self.title.contains(query) {
+            Some(2)
+        } else if self.text.starts_with(query) {
+            Some(3)
+        } else if all_words(false) {
+            Some(4)
+        } else if self.text.contains(query) {
+            Some(5)
+        } else {
+            all_words(true).then_some(6)
+        }
+    }
+}
+
+/// Prayers in `language`, of one category if any is given, that answer the
+/// words looked for, best first. Versions in other languages follow those they
+/// match as well as; without words there are none.
+pub fn search_prayers(
+    query: &str,
+    language: &str,
+    category: Option<&str>,
+) -> Vec<&'static BuiltinPrayer> {
+    let query = folded(query);
+    let wanted = |p: &BuiltinPrayer| category.is_none_or(|c| p.is_in(c));
+    if query.is_empty() {
+        return LIBRARY.iter().filter(|p| p.language == language && wanted(p)).collect();
+    }
+    let mut found = Vec::new();
+    let mut findable = FINDABLE.iter();
+    for versions in LIBRARY.chunk_by(|a, b| a.id == b.id) {
+        let has_own = versions.iter().any(|p| p.language == language);
+        for (prayer, findable) in versions.iter().zip(findable.by_ref()) {
+            let own = prayer.language == language;
+            // The other names belong to all versions, and need only find one.
+            let rank = findable.rank(&query, own || !has_own);
+            if let Some(rank) = rank.filter(|_| wanted(prayer)) {
+                found.push((rank, !own, prayer));
+            }
+        }
+    }
+    found.sort_by_key(|&(rank, foreign, _)| (rank, foreign));
+    found.into_iter().map(|(_, _, prayer)| prayer).collect()
 }
 
 /// Add a built-in prayer (in one specific language) to the deck.
@@ -308,11 +379,85 @@ mod tests {
             assert!(p.text.split_whitespace().count() >= 15, "{id}/{lang} too short");
             assert!(!p.subtitle.is_empty());
         }
-        assert_eq!(builtin_prayers().len(), expect.len());
-        assert_eq!(prayer_ids().len(), 6);
-        assert_eq!(prayers_for_language(&LanguageCode("la".into())).count(), 5);
+        assert_eq!(common_prayers().len(), expect.len() + 1, "and the Lord's Prayer in Greek");
+        assert_eq!(prayer_ids().len(), 280);
+        assert!(prayers_for_language(&LanguageCode("la".into())).count() >= 30);
         assert!(find_prayer("lords-prayer", &LanguageCode("en".into())).is_some());
         assert!(find_prayer("st-francis", &LanguageCode::latin()).is_none());
+    }
+
+    #[test]
+    fn library_is_well_formed() {
+        let mut keys = std::collections::HashSet::new();
+        let mut used = std::collections::HashSet::new();
+        for p in builtin_prayers() {
+            let key = format!("{}::{}", p.id, p.language);
+            assert!(keys.insert(key.clone()), "{key} twice");
+            assert!(p.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+            assert!(["eng", "deu", "lat", "grc"].contains(&p.language), "{key}");
+            for field in [p.title, p.subtitle, p.tradition, p.categories, p.source] {
+                assert!(!field.is_empty(), "{key} lacks something");
+            }
+            assert!(p.text.split_whitespace().count() >= 8, "{key} too short");
+            assert!(p.text.ends_with(['.', '!', ';', '?', ')']), "{key} is cut off: {}", p.text);
+            assert!(!p.text.contains("\n\n\n") && !p.text.contains("  "), "{key}");
+            assert!(!p.text.contains(['[', ']', '_', '|', '*', '\r', '’', '•']), "{key}");
+            assert!(!p.text.starts_with(char::is_lowercase), "{key}");
+            for category in p.categories.split(' ') {
+                assert!(CATEGORIES.iter().any(|(k, _)| *k == category), "{key}: {category}");
+                used.insert(category);
+            }
+        }
+        assert_eq!(used.len(), CATEGORIES.len());
+        // Versions stand together, or an id would be listed twice.
+        let ids = prayer_ids();
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
+    fn search_finds_prayers_by_any_name() {
+        let first = |query| {
+            let p = search_prayers(query, "eng", None)[0];
+            (p.id, p.language)
+        };
+        for (query, id) in [
+            ("Our Father", "lords-prayer"),
+            ("pater noster", "lords-prayer"),
+            ("Paternoster", "lords-prayer"),
+            ("hail mary", "hail-mary"),
+            ("AVE MARIA", "hail-mary"),
+            ("st patrick", "breastplate"),
+            ("grace before", "grace-before-meals"),
+            ("miserere", "psalm-51"),
+            ("gloria patri", "glory-be"),
+            ("lighten our dark", "lighten-our-darkness"),
+            ("our heart is restless", "augustine-our-heart-is-restless"),
+        ] {
+            assert_eq!(first(query), (id, "eng"), "{query}");
+        }
+        // In Latin the Latin comes first, and accents make no difference.
+        assert_eq!(search_prayers("Pater noster", "lat", None)[0].language, "lat");
+        let greek = search_prayers("πατερ ημων", "eng", None);
+        assert_eq!((greek[0].id, greek[0].language), ("lords-prayer", "grc"));
+        assert_eq!(search_prayers("Ehre sei dem Vater", "deu", None)[0].id, "glory-be");
+        assert_eq!(search_prayers("lässt frieden fahren", "deu", None)[0].id, "nunc-dimittis");
+        // What only the Latin has is found from English as well.
+        assert_eq!(first("ave maris stella"), ("ave-maris-stella", "lat"));
+        // Words from the middle of a text, and those of its author.
+        assert!(search_prayers("pilgrim angels", "eng", None).len() < 10);
+        assert!(search_prayers("rossetti", "eng", None).iter().any(|p| p.id == "rossetti-shield"));
+        assert!(search_prayers("no such words", "eng", None).is_empty());
+        assert!(search_prayers("our father", "eng", Some("meals")).iter().all(|p| p.is_in("meals")));
+    }
+
+    #[test]
+    fn every_category_has_prayers() {
+        for (key, name) in CATEGORIES {
+            assert!(search_prayers("", "eng", Some(key)).len() >= 3, "{name}");
+        }
+        let all = search_prayers("", "eng", None);
+        assert_eq!(all[0].id, "lords-prayer");
+        assert!(all.len() >= 250);
     }
 
     #[test]

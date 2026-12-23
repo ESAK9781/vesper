@@ -14,6 +14,7 @@ use crate::ui::pager::Tonight;
 use crate::ui::paintings::Backdrop;
 use crate::ui::places::{PlacesPart, Undo};
 use crate::ui::reader::ReaderPage;
+use crate::ui::prayer_library::PrayerPlace;
 use crate::ui::settings::SettingsPlace;
 use crate::ui::search::SearchState;
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
@@ -68,6 +69,7 @@ pub struct BibleApp {
     pub search_input: Entity<TextInput>,
     pub translation_input: Entity<TextInput>,
     pub(super) language_input: Entity<TextInput>,
+    pub prayer_input: Entity<TextInput>,
     pub note_input: Entity<TextInput>,
     /// For the label of a ribbon, new or renamed.
     pub ribbon_input: Entity<TextInput>,
@@ -80,6 +82,7 @@ pub struct BibleApp {
     pub(super) search: SearchState,
     pub(super) daily: Option<DailyText>,
     pub(super) settings: SettingsPlace,
+    pub(super) prayers: PrayerPlace,
     /// The translation list is choosing for the verse of the day.
     pub(super) picking_daily: bool,
     pub(super) backdrop: Option<Backdrop>,
@@ -101,6 +104,7 @@ impl BibleApp {
             cx.new(|cx| TextInput::new("A passage like John 3:16, or words", false, cx));
         let translation_input = cx.new(|cx| TextInput::new("Find a translation", false, cx));
         let language_input = cx.new(|cx| TextInput::new("Find a language", false, cx));
+        let prayer_input = cx.new(|cx| TextInput::new("Find a prayer", false, cx));
         let note_input = cx.new(|cx| TextInput::new("What do you notice here?", true, cx));
         let ribbon_input = cx.new(|cx| TextInput::new("Name", false, cx));
         cx.subscribe_in(&ribbon_input, window, |app, _, event, window, cx| {
@@ -116,6 +120,7 @@ impl BibleApp {
         .detach();
         cx.subscribe(&translation_input, |_, _, _, cx| cx.notify()).detach();
         cx.subscribe(&language_input, |_, _, _, cx| cx.notify()).detach();
+        cx.subscribe(&prayer_input, |_, _, _, cx| cx.notify()).detach();
         cx.subscribe_in(&note_input, window, |app, _, event, window, cx| {
             if *event == InputEvent::Submitted {
                 app.save_note(window, cx);
@@ -145,6 +150,7 @@ impl BibleApp {
             search_input,
             translation_input,
             language_input,
+            prayer_input,
             note_input,
             ribbon_input,
             renaming: None,
@@ -154,6 +160,7 @@ impl BibleApp {
             search: SearchState::default(),
             daily: None,
             settings: SettingsPlace::default(),
+            prayers: PrayerPlace::default(),
             picking_daily: false,
             backdrop: None,
             tonight: Tonight::default(),
@@ -249,9 +256,14 @@ impl BibleApp {
 
     fn theme_inputs(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
-        for input in
-            [&self.search_input, &self.translation_input, &self.language_input, &self.note_input, &self.ribbon_input]
-        {
+        for input in [
+            &self.search_input,
+            &self.translation_input,
+            &self.language_input,
+            &self.prayer_input,
+            &self.note_input,
+            &self.ribbon_input,
+        ] {
             input.update(cx, |input, _| input.theme = theme);
         }
     }

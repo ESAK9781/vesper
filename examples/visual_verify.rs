@@ -213,10 +213,27 @@ const STEPS: &[Step] = &[
     }),
     ("settings-commentaries-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
     ("settings-prayers", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Prayers), w, cx)),
-    ("settings-prayer", |app, _, cx| app.open_prayer("lords-prayer", "eng", cx)),
-    ("settings-prayer-latin", |app, _, cx| {
+    ("settings-prayer", |app, _, cx| {
+        app.show_prayer("lords-prayer", "eng", cx);
+    }),
+    ("settings-prayer-verse", |app, _, cx| app.show_prayer("breastplate", "eng", cx)),
+    ("settings-prayer-greek", |app, _, cx| app.show_prayer("lords-prayer", "grc", cx)),
+    ("settings-prayer-forget", |app, _, cx| {
+        app.state.memorize_prayer("glory-be", "eng");
+        app.forget_prayer(("glory-be", "eng"), cx);
+        app.show_prayer("glory-be", "eng", cx);
+    }),
+    ("settings-prayers-search", |app, _, cx| app.find_prayers("pater noster", None, "eng", cx)),
+    ("settings-prayers-none", |app, _, cx| app.find_prayers("zebra", Some("meals"), "eng", cx)),
+    ("settings-prayers-kind", |app, _, cx| app.find_prayers("", Some("evening"), "eng", cx)),
+    ("settings-prayers-light", |app, _, cx| {
         app.set_paper(ThemeMode::Light, cx);
-        app.open_prayer("nicene-creed", "lat", cx);
+        app.find_prayers("", None, "lat", cx);
+    }),
+    ("settings-prayer-latin", |app, _, cx| {
+        app.find_prayers("", None, "eng", cx);
+        app.show_prayer("nicene-creed", "lat", cx);
+        app.set_paper(ThemeMode::Dark, cx);
     }),
     ("settings-data", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Data), w, cx)),
     ("settings-data-confirm", |app, _, cx| {
@@ -334,6 +351,18 @@ const STEPS: &[Step] = &[
         app.pick_daily(cx);
     }),
     ("vespers-settings", |app, w, cx| app.open_overlay(Overlay::Settings(SettingsTab::Vespers), w, cx)),
+    ("vespers-settings-prayers", |app, w, cx| {
+        app.state.vespers.settings.toggle_prayer("salve-regina", "lat");
+        let middle = w.viewport_size().center();
+        w.defer(cx, move |w, cx| {
+            let event = ScrollEvent {
+                position: middle,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-5000.0))),
+                ..Default::default()
+            };
+            w.dispatch_event(PlatformInput::Scroll(event), cx);
+        });
+    }),
     ("vespers-again", |app, w, cx| app.close_overlay(w, cx)),
     ("vespers-midway", |_, w, cx| flick(-1.0, w, cx)),
     ("vespers-schedule", |_, _, cx| cx.notify()),

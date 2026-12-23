@@ -125,6 +125,21 @@ in seven is forgiven and shown as such; today never ends a streak. The tone is
 calm: nothing is lost, nobody is told off. `AppState::streak`, `day_kept` and
 `office_left` answer for the rest of the app.
 
+## Prayers
+
+`data/prayers/library.txt` holds the library, a prayer in several languages under
+one id. `memorize/prayers.rs` reads it when it is first needed, without copying
+the texts, and searches it. Vespers and the deck store `id::language`, so an id
+never changes. `common_prayers()` is the handful everybody knows, for places that
+go through all words of what they are given.
+
+`src/ui/prayer_library.rs` is the only place to look through prayers. A row says
+whether the prayer is in Vespers or the deck and changes either with one tap;
+tapping the row itself unfolds the text beneath it, one at a time. A search looks
+at titles, other names, authors and the text. It lists the chosen language first
+and other languages only where their own words match. The Vespers settings show
+only the prayers said there.
+
 ## Memorize
 
 The learner is never asked how well something went: every question can be answered
@@ -205,9 +220,10 @@ code as the desktop.
 | `src/platform` | files, network and storage on each platform |
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
-| `src/ui/settings.rs` | settings, translations, commentaries, prayers, starting over |
+| `src/ui/settings.rs` | settings, translations, commentaries, starting over |
 | `src/ui/places.rs` | ribbons, favourites and the list of places |
 | `src/ui/activity.rs` | counting time, and the page that shows it |
+| `src/ui/prayer_library.rs` | the prayer library, and the prayers of Vespers |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
 | `web/`, `docs/` | the web app's page and worker; the website |

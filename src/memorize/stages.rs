@@ -431,7 +431,7 @@ impl ClozeExercise {
         let language = super::normalize_language(language).0;
         let mut pool: Vec<(u8, String)> =
             words.iter().map(|&i| (0, tokens[i].text.clone())).collect();
-        for prayer in prayers::builtin_prayers() {
+        for prayer in prayers::common_prayers() {
             let source = if prayer.language == language { 0 } else { 1 };
             pool.extend(
                 tokenize(prayer.text).into_iter().filter(Token::is_word).map(|t| (source, t.text)),
