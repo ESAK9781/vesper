@@ -23,6 +23,13 @@ dirs = "6"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "runtime_shaders"] }
 ureq = { version = "2", features = ["json"] }
 
+# Self-update (`src/update.rs`). All of these are already in the tree.
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
+libc = "0.2"
+ring = "0.17"
+semver = "1"
+
 # Browsers only share memory between threads on cross-origin isolated pages,
 # which GitHub Pages cannot serve, so the web build is single threaded.
 [target.'cfg(target_family = "wasm")'.dependencies]
