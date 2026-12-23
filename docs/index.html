@@ -2,806 +2,494 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vesper — Scripture, Set in Quiet Splendor</title>
-  <meta
-    name="description"
-    content="Vesper is a native Rust and GPUI desktop Bible reading, commentary, and spaced-repetition memorization application inspired by two millennia of sacred bookmaking."
-  />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vesper: a Bible set like an illuminated manuscript</title>
+  <meta name="description" content="Read, compare, study and memorize Scripture in over 1,500 translations. Vesper runs in your browser on a phone, tablet or computer, and as a Mac app." />
   <meta name="theme-color" content="#12100E" />
+  <meta name="color-scheme" content="dark" />
+  <link rel="canonical" href="https://esak9781.github.io/vesper/about/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Vesper" />
+  <meta property="og:title" content="Vesper: a Bible set like an illuminated manuscript" />
+  <meta property="og:description" content="Read, compare, study and memorize Scripture in over 1,500 translations, in your browser or on your Mac." />
+  <meta property="og:url" content="https://esak9781.github.io/vesper/about/" />
+  <meta property="og:image" content="https://esak9781.github.io/vesper/about/assets/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="The Vesper name and Jerusalem cross over a candlelit abbey library" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
 
-  <!-- Classical Typography -->
+  <link rel="preload" as="image" type="image/webp" href="assets/hero-vespers.webp" imagesrcset="assets/hero-vespers-800.webp 800w, assets/hero-vespers.webp 1344w" imagesizes="100vw" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&display=swap"
-    rel="stylesheet"
-  />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
-  <!-- Subtle Paper / Canvas Grain Overlay -->
-  <div class="grain-overlay" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-  <!-- Minimalist Sticky Navigation -->
   <header class="site-header" id="site-header">
     <div class="nav-inner">
-      <a href="#top" class="brand" aria-label="Vesper Home">
-        <img src="assets/logo.svg" alt="Vesper Jerusalem Cross emblem" class="brand-mark" width="30" height="30" />
-        <span class="brand-name">Vesper</span>
+      <a href="#top" class="brand">
+        <img src="assets/logo.svg" alt="" width="30" height="30" />
+        <span>Vesper</span>
       </a>
 
-      <nav class="nav-links" aria-label="Primary Navigation">
-        <a href="#philosophy">Philosophy</a>
-        <a href="#typography">Typography</a>
-        <a href="#study">Study</a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#typography">Reading</a>
+        <a href="#languages">Two languages</a>
         <a href="#memorize">Memorize</a>
-        <a href="#heritage">Heritage</a>
+        <a href="#study">Study</a>
       </nav>
 
       <div class="nav-actions">
-        <a href="#colophon" class="btn btn-nav">
-          <span>Download / GitHub</span>
-        </a>
-        <button
-          class="menu-toggle"
-          id="menu-toggle"
-          type="button"
-          aria-label="Toggle navigation menu"
-          aria-expanded="false"
-          aria-controls="mobile-menu"
-        >
-          <span></span>
-          <span></span>
+        <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-small btn-ghost nav-mac">Download for Mac</a>
+        <a href="../" class="btn btn-small btn-primary">Open Vesper</a>
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
+          <span></span><span></span>
         </button>
       </div>
     </div>
 
-    <div class="mobile-menu" id="mobile-menu" hidden>
-      <a href="#philosophy">Philosophy</a>
-      <a href="#typography">Typography</a>
-      <a href="#study">Study</a>
+    <nav class="mobile-menu" id="mobile-menu" aria-label="Menu" hidden>
+      <a href="#typography">Reading</a>
+      <a href="#languages">Two languages</a>
       <a href="#memorize">Memorize</a>
-      <a href="#heritage">Heritage</a>
-      <a href="#colophon" class="mobile-cta">Download / GitHub</a>
-    </div>
+      <a href="#study">Study</a>
+      <a href="#download">Get Vesper</a>
+      <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg">Download for Mac</a>
+    </nav>
   </header>
 
-  <main id="top">
-    <!-- ===================================================================
-         HERO — FULL-BLEED CANDLELIT VESPERS
-         =================================================================== -->
-    <section class="hero" aria-label="Introduction">
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" id="top" aria-labelledby="hero-title">
       <div class="hero-media" id="hero-parallax">
         <img
-          src="assets/hero-vespers.png"
-          alt="A candlelit medieval abbey library at twilight with an open illuminated Bible on an oak lectern"
-          class="hero-img"
-        />
-        <div class="hero-vignette" aria-hidden="true"></div>
-        <div class="hero-glow" aria-hidden="true"></div>
+          src="assets/hero-vespers.webp"
+          srcset="assets/hero-vespers-800.webp 800w, assets/hero-vespers.webp 1344w"
+          sizes="100vw"
+          width="1344" height="756" alt="" fetchpriority="high" />
       </div>
 
       <div class="hero-grid container">
         <div class="hero-content">
-          <p class="eyebrow hero-stagger">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            Native Rust &middot; GPUI &middot; Sacred Printcraft
+          <h1 id="hero-title">Scripture, set like an <em>illuminated manuscript</em></h1>
+          <p class="hero-subtitle">
+            Vesper gives you one column of book type, a painted initial, and nothing else on the
+            page until you ask for it. Read in over 1,500 translations, or in two languages at once.
           </p>
-
-          <h1 class="hero-title hero-stagger">
-            Scripture, Set in<br />
-            <em>Quiet Splendor.</em>
-          </h1>
-
-          <p class="hero-subtitle hero-stagger">
-            A serene desktop sanctuary for reading, studying, and memorizing Holy Scripture.
-            Built natively in Rust &amp; GPUI with heirloom manuscript typography,
-            multilingual editions, opt-in historical commentaries, and spaced-repetition recall.
+          <div class="cta-row">
+            <a href="../" class="btn btn-primary">Open Vesper</a>
+            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-ghost">Download for Mac</a>
+          </div>
+          <p class="hero-note" id="hero-note">
+            Opens in your browser, with nothing to install and no account.
+            <a href="#download">Put it on your phone</a>
           </p>
-
-          <div class="hero-ctas hero-stagger">
-            <a href="#typography" class="btn btn-primary">Explore Vesper</a>
-            <a href="#colophon" class="btn btn-ghost">View on GitHub</a>
-          </div>
-
-          <div class="hero-meta hero-stagger" aria-label="Key highlights">
-            <div class="meta-item">
-              <span class="meta-value">1,500+</span>
-              <span class="meta-label">Translations &amp; Offline Cache</span>
-            </div>
-            <span class="meta-sep" aria-hidden="true"></span>
-            <div class="meta-item">
-              <span class="meta-value">7</span>
-              <span class="meta-label">Opt-In Classic Commentaries</span>
-            </div>
-            <span class="meta-sep" aria-hidden="true"></span>
-            <div class="meta-item">
-              <span class="meta-value">0%</span>
-              <span class="meta-label">Idle CPU &middot; Native GPU</span>
-            </div>
-          </div>
         </div>
 
-        <figure class="hero-icon-plate hero-stagger">
-          <div class="icon-aura" aria-hidden="true"></div>
-          <div class="icon-blend-wrap">
-            <img
-              src="assets/icon-st-michael.png"
-              alt="Classical gilded sacred icon of St. Michael the Archangel defeating the devil with a sword of light"
-              class="hero-icon-img"
-            />
-          </div>
-          <figcaption class="hero-icon-caption">
-            <span class="hero-icon-latin">S. Michael Archangelus</span>
-            <span class="hero-icon-verse">Revelation 12:7 &middot; The Sword of the Spirit</span>
-          </figcaption>
+        <figure class="hero-icon">
+          <img src="assets/icon-st-michael.webp" width="780" height="780" alt="Gilded icon of St. Michael the Archangel standing over the devil with a sword of light" />
+          <figcaption><span lang="la">S. Michael Archangelus</span> Revelation 12:7</figcaption>
         </figure>
       </div>
-
-      <a href="#philosophy" class="scroll-cue" aria-label="Scroll to Philosophy">
-        <span class="scroll-cue-label">Enter</span>
-        <span class="scroll-cue-line" aria-hidden="true"></span>
-      </a>
     </section>
 
-    <!-- ===================================================================
-         PHILOSOPHY & HERITAGE GALLERY (SEAMLESS OBSIDIAN)
-         =================================================================== -->
-    <section class="section section-obsidian section-seamless" id="philosophy">
+    <!-- The app -->
+    <section class="section section-dark section-shot" aria-labelledby="page-title">
       <div class="container">
-        <div class="section-header section-header-light reveal">
-          <p class="eyebrow eyebrow-gold">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            Philosophy &amp; Craft
-          </p>
-          <h2 class="section-title">
-            Quiet Reverence.<br />
-            <em>Effortless Clarity.</em>
-          </h2>
-          <p class="section-lead">
-            For two thousand years, the Church preserved Scripture in codices of vellum,
-            rubric ink, and burnished gold—books crafted to slow the eye and steady the heart.
-            Vesper brings that same unhurried permanence to the modern desktop.
-          </p>
-        </div>
-
-        <div class="ornament-divider ornament-divider-dark reveal" aria-hidden="true">
-          <svg class="divider-vine" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-          <img src="assets/logo.svg" alt="" class="divider-cross" width="24" height="24" />
-          <svg class="divider-vine divider-vine-right" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-        </div>
-
-        <!-- Editorial Spread 1: Moses Parting the Red Sea -->
-        <article class="heritage-spread reveal">
-          <figure class="seamless-plate">
-            <div class="plate-media">
-              <img
-                src="assets/scene-red-sea.png"
-                alt="Moses raising his staff as towering walls of sea water part beneath a golden pillar of light at the Red Sea"
-                loading="lazy"
-              />
-            </div>
-            <figcaption class="plate-caption">
-              <span class="plate-num">Plate I</span>
-              <span class="plate-title">The Parting of the Red Sea &mdash; Exodus 14:21</span>
-            </figcaption>
+        <div class="shot-pair">
+          <figure class="shot shot-desktop">
+            <img src="assets/shots/desktop-read.webp" width="1440" height="900"
+              alt="Vesper on a computer, open to Genesis 1 in the King James Version: a single column of text with an illuminated initial I and verse numbers in the margin" />
           </figure>
+          <figure class="shot shot-phone">
+            <img src="assets/shots/phone-read.webp" width="780" height="1688"
+              alt="The same chapter of Genesis in Vesper on a phone" />
+          </figure>
+        </div>
 
+        <article class="spread">
+          <figure class="plate">
+            <img src="assets/scene-red-sea.webp" srcset="assets/scene-red-sea-800.webp 800w, assets/scene-red-sea.webp 1344w" sizes="(max-width: 980px) 94vw, 640px"
+              width="1344" height="756" loading="lazy" alt="Moses raising his staff as walls of water part beneath a pillar of light at the Red Sea" />
+            <figcaption>The parting of the Red Sea, Exodus 14:21</figcaption>
+          </figure>
           <div class="spread-copy">
-            <p class="spread-kicker">I. The Primacy of the Text</p>
-            <h3 class="spread-heading">Designed like a fine print edition, never a web feed.</h3>
-            <p class="spread-body dropcap-gold">
-              In an age of restless notifications and cluttered interfaces, reading the Bible on a
-              screen often feels hurried and disposable. Vesper begins with generous margins,
-              a calm 640&ndash;720px reading measure, and warm parchment or deep obsidian surfaces
-              that disappear behind the Word.
+            <h2 id="page-title">A page, before anything else</h2>
+            <p>
+              <span class="sr-only">Open</span><span aria-hidden="true"><span class="initial" data-motif="rose"><b>O</b></span>pen</span>
+              Vesper and you get a chapter: wide margins, a line short enough to follow without
+              losing your place, and an initial grown over with leaves. Verse numbers sit out in the
+              margin, so the sentences run on unbroken.
             </p>
-            <p class="spread-body">
-              Nothing crowds the page. Highlights, notes, bookmarks, and historical commentaries
-              rest quietly out of sight until summoned—and dismiss without a trace.
+            <p>
+              Highlights, notes, bookmarks and commentaries stay out of sight. Select a passage
+              when you want them, and press Escape to put them away.
             </p>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- ===================================================================
-         INTERACTIVE TYPOGRAPHY PREVIEW
-         =================================================================== -->
-    <section class="section section-obsidian" id="typography">
+    <!-- Typography preview -->
+    <section class="section section-dark" id="typography" aria-labelledby="typography-title">
       <div class="container">
-        <div class="section-header section-header-light reveal">
-          <p class="eyebrow eyebrow-gold">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            Interactive Reading Canvas
-          </p>
-          <h2 class="section-title">
-            Experience <em>Illuminated Book</em><br />
-            Typesetting Live.
-          </h2>
-          <p class="section-lead">
-            Toggle Vesper&rsquo;s authentic color themes, reading layouts, and rubric Red Letter
-            edition right here. Every detail—from the illuminated drop cap to discrete margin
-            verse numbers—is tuned for unhurried contemplation.
+        <div class="section-header">
+          <h2 id="typography-title">Try the page</h2>
+          <p>
+            These are Vesper&rsquo;s own colours, layouts and initials. The ornament changes with
+            the letter: ivy climbs beside a narrow I, an oak bough fills the space under a T.
           </p>
         </div>
 
-        <div class="reader-workbench reveal" data-theme="parchment" data-layout="manuscript" data-redletter="true" id="reader-workbench">
-          <!-- Simulated Vesper Top Control Bar -->
-          <div class="workbench-bar" role="toolbar" aria-label="Typography preview controls">
-            <div class="workbench-group">
-              <span class="control-label">Theme</span>
-              <div class="segmented" role="group" aria-label="Color theme">
-                <button type="button" class="seg-btn is-active" data-set-theme="parchment">Parchment</button>
-                <button type="button" class="seg-btn" data-set-theme="sepia">Sepia</button>
-                <button type="button" class="seg-btn" data-set-theme="ink">Deep Ink</button>
+        <div class="reader" id="reader" data-theme="parchment" data-style="treveris" data-redletter="true">
+          <div class="reader-bar" role="group" aria-label="Preview controls">
+            <div class="control">
+              <span class="control-label" id="lbl-passage">Passage</span>
+              <div class="segmented" role="group" aria-labelledby="lbl-passage">
+                <button type="button" data-set="passage" data-value="psalm-en" aria-pressed="true">Psalm 23</button>
+                <button type="button" data-set="passage" data-value="john-en" aria-pressed="false">John 14</button>
+                <button type="button" data-set="passage" data-value="john-la" aria-pressed="false">Latin</button>
+                <button type="button" data-set="passage" data-value="romans-de" aria-pressed="false">German</button>
               </div>
             </div>
-
-            <div class="workbench-group">
-              <span class="control-label">Layout</span>
-              <div class="segmented" role="group" aria-label="Reading layout">
-                <button type="button" class="seg-btn is-active" data-set-layout="manuscript">Manuscript</button>
-                <button type="button" class="seg-btn" data-set-layout="paragraph">Paragraph</button>
-                <button type="button" class="seg-btn" data-set-layout="verse">Verse</button>
+            <div class="control">
+              <span class="control-label" id="lbl-style">Layout</span>
+              <div class="segmented" role="group" aria-labelledby="lbl-style">
+                <button type="button" data-set="style" data-value="treveris" aria-pressed="true">Treveris</button>
+                <button type="button" data-set="style" data-value="paragraph" aria-pressed="false">Paragraph</button>
+                <button type="button" data-set="style" data-value="verse" aria-pressed="false">Verse</button>
+                <button type="button" data-set="style" data-value="pure" aria-pressed="false">Pure</button>
               </div>
             </div>
-
-            <div class="workbench-group">
-              <span class="control-label">Edition</span>
-              <div class="segmented" role="group" aria-label="Passage language">
-                <button type="button" class="seg-btn is-active" data-set-passage="mark-en">Mark 4 &middot; EN</button>
-                <button type="button" class="seg-btn" data-set-passage="john-en">John 14 &middot; EN</button>
-                <button type="button" class="seg-btn" data-set-passage="john-la">Ioannes 1 &middot; LA</button>
+            <div class="control">
+              <span class="control-label" id="lbl-theme">Theme</span>
+              <div class="segmented" role="group" aria-labelledby="lbl-theme">
+                <button type="button" data-set="theme" data-value="parchment" aria-pressed="true">Parchment</button>
+                <button type="button" data-set="theme" data-value="sepia" aria-pressed="false">Sepia</button>
+                <button type="button" data-set="theme" data-value="ink" aria-pressed="false">Deep Ink</button>
               </div>
             </div>
-
-            <div class="workbench-group">
-              <button
-                type="button"
-                class="redletter-toggle is-active"
-                id="redletter-toggle"
-                aria-pressed="true"
-              >
-                <span class="rubric-dot" aria-hidden="true"></span>
-                <span>Red Letter</span>
-              </button>
+            <div class="control" id="redletter-control" hidden>
+              <button type="button" class="toggle" id="redletter-toggle" aria-pressed="true">Red letter</button>
             </div>
           </div>
 
-          <!-- Simulated Reading Page -->
-          <div class="reader-canvas" id="reader-canvas" aria-live="polite">
-            <div class="reader-folio-header">
-              <span class="folio-book" id="folio-book">The Gospel According to Mark</span>
-              <span class="folio-edition" id="folio-edition">King James Version &middot; EN</span>
+          <div class="reader-page">
+            <div class="masthead">
+              <p class="masthead-line"><span id="masthead-book">Psalms</span> <span class="masthead-leaf" aria-hidden="true">&#10086;</span> <span class="masthead-chapter" id="masthead-chapter">Chapter XXIII</span></p>
+              <h3 id="masthead-title">Psalms 23</h3>
+              <img src="assets/ornament-divider.webp" width="640" height="64" alt="" loading="lazy" />
+              <p class="masthead-edition" id="masthead-edition">King James Version (1769) &middot; English</p>
             </div>
-
-            <div class="reader-chapter-head">
-              <h3 class="reader-chapter-title" id="reader-chapter-title">Mark IV</h3>
-              <p class="reader-pericope" id="reader-pericope">Jesus Calms the Storm on the Sea of Galilee</p>
-            </div>
-
             <div class="reader-body" id="reader-body">
-              <!-- Populated dynamically by script.js -->
-            </div>
-
-            <div class="reader-folio-footer">
-              <span id="reader-status-summary">Manuscript &middot; Parchment &middot; Red Letter On</span>
-              <span class="folio-fonts">Iowan Old Style &middot; Baskerville &middot; Hoefler &middot; Georgia</span>
+              <p>The LORD is my shepherd; I shall not want. He maketh me to lie down in green pastures: he leadeth me beside the still waters.</p>
             </div>
           </div>
+          <p class="sr-only" role="status" id="reader-status"></p>
         </div>
+
+        <p class="section-foot">
+          In the app you can also choose between four book faces and a plain sans, and set the size.
+          Red letter covers the Sermon on the Mount and John 3, 14, 15 and 17 so far.
+        </p>
       </div>
     </section>
 
-    <!-- ===================================================================
-         FOUR PILLARS OF VESPER — STUDY, MULTILINGUAL, COMMENTARIES
-         =================================================================== -->
-    <section class="section section-parchment" id="study">
+    <!-- Two languages -->
+    <section class="section section-vellum" id="languages" aria-labelledby="languages-title">
       <div class="container">
-        <div class="section-header reveal">
-          <p class="eyebrow eyebrow-rubric">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            The Four Pillars
-          </p>
-          <h2 class="section-title">
-            Built for Deep Study,<br />
-            <em>Grounded in History.</em>
-          </h2>
-          <p class="section-lead">
-            Every feature in Vesper honors both scholarly rigor and devotional stillness—fast,
-            offline-resilient, and transparent about every translation and voice you invite onto the page.
-          </p>
-          <svg class="header-flourish" viewBox="0 0 220 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M10 10 C48 10 68 4 94 10 C102 12 106 10 110 10 C114 10 118 12 126 10 C152 4 172 10 210 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-            <path d="M110 3 C114 7 114 13 110 17 C106 13 106 7 110 3 Z" fill="currentColor" fill-opacity="0.8"/>
-            <circle cx="88" cy="10" r="1.8" fill="currentColor"/>
-            <circle cx="132" cy="10" r="1.8" fill="currentColor"/>
-          </svg>
-        </div>
-
-        <!-- Pillar 1 & 2 Grid -->
-        <div class="pillars-grid reveal">
-          <!-- Pillar 1: Typesetting -->
-          <article class="pillar-card">
-            <div class="pillar-num">I</div>
-            <h3 class="pillar-title">Heirloom Manuscript Typesetting</h3>
-            <p class="pillar-desc">
-              Inspired by classic illuminated codices and heirloom fine-press Bibles, Vesper
-              renders flowing paragraphs with organic illuminated drop caps, discrete margin
-              verse markers, a crisp Red Letter toggle, and five classic book typefaces across
-              Parchment, Candlelight Sepia, and Deep Ink themes.
-            </p>
-            <ul class="pillar-tags" aria-label="Typesetting features">
-              <li>Illuminated Drop Caps</li>
-              <li>Red Letter Toggle</li>
-              <li>5 Classic Book Serifs</li>
-              <li>Parchment &middot; Sepia &middot; Deep Ink</li>
-            </ul>
-          </article>
-
-          <!-- Pillar 2: Multilingual & Resilient -->
-          <article class="pillar-card">
-            <div class="pillar-num">II</div>
-            <h3 class="pillar-title">Multilingual &amp; Offline-Resilient</h3>
-            <p class="pillar-desc">
-              English, German, and Latin stand as first-class citizens alongside over 1,500
-              translations via HelloAO—including Deuterocanonical books. Chapters cache locally
-              with Public Domain repository mirroring so your library remains fast and accessible
-              even far from the internet.
-            </p>
-            <div class="edition-matrix">
-              <div class="edition-row">
-                <span class="lang-badge">EN</span>
-                <span>KJV &middot; Berean Standard Bible (BSB) &middot; WEB</span>
-              </div>
-              <div class="edition-row">
-                <span class="lang-badge">DE</span>
-                <span>Luther 1912 &middot; Elberfelder</span>
-              </div>
-              <div class="edition-row">
-                <span class="lang-badge">LA</span>
-                <span>Clementine Vulgate &middot; Deuterocanon</span>
-              </div>
-              <div class="edition-row">
-                <span class="lang-badge">1.5k+</span>
-                <span>HelloAO Global Catalog &middot; Offline Cache</span>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <!-- Pillar 3: Opt-In Commentaries with Theological Transparency -->
-        <article class="commentary-showcase reveal">
-          <div class="commentary-intro">
-            <div class="pillar-num">III</div>
-            <p class="eyebrow eyebrow-rubric">Opt-In Commentaries</p>
-            <h3 class="commentary-heading">
-              Theological Transparency,<br />
-              <em>Never Silent Defaults.</em>
-            </h3>
-            <p class="pillar-desc">
-              Scripture always speaks first. Commentaries in Vesper are strictly opt-in: before
-              enabling any voice, Vesper presents a clear theological tradition card—so you always
-              know the historical era, hermeneutical lens, and ecclesial lineage behind the notes
-              you read.
-            </p>
-          </div>
-
-          <div class="tradition-grid" aria-label="Available opt-in commentaries">
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">David Guzik</span>
-                <span class="tradition-badge">Expository</span>
-              </div>
-              <p class="tradition-work">Enduring Word Commentary</p>
-              <p class="tradition-note">Verse-by-verse pastoral exposition in the Calvary Chapel tradition.</p>
-            </div>
-
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">Matthew Henry</span>
-                <span class="tradition-badge">Puritan &middot; Reformed</span>
-              </div>
-              <p class="tradition-work">Exposition of the Old &amp; New Testaments</p>
-              <p class="tradition-note">18th-century devotional &amp; practical English Puritan classic.</p>
-            </div>
-
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">Thomas Aquinas</span>
-                <span class="tradition-badge">Patristic &middot; Medieval</span>
-              </div>
-              <p class="tradition-work">Catena Aurea (Golden Chain)</p>
-              <p class="tradition-note">Continuous tapestry of Church Fathers on the Four Gospels.</p>
-            </div>
-
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">John Calvin</span>
-                <span class="tradition-badge">Reformed</span>
-              </div>
-              <p class="tradition-work">Biblical Commentaries</p>
-              <p class="tradition-note">16th-century grammatical-historical exegesis from Geneva.</p>
-            </div>
-
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">Adam Clarke</span>
-                <span class="tradition-badge">Wesleyan-Arminian</span>
-              </div>
-              <p class="tradition-work">Clarke&rsquo;s Commentary on the Bible</p>
-              <p class="tradition-note">Philological depth and early Methodist scholarship.</p>
-            </div>
-
-            <div class="tradition-card">
-              <div class="tradition-head">
-                <span class="tradition-author">Jamieson, Fausset &amp; Brown</span>
-                <span class="tradition-badge">Evangelical &middot; Critical</span>
-              </div>
-              <p class="tradition-work">Critical &amp; Explanatory Commentary</p>
-              <p class="tradition-note">Concise 19th-century textual and historical clarity.</p>
-            </div>
-
-            <div class="tradition-card tradition-card-wide">
-              <div class="tradition-head">
-                <span class="tradition-author">John Gill</span>
-                <span class="tradition-badge">Reformed Baptist &middot; Hebraist</span>
-              </div>
-              <p class="tradition-work">Exposition of the Entire Bible</p>
-              <p class="tradition-note">Exhaustive verse-by-verse scholarship rich in rabbinic and covenantal context.</p>
-            </div>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- ===================================================================
-         PILLAR IV — SPACED-REPETITION MEMORIZATION
-         =================================================================== -->
-    <section class="section section-obsidian" id="memorize">
-      <div class="container">
-        <div class="section-header section-header-light reveal">
-          <p class="eyebrow eyebrow-gold">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            Pillar IV &middot; Hide the Word in Your Heart
-          </p>
-          <h2 class="section-title">
-            Spaced-Repetition<br />
-            <em>Memorization.</em>
-          </h2>
-          <p class="section-lead">
-            Move gently from first reading to effortless recall. Daily interleaved sessions
-            adapt to your memory and transition seamlessly into Freeplay—with strictly separate
-            mastery tracking for every language.
+        <div class="section-header">
+          <h2 id="languages-title">Two languages at once</h2>
+          <p>
+            Keep the Vulgate open beside the King James, Luther beside the Berean Standard Bible, or
+            any other two translations. There are three ways to set them.
           </p>
         </div>
 
-        <!-- Five Progressive Stages Pipeline -->
-        <div class="stages-track reveal" role="list" aria-label="Five progressive memorization stages">
-          <div class="stage-step" role="listitem">
-            <span class="stage-roman">I</span>
-            <h3 class="stage-name">Read</h3>
-            <p class="stage-desc">Absorb the passage in calm, unhurried book typography.</p>
+        <div class="parallel" id="parallel" data-mode="side">
+          <div class="mode-list" role="group" aria-label="How to set the two translations">
+            <button type="button" data-mode="side" aria-pressed="true">
+              <strong>Side by side</strong>
+              <span>Two columns, with each verse level with its translation.</span>
+            </button>
+            <button type="button" data-mode="verse" aria-pressed="false">
+              <strong>Verse by verse</strong>
+              <span>One column. Each verse is followed by the same verse in the second language.</span>
+            </button>
+            <button type="button" data-mode="tap" aria-pressed="false">
+              <strong>On tap</strong>
+              <span>Only the Latin shows. Tap a verse when you need the English.</span>
+            </button>
           </div>
-          <div class="stage-arrow" aria-hidden="true">&rarr;</div>
-          <div class="stage-step" role="listitem">
-            <span class="stage-roman">II</span>
-            <h3 class="stage-name">Cloze</h3>
-            <p class="stage-desc">Key words veil softly into blanks as recall begins.</p>
-          </div>
-          <div class="stage-arrow" aria-hidden="true">&rarr;</div>
-          <div class="stage-step" role="listitem">
-            <span class="stage-roman">III</span>
-            <h3 class="stage-name">Phrases</h3>
-            <p class="stage-desc">Assemble natural clause chips to internalize rhythm.</p>
-          </div>
-          <div class="stage-arrow" aria-hidden="true">&rarr;</div>
-          <div class="stage-step is-featured" role="listitem">
-            <span class="stage-roman">IV</span>
-            <h3 class="stage-name">First-Letter Recall</h3>
-            <p class="stage-desc">Type initial letters; words snap into place—Unicode-aware for DE &amp; LA.</p>
-          </div>
-          <div class="stage-arrow" aria-hidden="true">&rarr;</div>
-          <div class="stage-step" role="listitem">
-            <span class="stage-roman">V</span>
-            <h3 class="stage-name">Reference Quiz</h3>
-            <p class="stage-desc">Anchor chapter and verse permanently to the living text.</p>
+
+          <div class="specimen">
+            <p class="specimen-head"><span>John 1</span> <span>Clementine Vulgate, King James Version</span></p>
+            <ol class="pairs" id="pairs">
+              <li><p lang="la">In principio erat Verbum, et Verbum erat apud Deum, et Deus erat Verbum.</p><p class="second">In the beginning was the Word, and the Word was with God, and the Word was God.</p></li>
+              <li><p lang="la">Hoc erat in principio apud Deum.</p><p class="second">The same was in the beginning with God.</p></li>
+              <li><p lang="la">Omnia per ipsum facta sunt: et sine ipso factum est nihil, quod factum est.</p><p class="second">All things were made by him; and without him was not any thing made that was made.</p></li>
+              <li><p lang="la">In ipso vita erat, et vita erat lux hominum:</p><p class="second">In him was life; and the life was the light of men.</p></li>
+            </ol>
           </div>
         </div>
 
-        <!-- Multilingual Prayer & Daily Session Showcase -->
-        <div class="memorize-showcase reveal">
-          <div class="memorize-card">
-            <p class="eyebrow eyebrow-gold">Multilingual Prayer &amp; Verse Decks</p>
-            <h3 class="memorize-card-title">Distinct Mastery Per Language</h3>
-            <p class="memorize-card-desc">
-              Memorize classic prayers and beloved passages in English, German, and Latin
-              without ever mixing intervals or progress.
-            </p>
-            <div class="prayer-list">
-              <div class="prayer-item">
-                <div class="prayer-meta">
-                  <span class="lang-badge lang-badge-dark">EN</span>
-                  <div>
-                    <div class="prayer-name">The Lord&rsquo;s Prayer</div>
-                    <div class="prayer-incipit">&ldquo;Our Father which art in heaven, Hallowed be thy name&hellip;&rdquo;</div>
-                  </div>
-                </div>
-                <span class="stage-pill">Stage IV &middot; 1st Letters</span>
-              </div>
-
-              <div class="prayer-item">
-                <div class="prayer-meta">
-                  <span class="lang-badge lang-badge-dark">DE</span>
-                  <div>
-                    <div class="prayer-name">Vaterunser</div>
-                    <div class="prayer-incipit">&ldquo;Vater unser im Himmel! Dein Name werde geheiligt&hellip;&rdquo;</div>
-                  </div>
-                </div>
-                <span class="stage-pill">Stage III &middot; Phrases</span>
-              </div>
-
-              <div class="prayer-item">
-                <div class="prayer-meta">
-                  <span class="lang-badge lang-badge-dark">LA</span>
-                  <div>
-                    <div class="prayer-name">Pater Noster</div>
-                    <div class="prayer-incipit">&ldquo;Pater noster, qui es in caelis, sanctificetur nomen tuum&hellip;&rdquo;</div>
-                  </div>
-                </div>
-                <span class="stage-pill">Stage II &middot; Cloze</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="memorize-card memorize-card-session">
-            <p class="eyebrow eyebrow-gold">Daily Interleaved Rhythm</p>
-            <h3 class="memorize-card-title">Daily Queue &rarr; Freeplay</h3>
-            <p class="memorize-card-desc">
-              Each morning, Vesper interleaves due verses and prayers across stages so your mind
-              retrieves freshly rather than repeating by rote. Finish your daily goal, and the
-              session glides effortlessly into open Freeplay.
-            </p>
-            <div class="first-letter-demo" aria-label="First-letter recall preview">
-              <div class="demo-header">
-                <span class="demo-ref">Psalm 23:1 &middot; KJV</span>
-                <span class="demo-badge">First-Letter Recall</span>
-              </div>
-              <div class="demo-words">
-                <span class="word-revealed">The</span>
-                <span class="word-revealed">LORD</span>
-                <span class="word-revealed">is</span>
-                <span class="word-revealed">my</span>
-                <span class="word-active">s<span class="cursor-caret"></span>______</span>
-                <span class="word-masked">_</span>
-                <span class="word-masked">_____</span>
-                <span class="word-masked">___</span>
-                <span class="word-masked">____.</span>
-              </div>
-              <p class="demo-hint">Press the first letter of each word &mdash; punctuation auto-skips, accents honored.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================================================================
-         HERITAGE GALLERY — SCRIPTORIUM & SEA OF GALILEE (SEAMLESS OBSIDIAN)
-         =================================================================== -->
-    <section class="section section-obsidian section-seamless" id="heritage">
-      <div class="container">
-        <div class="section-header section-header-light reveal">
-          <p class="eyebrow eyebrow-gold">
-            <span class="eyebrow-diamond" aria-hidden="true">&#9670;</span>
-            Sacred Bookmaking Heritage
-          </p>
-          <h2 class="section-title">
-            From Abbey Scriptoria<br />
-            <em>to Native GPU Silicon.</em>
-          </h2>
-        </div>
-
-        <!-- Spread 2: St. Jerome Translating the Vulgate -->
-        <article class="heritage-spread heritage-spread-reverse reveal">
-          <figure class="seamless-plate">
-            <div class="plate-media">
-              <img
-                src="assets/scene-st-jerome.png"
-                alt="St. Jerome in his rubric cloak translating ancient scrolls into the Latin Vulgate by candlelight in Bethlehem with his lion at his feet"
-                loading="lazy"
-              />
-            </div>
-            <figcaption class="plate-caption">
-              <span class="plate-num">Plate II</span>
-              <span class="plate-title">St. Jerome Translating the Vulgate &mdash; Bethlehem, c. 382 AD</span>
-            </figcaption>
+        <div class="shot-pair shot-pair-apart">
+          <figure class="shot shot-desktop">
+            <img src="assets/shots/desktop-parallel.webp" width="1440" height="900" loading="lazy"
+              alt="Vesper on a computer with the Latin Vulgate and an English translation of the same chapter in two columns" />
           </figure>
+          <figure class="shot shot-phone">
+            <img src="assets/shots/phone-parallel.webp" width="780" height="1688" loading="lazy"
+              alt="Vesper on a phone showing a chapter in Latin and English" />
+          </figure>
+        </div>
+      </div>
+    </section>
 
-          <div class="spread-copy">
-            <p class="spread-kicker">II. Monastic Care, Native Rust Speed</p>
-            <h3 class="spread-heading">No Electron bloat. Pure native GPUI craft.</h3>
-            <p class="spread-body dropcap-gold">
-              Monastic scribes spent years perfecting a single codex—balancing ink density,
-              margin proportions, and rubrication so generations could read in peace. Centuries
-              later, early master printers brought that same devotion to movable type and fine bookmaking.
+    <!-- Memorize -->
+    <section class="section section-dark" id="memorize" aria-labelledby="memorize-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="memorize-title">Learn it by heart</h2>
+          <p>
+            Save any verse to your deck while you read, or add a prayer. Vesper works out when each
+            one is due and mixes them into a short daily session. When that is done, Freeplay lets
+            you practise whatever you like.
+          </p>
+        </div>
+
+        <figure class="shot shot-wide">
+          <img src="assets/shots/desktop-memorize.webp" width="1440" height="900" loading="lazy"
+            alt="The Memorize screen: a card with today&rsquo;s session, a Freeplay card, and a deck holding the Lord&rsquo;s Prayer, the Pater Noster and John 1:1" />
+        </figure>
+
+        <ol class="stages">
+          <li><h3>Read</h3><p>See the whole passage.</p></li>
+          <li><h3>Cloze</h3><p>A few words are blanked out.</p></li>
+          <li><h3>Cloze+</h3><p>Many words are blanked out.</p></li>
+          <li><h3>Phrases</h3><p>Put its phrases back in order.</p></li>
+          <li><h3>First letters</h3><p>Type the first letter of each word.</p></li>
+          <li><h3>Reference</h3><p>Say where it comes from.</p></li>
+        </ol>
+
+        <p class="section-foot">
+          An answer you know moves a passage on a stage and leaves it longer before the next review.
+          A miss moves it back. The Lord&rsquo;s Prayer, Apostles&rsquo; Creed, Nicene Creed, Glory
+          Be and Shepherd Psalm come ready to add in English, German and Latin, and each language
+          keeps its own progress.
+        </p>
+      </div>
+    </section>
+
+    <!-- Study -->
+    <section class="section section-vellum" id="study" aria-labelledby="study-title">
+      <div class="container">
+        <div class="study-top">
+          <div>
+            <h2 id="study-title">Study, when you want to</h2>
+            <p>
+              Select a verse to highlight it in one of five colours, write a note, bookmark it, open a
+              commentary on it, or send it to your memory deck. Your bookmarks and notes are listed
+              beside the books of the Bible.
             </p>
-            <p class="spread-body">
-              Vesper continues that lineage in native Rust and GPUI: instant launch, GPU-accelerated
-              text rendering, crisp 160&ndash;240ms ease-out transitions, and zero background CPU
-              once the page settles.
+            <h3>Translations</h3>
+            <p>
+              Vesper starts with the King James Version, the Berean Standard Bible, Luther 1912 and
+              the Clementine Vulgate. The rest of the catalogue, over 1,500 translations in more
+              than 1,000 languages, comes from the Free Use Bible API run by
+              <a href="https://bible.helloao.org/">HelloAO</a>.
+            </p>
+            <h3>What stays on your device</h3>
+            <p>
+              Any chapter you have opened can be read again without a connection. Notes, highlights
+              and progress are saved on the device you made them on. There is no account, and they
+              do not sync to your other devices.
+            </p>
+          </div>
+          <figure class="shot shot-phone">
+            <img src="assets/shots/phone-passages.webp" width="780" height="1688" loading="lazy"
+              alt="Choosing a passage in Vesper on a phone: the books of the Old Testament, with the chapters of Genesis open" />
+          </figure>
+        </div>
+
+        <div class="commentaries">
+          <h3>Commentaries, off until you turn them on</h3>
+          <p>
+            No commentary appears until you enable it. Each one comes with a note on who wrote it and
+            the tradition they wrote in, so you know whose reading you are being given.
+          </p>
+          <ul>
+            <li><strong>Matthew Henry</strong><span>Reformed, Puritan. 1706</span></li>
+            <li><strong>John Calvin</strong><span>Reformed, magisterial Reformation. 1550s</span></li>
+            <li><strong>John Gill</strong><span>Reformed Baptist, high Calvinist. 1746</span></li>
+            <li><strong>Adam Clarke</strong><span>Arminian, Wesleyan. 1832</span></li>
+            <li><strong>Jamieson, Fausset and Brown</strong><span>Reformed, classic evangelical. 1871</span></li>
+            <li><strong>Catena Aurea</strong><span>Thomas Aquinas on the Gospels. Catholic, patristic and medieval. 1260s</span></li>
+            <li><strong>Enduring Word</strong><span>David Guzik. Calvary Chapel, evangelical. Mac app only, because browsers cannot fetch it</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Plates -->
+    <section class="section section-dark" id="heritage" aria-labelledby="heritage-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="heritage-title">Where it comes from</h2>
+        </div>
+
+        <article class="spread spread-reverse">
+          <figure class="plate">
+            <img src="assets/scene-st-jerome.webp" srcset="assets/scene-st-jerome-800.webp 800w, assets/scene-st-jerome.webp 1344w" sizes="(max-width: 980px) 94vw, 640px"
+              width="1344" height="756" loading="lazy" alt="St. Jerome in a red cloak translating by candlelight, with a lion at his feet" />
+            <figcaption>St. Jerome at work on the Vulgate, Bethlehem</figcaption>
+          </figure>
+          <div class="spread-copy">
+            <h3>Jerome&rsquo;s Latin</h3>
+            <p>
+              <span class="sr-only">When</span><span aria-hidden="true"><span class="initial" data-motif="pomegranate"><b>W</b></span>hen</span>
+              Jerome was asked to revise the Latin Gospels in 382, he began a work that occupied him
+              for more than twenty years, most of them in Bethlehem. The Clementine Vulgate, which
+              descends from it, is one of the four translations Vesper starts with.
+            </p>
+            <p>
+              The initials follow the woodcut borders of Peter Treveris, who printed herbals in
+              Southwark in the 1520s. There are eight plants, and each letter gets the one that suits
+              its shape.
             </p>
           </div>
         </article>
 
-        <div class="ornament-divider ornament-divider-dark reveal" aria-hidden="true">
-          <svg class="divider-vine" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-          <img src="assets/logo.svg" alt="" class="divider-cross" width="24" height="24" />
-          <svg class="divider-vine divider-vine-right" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-        </div>
+        <img class="divider" src="assets/ornament-divider.webp" width="640" height="64" alt="" loading="lazy" />
 
-        <!-- Spread 3: Storm on Galilee -->
-        <article class="heritage-spread reveal">
-          <figure class="seamless-plate">
-            <div class="plate-media">
-              <img
-                src="assets/scene-storm-galilee.png"
-                alt="Christ calming the tempest on the Sea of Galilee as golden light breaks through dark storm clouds"
-                loading="lazy"
-              />
-            </div>
-            <figcaption class="plate-caption">
-              <span class="plate-num">Plate III</span>
-              <span class="plate-title">Peace, Be Still &mdash; Mark 4:39</span>
-            </figcaption>
+        <article class="spread">
+          <figure class="plate">
+            <img src="assets/scene-storm-galilee.webp" srcset="assets/scene-storm-galilee-800.webp 800w, assets/scene-storm-galilee.webp 1344w" sizes="(max-width: 980px) 94vw, 640px"
+              width="1344" height="756" loading="lazy" alt="Christ calming the storm on the Sea of Galilee as light breaks through the clouds" />
+            <figcaption>The storm on Galilee, Mark 4:39</figcaption>
           </figure>
-
           <div class="spread-copy">
-            <p class="spread-kicker">III. Stillness in the Evening Hour</p>
-            <h3 class="spread-heading">Named for Vespers—the quiet lamp-lighting hour.</h3>
-            <p class="spread-body dropcap-gold">
-              For centuries, <em>Vespers</em> has marked the evening office of light—when the noise
-              of the day subsides, lamps are lit, and the Psalms are sung. Whether you open Vesper
-              at dawn or at the close of day, it is built to be a harbor of stillness in a loud world.
+            <h3>Named for evening prayer</h3>
+            <p>
+              <span class="sr-only">Vespers</span><span aria-hidden="true"><span class="initial" data-motif="oak"><b>V</b></span>espers</span>
+              is the evening prayer of the Church, sung as the light goes and the lamps are lit. The
+              app takes its name from that hour, whatever time you open it.
             </p>
-            <blockquote class="scripture-quote">
-              &ldquo;And he arose, and rebuked the wind, and said unto the sea, Peace, be still.
-              And the wind ceased, and there was a great calm.&rdquo;
-              <cite>&mdash; Mark 4:39</cite>
+            <blockquote>
+              <p>And he arose, and rebuked the wind, and said unto the sea, Peace, be still. And the wind ceased, and there was a great calm.</p>
+              <cite>Mark 4:39</cite>
             </blockquote>
           </div>
         </article>
 
-        <div class="ornament-divider ornament-divider-dark reveal" aria-hidden="true">
-          <svg class="divider-vine" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-          <img src="assets/logo.svg" alt="" class="divider-cross" width="24" height="24" />
-          <svg class="divider-vine divider-vine-right" viewBox="0 0 220 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M2 9 C42 9 70 9 112 9 C142 9 162 3 184 5 C198 6 208 9 218 9" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-            <path d="M126 9 C144 9 156 15 174 13 C184 12 192 9 198 9" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.72"/>
-            <path d="M168 5 C173 1 180 1 184 5 C178 6 173 6 168 5 Z" fill="currentColor" fill-opacity="0.65"/>
-            <path d="M150 12 C156 16 163 16 168 13 C161 12 155 12 150 12 Z" fill="currentColor" fill-opacity="0.55"/>
-            <circle cx="208" cy="9" r="2" fill="currentColor"/>
-          </svg>
-        </div>
+        <img class="divider" src="assets/ornament-divider.webp" width="640" height="64" alt="" loading="lazy" />
 
-        <!-- Spread 4: King Baldwin IV of Jerusalem -->
-        <article class="heritage-spread heritage-spread-reverse reveal">
-          <figure class="seamless-plate">
-            <div class="plate-media">
-              <img
-                src="assets/scene-baldwin.png"
-                alt="King Baldwin IV of Jerusalem wearing his silver mask and an ivory surcoat bearing the Jerusalem Cross beneath golden twilight clouds"
-                loading="lazy"
-              />
-            </div>
-            <figcaption class="plate-caption">
-              <span class="plate-num">Plate IV</span>
-              <span class="plate-title">King Baldwin IV of Jerusalem &mdash; Montgisard, 1177 AD</span>
-            </figcaption>
+        <article class="spread spread-reverse">
+          <figure class="plate">
+            <img src="assets/scene-baldwin.webp" srcset="assets/scene-baldwin-800.webp 800w, assets/scene-baldwin.webp 1344w" sizes="(max-width: 980px) 94vw, 640px"
+              width="1344" height="756" loading="lazy" alt="King Baldwin IV of Jerusalem in a silver mask and an ivory surcoat bearing the Jerusalem cross" />
+            <figcaption>Baldwin IV of Jerusalem, Montgisard, 1177</figcaption>
           </figure>
-
           <div class="spread-copy">
-            <p class="spread-kicker">IV. Steadfastness Under the Jerusalem Cross</p>
-            <h3 class="spread-heading">Courage, discipline, and enduring devotion.</h3>
-            <p class="spread-body dropcap-gold">
-              Vesper bears the Jerusalem Cross—a historic emblem of the fivefold witness of the
-              Gospel carried to the four corners of the earth. Few figures embody quiet fortitude
-              beneath that banner like King Baldwin IV of Jerusalem, who governed with resolve
-              and faithfulness despite lifelong affliction.
-            </p>
-            <p class="spread-body">
-              Scripture is not merely admired from afar; it is forged into daily habit,
-              memorized in the heart, and carried with steadiness through every trial.
+            <h3>The Jerusalem cross</h3>
+            <p>
+              <span class="sr-only">Baldwin</span><span aria-hidden="true"><span class="initial" data-motif="acanthus"><b>B</b></span>aldwin</span>
+              IV became king of Jerusalem at thirteen, already ill with leprosy, and led his army at
+              Montgisard three years later. The cross on his surcoat here, one large and four small,
+              came to stand for his kingdom. Vesper wears it in plain red.
             </p>
           </div>
         </article>
       </div>
     </section>
+
+    <!-- Download -->
+    <section class="section section-vellum" id="download" aria-labelledby="download-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="download-title">Get Vesper</h2>
+          <p>It is the same app everywhere. Start in the browser, and install it later if you like.</p>
+        </div>
+
+        <div class="platforms" id="platforms">
+          <article class="platform" data-platform="web">
+            <h3>In your browser</h3>
+            <p>
+              Nothing to install. Once you have opened Vesper it also works offline, along with every
+              chapter you have already read.
+            </p>
+            <a href="../" class="btn btn-primary">Open Vesper</a>
+          </article>
+
+          <article class="platform" data-platform="ios">
+            <h3>iPhone and iPad</h3>
+            <ol>
+              <li><a href="../">Open Vesper</a> in Safari.</li>
+              <li>Tap <b>Share</b>.</li>
+              <li>Choose <b>Add to Home Screen</b>.</li>
+            </ol>
+            <p>It then opens full screen from its own icon.</p>
+          </article>
+
+          <article class="platform" data-platform="android">
+            <h3>Android</h3>
+            <ol>
+              <li><a href="../">Open Vesper</a> in Chrome.</li>
+              <li>Open the browser menu.</li>
+              <li>Choose <b>Install app</b>.</li>
+            </ol>
+            <p>It then opens like any other app.</p>
+          </article>
+
+          <article class="platform platform-mac" data-platform="mac">
+            <div>
+              <h3>Mac</h3>
+              <p>
+                A native app that updates itself, and the only version that can show the Enduring Word
+                commentary.
+              </p>
+              <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg" class="btn btn-primary">Download for Mac</a>
+              <p class="platform-more"><a href="https://github.com/ESAK9781/vesper/releases">All releases</a></p>
+            </div>
+            <div class="first-open">
+              <h4>Opening it the first time</h4>
+              <p>Vesper is not notarized by Apple, so macOS will stop it once. To allow it:</p>
+              <ol>
+                <li>Drag Vesper to your Applications folder and open it. Dismiss the warning.</li>
+                <li>Go to <b>System Settings</b>, then <b>Privacy &amp; Security</b>.</li>
+                <li>Scroll down to the message about Vesper and click <b>Open Anyway</b>.</li>
+              </ol>
+              <p>You only need to do this once.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <!-- ===================================================================
-       FOOTER & CLASSICAL MANUSCRIPT COLOPHON
-       =================================================================== -->
-  <footer class="colophon" id="colophon">
+  <footer class="colophon">
     <div class="container">
-      <div class="colophon-card reveal">
-        <div class="colophon-crest">
-          <img src="assets/logo.svg" alt="Vesper Jerusalem Cross emblem" class="colophon-logo" width="56" height="56" />
-        </div>
-        <p class="colophon-motto">Soli Deo Gloria</p>
-        <h2 class="colophon-title">Begin Reading with Vesper</h2>
-        <p class="colophon-desc">
-          Open-source, local-first, and built with Rust &amp; GPUI. Clone the repository and
-          build natively on your machine in seconds.
-        </p>
-
-        <div class="build-snippet" aria-label="Build from source command">
-          <code>cargo run --release</code>
-          <button type="button" class="copy-btn" id="copy-cmd-btn" aria-label="Copy cargo command">
-            Copy
-          </button>
-        </div>
-
-        <div class="colophon-actions">
-          <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
-            View on GitHub
-          </a>
-          <a href="#typography" class="btn btn-ghost">Return to Reader Preview</a>
-        </div>
-      </div>
-
-      <div class="ornament-divider ornament-divider-dark" aria-hidden="true">
-        <span class="divider-line"></span>
-        <span class="divider-diamond">&#9670;</span>
-        <span class="divider-line"></span>
-      </div>
-
-      <div class="colophon-fineprint">
-        <p class="colophon-note">
-          <strong>Colophon:</strong> Set in Cinzel, Cormorant Garamond, EB Garamond, and Inter.
-          Built natively with <strong>Rust &amp; GPUI</strong>. Public Domain Scripture editions
-          (KJV, WEB, Luther 1912, Clementine Vulgate) and classic commentaries are mirrored and
-          cached for enduring offline access; additional translations are fetched respectfully via HelloAO.
-        </p>
-        <p class="colophon-copyright">
-          Vesper &middot; Crafted with reverence &middot; <a href="#top">Back to Top &uarr;</a>
-        </p>
-      </div>
+      <img src="assets/logo.svg" alt="" width="52" height="52" loading="lazy" />
+      <p class="motto" lang="la">Soli Deo Gloria</p>
+      <ul class="colophon-links">
+        <li><a href="../">Open Vesper</a></li>
+        <li><a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.dmg">Download for Mac</a></li>
+        <li><a href="https://github.com/ESAK9781/vesper/releases">Releases</a></li>
+        <li><a href="https://github.com/ESAK9781/vesper">Source on GitHub</a></li>
+      </ul>
+      <p class="fineprint">
+        Set in EB Garamond, Cormorant Garamond, Cinzel and IBM Plex Sans. Written in Rust with GPUI.
+        <a href="#top">Back to top</a>
+      </p>
     </div>
   </footer>
 
-  <script src="script.js"></script>
+  <script src="initials.js" defer></script>
+  <script src="script.js" defer></script>
 </body>
 </html>
