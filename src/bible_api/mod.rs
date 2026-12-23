@@ -254,6 +254,35 @@ impl BibleSource {
         self.prepare_translation(translation_id).map(|(_, b)| b)
     }
 
+    /// Loads a chapter from local sources only (memory, disk cache, or bundled).
+    /// Never touches the network, so it is safe to call synchronously on the UI thread.
+    pub fn load_chapter_local(
+        &self,
+        translation_id: &str,
+        book_id: &str,
+        chapter: u16,
+    ) -> Option<Chapter> {
+        let book = helloao::normalize_book_id(book_id);
+        let key: ChapterKey = (translation_id.to_string(), book.clone(), chapter);
+        if let Some(c) = self.memo.lock().ok().and_then(|m| m.get(&key).cloned()) {
+            return Some(c);
+        }
+        let rel = helloao::chapter_path(translation_id, &book, chapter).ok()?;
+        let mut loaded = self
+            .cache
+            .as_ref()
+            .and_then(|c| c.read(&rel))
+            .and_then(|b| helloao::parse_chapter(&b).ok())
+            .or_else(|| bundled::bundled_chapter(translation_id, &book, chapter))?;
+        if loaded.book_id.is_empty() {
+            loaded.book_id = book;
+        }
+        if let Ok(mut memo) = self.memo.lock() {
+            memo.insert(key, loaded.clone());
+        }
+        Some(loaded)
+    }
+
     /// Loads a chapter (see module docs for lookup order). Blocking.
     pub fn load_chapter(&self, translation_id: &str, book_id: &str, chapter: u16) -> Result<Chapter> {
         self.load_chapter_with_origin(translation_id, book_id, chapter)
