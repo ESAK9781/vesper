@@ -464,7 +464,10 @@ impl PhraseOrderExercise {
     }
 
     pub fn tally(&self) -> Tally {
-        Tally::of(self.placed.iter().copied().filter(Option::is_some))
+        // Including the questions still to come.
+        let mut whole = self.clone();
+        whole.show_rest();
+        Tally::of(whole.placed.into_iter().filter(Option::is_some))
     }
 }
 
@@ -728,9 +731,12 @@ impl ReferenceQuizExercise {
 
         let question = if round % 2 == 0 {
             let mut pool: Vec<String> = Vec::new();
-            let mut same_kind: Vec<&&MemoryItem> =
-                others.iter().filter(|i| i.key.kind == target.key.kind).collect();
-            same_kind.sort_by_key(|i| (i.key.language != target.key.language, i.title.clone()));
+            // Another language would give itself away.
+            let mut same_kind: Vec<&&MemoryItem> = others
+                .iter()
+                .filter(|i| i.key.kind == target.key.kind && i.key.language == target.key.language)
+                .collect();
+            same_kind.sort_by_key(|i| i.title.clone());
             pool.extend(same_kind.iter().map(|i| i.title.clone()));
             match target.key.kind {
                 MemoryKind::Verse => {
@@ -763,7 +769,7 @@ impl ReferenceQuizExercise {
             let prompt = if target.subtitle.is_empty() {
                 target.title.clone()
             } else {
-                format!("{} ({})", target.title, target.subtitle)
+                format!("{} · {}", target.title, target.subtitle)
             };
             Self::build_question(
                 QuizDirection::ReferenceToOpening,
@@ -936,6 +942,7 @@ mod tests {
     fn phrase_order_counts_misplaced_phrases() {
         let mut ex = PhraseOrderExercise::new(JOHN_3_16);
         let n = ex.phrases.len();
+        assert_eq!(ex.tally(), Tally { right: 0, total: n - 1 });
         let pick = |ex: &PhraseOrderExercise, right: bool| {
             let next = ex.placed.len();
             ex.options().iter().position(|&i| (i == next) == right).unwrap()

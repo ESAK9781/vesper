@@ -999,6 +999,14 @@ mod tests {
             for (right, rating) in [(true, ReviewRating::Easy), (false, ReviewRating::Again)] {
                 let mut state = practising(&["glory-be::eng"]);
                 state.practice_select_stage(stage);
+                let shown = match &practice(&state).exercise {
+                    ActiveExercise::Cloze(_) => PracticeStage::Cloze,
+                    ActiveExercise::PhraseOrder(_) => PracticeStage::PhraseOrder,
+                    ActiveExercise::FirstLetter(_) => PracticeStage::FirstLetter,
+                    ActiveExercise::ReferenceQuiz(_) => PracticeStage::ReferenceQuiz,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(shown, stage);
                 answer_all(&mut state, right);
                 assert_eq!(practice(&state).session.reviewed[0].1, rating, "{stage:?}");
                 assert_eq!(practice(&state).result.as_ref().unwrap().tally.all_right(), right);

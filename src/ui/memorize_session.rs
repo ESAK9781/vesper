@@ -191,6 +191,7 @@ impl Follow {
                     && to.is_animating()
                 {
                     this.scroll.set_offset(point(offset.x, px(to.sample(window))));
+                    // The offset counts from the next frame on, the last one included.
                     window.request_animation_frame();
                 }
             },
@@ -473,7 +474,7 @@ fn render_piece(
             .relative()
             .text_color(TRANSPARENT)
             .child(text)
-            .child(line(theme.border))
+            .child(line(theme.text_muted.opacity(0.45)))
             .into_any_element(),
         Look::Current => {
             let slips = view.slips;
@@ -700,7 +701,7 @@ fn render_option(
                 .flex_1()
                 .min_w_0()
                 .when(!lines, |d| d.text_center())
-                .when(is_rtl(&option.label), |d| d.text_right())
+                .when(lines && is_rtl(&option.label), |d| d.text_right())
                 .child(option.label.clone()),
         )
         .when(option.verdict == Some(true), |d| d.child(icon(Icon::Check, 16.0, theme.success)))
