@@ -45,6 +45,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
+- A prayer in `data/prayers/library.txt` is copied from a public-domain source, never written from memory. Its id is stored in people's settings and decks, so it never changes. See `data/LICENSES.md`.
 - Copies of 0.1.0 still read `latest.json`. Its name and form have to stay.
 
 ## Releasing
