@@ -3,8 +3,8 @@ use crate::state::AppState;
 use crate::ui::BibleApp;
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
 
-/// Jerusalem Cross emblem — central Cross Potent (rubric crimson layer).
-const VESPER_JERUSALEM_MAIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+/// Jerusalem Cross emblem — full rubric crimson Cross Potent & four quadrant crosslets.
+const VESPER_JERUSALEM_CROSS_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <g fill="currentColor">
     <rect x="55" y="16" width="18" height="96" rx="1.5"/>
     <rect x="16" y="55" width="96" height="18" rx="1.5"/>
@@ -12,12 +12,6 @@ const VESPER_JERUSALEM_MAIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000
     <rect x="40" y="103" width="48" height="13" rx="2"/>
     <rect x="12" y="40" width="13" height="48" rx="2"/>
     <rect x="103" y="40" width="13" height="48" rx="2"/>
-  </g>
-</svg>"##;
-
-/// Jerusalem Cross emblem — four quadrant Greek crosslets (antique gold layer).
-const VESPER_JERUSALEM_CROSSLETS_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <g fill="currentColor">
     <rect x="29" y="19" width="8" height="28" rx="1"/>
     <rect x="19" y="29" width="28" height="8" rx="1"/>
     <rect x="91" y="19" width="8" height="28" rx="1"/>
@@ -328,23 +322,13 @@ fn render_brand_mark(theme: crate::theme::Theme) -> impl IntoElement {
                 .flex_shrink_0()
                 .child(
                     svg()
-                        .data(VESPER_JERUSALEM_MAIN_SVG)
+                        .data(VESPER_JERUSALEM_CROSS_SVG)
                         .absolute()
                         .top_0()
                         .left_0()
                         .w(px(22.0))
                         .h(px(22.0))
                         .text_color(theme.rubric),
-                )
-                .child(
-                    svg()
-                        .data(VESPER_JERUSALEM_CROSSLETS_SVG)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .text_color(theme.accent),
                 ),
         )
         .child(
