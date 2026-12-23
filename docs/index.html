@@ -32,7 +32,7 @@
 
   <header class="site-header" id="site-header">
     <div class="nav-inner">
-      <a href="#top" class="brand">
+      <a href="#top" class="brand" aria-label="Vesper">
         <img src="assets/logo.svg" alt="" width="30" height="30" />
         <span>Vesper</span>
       </a>
@@ -46,7 +46,7 @@
       </nav>
 
       <div class="nav-actions">
-        <a href="#download" class="btn btn-small btn-ghost nav-mac" data-download>Download</a>
+        <a href="#download" class="btn btn-small btn-ghost">Downloads</a>
         <a href="../" class="btn btn-small btn-primary">Open Vesper</a>
         <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
           <span></span><span></span>
@@ -60,8 +60,7 @@
       <a href="#vespers">Vespers</a>
       <a href="#memorize">Memorize</a>
       <a href="#study">Study</a>
-      <a href="#download">Get Vesper</a>
-      <a href="#download">Download</a>
+      <a href="#download">Downloads</a>
     </nav>
   </header>
 
@@ -87,10 +86,14 @@
             <a href="../" class="btn btn-primary">Open Vesper</a>
             <a href="#download" class="btn btn-ghost" data-download>Download</a>
           </div>
-          <p class="hero-note" id="hero-note">
-            Opens in your browser, with nothing to install and no account.
-            <a href="#download">Put it on your phone</a>
-          </p>
+          <nav class="hero-platforms" aria-label="Ways to get Vesper">
+            <a href="#get-android">Android</a>
+            <a href="#get-ios">iPhone and iPad</a>
+            <a href="#get-mac">Mac</a>
+            <a href="#get-windows">Windows</a>
+            <a href="#get-linux">Linux</a>
+          </nav>
+          <p class="hero-note">Or open it in your browser, with nothing to install and no account.</p>
         </div>
 
         <figure class="hero-icon">
@@ -452,7 +455,7 @@
         </div>
 
         <div class="platforms" id="platforms">
-          <article class="platform" data-platform="web">
+          <article class="platform" id="get-web" data-platform="web">
             <h3>In your browser</h3>
             <p>
               Nothing to install. Once you have opened Vesper it also works offline, along with the
@@ -461,7 +464,7 @@
             <a href="../" class="btn btn-primary">Open Vesper</a>
           </article>
 
-          <article class="platform" data-platform="ios">
+          <article class="platform" id="get-ios" data-platform="ios">
             <h3>iPhone and iPad</h3>
             <ol>
               <li><a href="../">Open Vesper</a> in Safari.</li>
@@ -471,17 +474,17 @@
             <p>It then opens full screen from its own icon.</p>
           </article>
 
-          <article class="platform" data-platform="android">
+          <article class="platform" id="get-android" data-platform="android">
             <h3>Android</h3>
-            <ol>
-              <li><a href="../">Open Vesper</a> in Chrome.</li>
-              <li>Open the browser menu.</li>
-              <li>Choose <b>Install app</b>.</li>
-            </ol>
-            <p>It then opens like any other app.</p>
+            <p>An app for your phone or tablet, with every translation and commentary. It tells you when there is a new version.</p>
+            <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper.apk" class="btn btn-primary">Download for Android</a>
+            <p class="platform-more">
+              It does not come from the Play Store, so Android asks once whether your browser may
+              install apps. Choose <b>Settings</b>, allow it, then go back and tap <b>Install</b>.
+            </p>
           </article>
 
-          <article class="platform platform-mac" data-platform="mac">
+          <article class="platform platform-mac" id="get-mac" data-platform="mac">
             <div>
               <h3>Mac</h3>
               <p>
@@ -502,7 +505,7 @@
             </div>
           </article>
 
-          <article class="platform platform-half" data-platform="windows">
+          <article class="platform platform-half" id="get-windows" data-platform="windows">
             <h3>Windows</h3>
             <p>
               A native app that updates itself. It installs for your account only and needs no
@@ -515,7 +518,7 @@
             </p>
           </article>
 
-          <article class="platform platform-half" data-platform="linux">
+          <article class="platform platform-half" id="get-linux" data-platform="linux">
             <h3>Linux</h3>
             <p>A single AppImage that updates itself, for Wayland and X11.</p>
             <a href="https://github.com/ESAK9781/vesper/releases/latest/download/Vesper-linux-x86_64.AppImage" class="btn btn-primary">Download for Linux</a>

@@ -215,18 +215,11 @@
   $('platforms').prepend(card);
 
   // Point the download buttons straight at the right file.
-  const file = platform === 'ios' || platform === 'android' ? null
-    : card.querySelector('a[href*="/releases/latest/download/"]');
+  const file = card.querySelector('a[href*="/releases/latest/download/"]');
   if (file) {
     document.querySelectorAll('[data-download]').forEach((link) => {
       link.href = file.href;
       link.textContent = file.textContent;
     });
-  }
-
-  if (platform === 'web') {
-    $('hero-note').lastElementChild.textContent = 'Other ways to get it';
-  } else if (platform === 'mac') {
-    $('hero-note').lastElementChild.textContent = 'How to open the Mac app the first time';
   }
 })();
