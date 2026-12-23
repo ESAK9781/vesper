@@ -84,7 +84,8 @@ pub fn mark(chapter: &mut Chapter) {
     let count = chapter.verses.iter().map(|v| v.number).max().unwrap_or(0);
     // Only a text that uses quotation marks says something by having none.
     // (Luther's has a stray one here and there.)
-    let quotes = chapter.verses.iter().filter(|v| v.text.contains(['“', '«', '„', '「'])).count() >= 3;
+    let quoting = chapter.verses.iter().filter(|v| v.text.contains(['“', '«', '„', '「'])).count();
+    let quotes = quoting >= 3 && quoting * 6 >= chapter.verses.len();
     let known = table().get(&(chapter.book_id.as_str(), chapter.number)).map_or(count, |t| t.verses);
     for verse in &mut chapter.verses {
         let (number, renumbered) = usual_number(&chapter.book_id, chapter.number, verse.number, count);
@@ -112,10 +113,10 @@ fn doubtful(book: &str, verse: (u16, u16)) -> bool {
 /// Whether direct speech, or more than a remark, can be told without quotation marks.
 fn introduced(text: &str, quotes: bool) -> bool {
     if quotes {
-        return text.contains(['“', '”', '«', '»', '„', '「', '‘', '"', '\'']);
+        return text.contains(['“', '”', '«', '»', '„', '「', '‘', '"', '\'', ':']);
     }
     text.contains([':', '·'])
-        || text.split(", ").skip(1).any(|part| part.starts_with(char::is_uppercase) && part.len() > 12)
+        || text.split(", ").skip(1).any(|part| part.starts_with(|c: char| c.is_uppercase() || c == '\'') && part.len() > 12)
         || text.len() > 80 && !text.contains("command")
 }
 
