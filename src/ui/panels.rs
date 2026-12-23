@@ -29,7 +29,7 @@ use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 use std::rc::Rc;
 
 impl BibleApp {
-    fn build_commentary_panel_view(&self, width_px: f32) -> CommentaryPanelView {
+    fn build_commentary_panel_view(&self, width_px: f32, phone: bool) -> CommentaryPanelView {
         let focused_reference = self.state.current.selected_range().map(|(s, e)| {
             let p = PassageRef::verse_range(
                 &self.state.current.book_id,
@@ -104,6 +104,7 @@ impl BibleApp {
 
         CommentaryPanelView {
             width_px,
+            phone,
             focused_reference,
             active_source_id: self
                 .state
@@ -127,7 +128,7 @@ impl BibleApp {
     pub fn render_commentary(&self, width: f32, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         let entity = cx.entity();
-        let view = self.build_commentary_panel_view(if layout.phone { layout.width } else { width });
+        let view = self.build_commentary_panel_view(if layout.phone { layout.width } else { width }, layout.phone);
         let e_close = entity.clone();
         let e_settings = entity.clone();
         let e_select = entity.clone();

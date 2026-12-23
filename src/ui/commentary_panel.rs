@@ -46,6 +46,8 @@ pub struct CommentaryCardView {
 pub struct CommentaryPanelView {
     /// Current animated width in pixels (`0.0` when closed, `360.0` when open).
     pub width_px: f32,
+    /// Fills a phone's screen, with buttons for a finger.
+    pub phone: bool,
     /// Focused verse reference badge (e.g., `"John 1:1"` or `"Romans 8:28–30"`).
     pub focused_reference: Option<String>,
     /// Currently active commentary source ID.
@@ -127,6 +129,7 @@ impl Default for CommentaryPanelView {
     fn default() -> Self {
         Self {
             width_px: 0.0,
+            phone: false,
             focused_reference: None,
             active_source_id: "guzik".into(),
             sources: Self::default_sources(),
@@ -194,6 +197,10 @@ pub fn render_commentary_panel(
         .border_l_1()
         .border_color(theme.border)
         .child(inner)
+}
+
+fn finger_sized<E: Styled>(button: E) -> E {
+    button.min_w(px(44.0)).h(px(44.0)).flex().items_center().justify_center()
 }
 
 fn render_panel_header(
@@ -303,6 +310,7 @@ fn render_panel_header(
                                 })
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .when(view.phone, finger_sized)
                                 .child(icon(Icon::Settings, 18.0, theme.text_secondary));
                             if let Some(cb) = on_toggle_settings {
                                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
@@ -323,6 +331,7 @@ fn render_panel_header(
                                 .text_color(theme.text_secondary)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(theme.bg_surface_hover))
+                                .when(view.phone, finger_sized)
                                 .child(icon(Icon::Close, 18.0, theme.text_secondary));
                             if let Some(cb) = on_close {
                                 btn = btn.on_click(move |_event, window, cx| cb(window, cx));
@@ -373,6 +382,7 @@ fn render_panel_header(
                                 theme.text_secondary
                             })
                             .cursor_pointer()
+                            .when(view.phone, finger_sized)
                             .when(!is_active, |d| {
                                 d.hover(move |s| s.bg(theme.bg_surface_hover))
                             })
@@ -886,22 +896,15 @@ fn render_commentary_card(
                 .w_full()
                 .min_w_0()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(card.source_label.clone()),
-                )
+                .flex_col()
+                .gap(px(4.0))
+                .text_xs()
+                .child(div().w_full().text_color(theme.text_muted).child(card.source_label.clone()))
                 .when_some(card.source_url_label.clone(), |d, link_label| {
                     d.child(
                         div()
-                            .text_xs()
+                            .w_full()
+                            .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.rubric)
                             .child(link_label),

@@ -9,12 +9,13 @@ use crate::theme::{ThemeMode, TypographySettings};
 use crate::ui::animation::AnimatedValue;
 use crate::ui::commentary_panel::{COMMENTARY_PANEL_OPEN_WIDTH, panel_width_animation};
 use crate::ui::kit::Layout;
+use crate::ui::pager::Tonight;
 use crate::ui::paintings::Backdrop;
 use crate::ui::reader::ReaderPage;
 use crate::ui::sheets::SearchState;
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
 use crate::ui::text_input::{InputEvent, TextInput};
-use crate::ui::vespers_view::DailyText;
+use crate::ui::vespers_view::{DailyText, Turn};
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
     ParentElement, Render, Styled, WeakEntity, Window, div, prelude::*, px,
@@ -25,6 +26,12 @@ use std::time::Duration;
 
 const MAX_PARALLELS: usize = 2;
 
+/// How the Read tab was left, to find it that way again after Vespers.
+struct ReadDesk {
+    page: ReaderPage,
+    commentary_open: bool,
+}
+
 pub struct BibleApp {
     pub state: AppState,
     focus_handle: FocusHandle,
@@ -32,6 +39,10 @@ pub struct BibleApp {
     commentary_anim: AnimatedValue,
     progress_anim: AnimatedValue,
     pub(super) page: ReaderPage,
+    /// Set together with `AppState::resume_passage`.
+    read_desk: Option<ReadDesk>,
+    /// The selected verse is to be scrolled to once its chapter is there.
+    pub(super) seek_verse: bool,
     /// Raised whenever another passage or set of translations is asked for, so
     /// that texts arriving late are not shown in the wrong place.
     load_turn: u64,
@@ -47,6 +58,11 @@ pub struct BibleApp {
     /// The translation list is choosing for the verse of the day.
     pub(super) picking_daily: bool,
     pub(super) backdrop: Option<Backdrop>,
+    pub(super) tonight: Tonight,
+    /// The last turn of a page within Vespers.
+    pub(super) turn: Turn,
+    /// How many parts of the office are filled in at the top.
+    pub(super) office_fill: AnimatedValue,
 }
 
 impl BibleApp {
@@ -79,6 +95,8 @@ impl BibleApp {
             state,
             focus_handle: cx.focus_handle(),
             page: ReaderPage::default(),
+            read_desk: None,
+            seek_verse: false,
             load_turn: 0,
             downloads: HashSet::new(),
             toast_turn: 0,
@@ -90,6 +108,9 @@ impl BibleApp {
             daily: None,
             picking_daily: false,
             backdrop: None,
+            tonight: Tonight::default(),
+            turn: Turn::default(),
+            office_fill: AnimatedValue::for_progress(0.0),
         };
         app.theme_inputs(cx);
         // So that the painting is there when Vespers opens.
@@ -165,9 +186,10 @@ impl BibleApp {
 
     pub fn select_tab(&mut self, tab: AppTab, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(window, cx);
-        if self.state.office_place.is_some() {
-            self.leave_office(cx);
+        if self.state.within_vespers() {
+            self.back_to_tonight(cx);
         }
+        self.turn.settle();
         self.state.active_tab = tab;
         cx.notify();
     }
@@ -232,32 +254,82 @@ impl BibleApp {
 
     /// Opens a passage the reader asked for.
     pub fn go_to(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
-        if self.state.office_place.take().is_some() {
-            self.state.active_practice = None;
-            self.state.resume_passage = None;
-        }
+        let detour = self.end_detour().is_some();
         self.state.active_tab = AppTab::Read;
         self.open_passage(passage, cx);
+        if detour && self.state.commentary_open {
+            self.refresh_commentary_if_needed(cx);
+        }
         self.save_prefs();
+    }
+
+    /// Lends the reader to Vespers. The Read tab keeps its place, on the page
+    /// as well as in the book.
+    pub(super) fn start_detour(&mut self) {
+        if self.state.resume_passage.is_some() {
+            return;
+        }
+        self.state.resume_passage = Some(self.state.current.clone());
+        self.state.select_verse(None, false);
+        self.read_desk = Some(ReadDesk {
+            page: std::mem::take(&mut self.page),
+            commentary_open: self.state.commentary_open,
+        });
+        self.put_commentary(false);
+    }
+
+    /// Clears away what Vespers had open and returns the Read tab's passage,
+    /// which the caller opens unless there is another to go to.
+    fn end_detour(&mut self) -> Option<PassageRef> {
+        self.state.daily_chapter = false;
+        self.seek_verse = false;
+        if self.state.office_place.take().is_some() {
+            self.state.active_practice = None;
+        }
+        if let Some(desk) = self.read_desk.take() {
+            self.page = desk.page;
+            self.put_commentary(desk.commentary_open);
+        }
+        self.state.resume_passage.take()
+    }
+
+    /// Returns to tonight's page, and the reader to where it was before.
+    pub fn back_to_tonight(&mut self, cx: &mut Context<Self>) {
+        if let Some(passage) = self.end_detour() {
+            if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
+                self.load_passage(cx);
+            } else if self.state.commentary_open {
+                self.refresh_commentary_if_needed(cx);
+            }
+        }
+        self.turn.back();
+        cx.notify();
     }
 
     pub(super) fn open_passage(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
         if self.state.navigate_to(passage) || self.state.current_chapter_data.is_none() {
             self.load_passage(cx);
-        } else if let Some(index) = self.state.current.verse.and_then(|n| {
-            let chapter = self.state.current_chapter()?;
-            chapter.verses.iter().position(|v| v.number == n)
-        }) {
+        } else if let Some(index) = self.selected_index() {
             self.scroll_to_verse(index);
         }
         cx.notify();
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let number = self.state.current.verse?;
+        self.state.current_chapter()?.verses.iter().position(|v| v.number == number)
     }
 
     pub fn turn_chapter(&mut self, step: i32, cx: &mut Context<Self>) {
         if self.state.office_place.is_some() {
             return;
         }
-        if let Some(passage) = self.state.neighbour(step) {
+        let Some(passage) = self.state.neighbour(step) else {
+            return;
+        };
+        if self.state.daily_chapter {
+            self.open_passage(passage, cx);
+        } else {
             self.go_to(passage, cx);
         }
     }
@@ -523,6 +595,12 @@ impl BibleApp {
         cx.notify();
     }
 
+    /// Opens or closes the commentary along with the page, without sliding.
+    pub(super) fn put_commentary(&mut self, open: bool) {
+        self.state.commentary_open = open;
+        self.commentary_anim.snap(if open { COMMENTARY_PANEL_OPEN_WIDTH } else { 0.0 });
+    }
+
     pub fn open_commentary_for_selection(&mut self, cx: &mut Context<Self>) {
         if !self.state.commentary_open {
             self.toggle_commentary_panel(cx);
@@ -616,10 +694,14 @@ impl BibleApp {
                 self.focus_page(window, cx);
             } else if self.state.prayer_picker_open {
                 self.state.prayer_picker_open = false;
-            } else if self.state.current.verse.is_some() {
+            } else if self.state.current.verse.is_some() && self.chapter_on_screen() {
                 self.state.select_verse(None, false);
-            } else if self.state.office_place.is_some() {
-                self.leave_office(cx);
+            } else if self.state.within_vespers() {
+                if self.state.commentary_open {
+                    self.toggle_commentary_panel(cx);
+                } else {
+                    self.back_to_tonight(cx);
+                }
             }
             cx.notify();
             return;
@@ -635,13 +717,53 @@ impl BibleApp {
             cx.notify();
             return;
         }
-        if self.state.active_tab == AppTab::Read {
+        if self.state.active_tab == AppTab::Read || self.state.daily_chapter {
             match key {
                 "left" => self.turn_chapter(-1, cx),
                 "right" => self.turn_chapter(1, cx),
                 _ => {}
             }
+        } else if self.state.active_tab == AppTab::Vespers && !self.state.within_vespers() {
+            self.tonight_key(event, cx);
         }
+    }
+
+    /// Whether a chapter is being read, in the Read tab or in Vespers.
+    pub(super) fn chapter_on_screen(&self) -> bool {
+        match self.state.active_tab {
+            AppTab::Read => true,
+            AppTab::Vespers => self.state.daily_chapter || self.office_is_reading(),
+            AppTab::Memorize => false,
+        }
+    }
+
+    /// The chapter with everything that belongs to it: actions on a verse, and
+    /// on a wide screen the commentary beside it.
+    pub(super) fn render_chapter(&mut self, layout: Layout, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let commentary = if layout.phone { 0.0 } else { self.commentary_anim.current() };
+        let reader = self.render_reader(layout, width - commentary, cx);
+        // The page has been laid out by now, but not yet drawn.
+        if self.seek_verse && let Some(index) = self.selected_index() {
+            self.seek_verse = false;
+            self.scroll_to_verse(index);
+        }
+        let page = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .child(reader)
+            .children(self.render_thumb_buttons(layout, cx))
+            .children(self.render_verse_card(layout, cx));
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .child(page)
+            .when(!layout.phone, |d| d.child(self.render_commentary(commentary, layout, cx)))
+            .into_any_element()
     }
 }
 
@@ -767,7 +889,7 @@ impl Render for BibleApp {
         let layout = Layout::of(window);
         let theme = self.state.theme;
         let sidebar_width = if layout.phone { 0.0 } else { self.sidebar_anim.sample(window) };
-        let commentary_width = if layout.phone { 0.0 } else { self.commentary_anim.sample(window) };
+        self.commentary_anim.sample(window);
         let target = self
             .state
             .active_practice
@@ -776,47 +898,34 @@ impl Render for BibleApp {
         self.progress_anim.set_target(target);
         self.progress_anim.sample(window);
 
-        let in_office = self.state.office_place.is_some();
+        let within_vespers = self.state.within_vespers();
         let practising = self.state.active_practice.is_some();
         let body: AnyElement = match self.state.active_tab {
             AppTab::Vespers => self.render_vespers(layout, window, cx),
             AppTab::Memorize => self.render_memorize(layout, cx),
             AppTab::Read => {
-                let width = layout.width - sidebar_width - commentary_width;
-                let reader = self.render_reader(layout, width, cx);
-                let page = div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .child(reader)
-                    .children(self.render_thumb_buttons(layout, cx))
-                    .children(self.render_verse_card(layout, cx));
+                let chapter = self.render_chapter(layout, layout.width - sidebar_width, cx);
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .flex()
                     .when(!layout.phone, |d| d.child(render_sidebar(&self.state, sidebar_width, cx)))
-                    .child(page)
-                    .when(!layout.phone, |d| {
-                        d.child(self.render_commentary(commentary_width, layout, cx))
-                    })
+                    .child(chapter)
                     .into_any_element()
             }
         };
 
-        let show_header = !in_office && !(layout.phone && practising);
-        let show_tabs = layout.phone && !in_office && !practising && !self.state.note_editor_open;
+        let show_header = !within_vespers && !(layout.phone && practising);
+        let show_tabs = layout.phone && !within_vespers && !practising && !self.state.note_editor_open;
         let commentary_page = (layout.phone
             && self.state.commentary_open
-            && self.state.active_tab != AppTab::Memorize)
+            && self.chapter_on_screen())
             .then(|| self.render_commentary(layout.width, layout, cx));
         let overlay = self.render_overlay(layout, window, cx);
         let toast = self.state.toast_message.clone();
         // With the tab bar hidden, content must clear the keyboard by itself.
-        let keyboard = if show_tabs || in_office { px(0.0) } else { layout.insets.bottom };
+        let keyboard = if show_tabs || within_vespers { px(0.0) } else { layout.insets.bottom };
 
         div()
             .id("bible-app-root")
@@ -829,7 +938,7 @@ impl Render for BibleApp {
             .bg(theme.bg_app)
             .text_color(theme.text_primary)
             .when(show_header, |d| d.child(self.render_header(layout, cx)))
-            .when(layout.phone && practising && !in_office, |d| d.pt(layout.insets.top))
+            .when(layout.phone && practising && !within_vespers, |d| d.pt(layout.insets.top))
             .child(
                 div()
                     .flex_1()

@@ -332,6 +332,9 @@ pub struct Step {
 pub struct Office {
     pub date: NaiveDate,
     pub steps: Vec<Step>,
+    /// The chapter or prayer reached in the first part still to do.
+    #[serde(default)]
+    pub page: usize,
     #[serde(default)]
     pub finished: bool,
 }
@@ -339,6 +342,11 @@ pub struct Office {
 impl Step {
     pub fn minutes(&self) -> u32 {
         to_minutes(self.seconds)
+    }
+
+    /// Passages to review in a memory part.
+    pub fn reviews(&self) -> u32 {
+        self.seconds / SECONDS_PER_REVIEW
     }
 }
 
@@ -494,6 +502,7 @@ impl Vespers {
         Office {
             date,
             steps,
+            page: 0,
             finished: false,
         }
     }
@@ -553,6 +562,7 @@ impl Vespers {
         };
         if !step.done {
             step.done = true;
+            today.page = 0;
             match step.part {
                 Part::Psalm => self.psalm_position = (self.psalm_position + 1) % 150,
                 Part::Reading => {
@@ -717,6 +727,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_unfinished_office_remembers_its_page() {
+        let mut v = Vespers::default();
+        v.prepare(day(1), 0);
+        v.complete_step(0);
+        v.today.as_mut().unwrap().page = 1;
+        let mut later = Vespers::from_json(&serde_json::to_string(&v).unwrap()).unwrap();
+        let today = later.prepare(day(1), 0);
+        assert_eq!((today.next_step(), today.page), (Some(1), 1));
+        later.complete_step(1);
+        assert_eq!(later.today.unwrap().page, 0);
     }
 
     #[test]

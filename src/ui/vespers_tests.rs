@@ -1,0 +1,309 @@
+//! Vespers used as a reader would, in a window that is never shown.
+
+use crate::commentary::{ChapterCommentary, CommentarySection};
+use crate::models::{AppTab, PassageRef};
+use crate::state::OfficePlace;
+use crate::ui::BibleApp;
+use crate::ui::pager::{GLIDE, Page};
+use crate::vespers::{Part, Vespers};
+use gpui::{
+    Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualTestContext, point, px, size,
+};
+use std::time::Duration;
+
+const DESKTOP: (f32, f32) = (1280.0, 820.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+struct Reader<'a> {
+    app: Entity<BibleApp>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl<'a> Reader<'a> {
+    /// Reading Romans 8, with a fresh office of every part but memory.
+    fn new(cx: &'a mut TestAppContext, (width, height): (f32, f32)) -> Self {
+        let (app, cx) = cx.add_window_view(BibleApp::new);
+        cx.simulate_resize(size(px(width), px(height)));
+        app.update(cx, |app, cx| {
+            app.state.vespers = Vespers::default();
+            app.state.vespers.prepare(super::vespers_view::today(), 0);
+            app.go_to(PassageRef::chapter("ROM", 8), cx);
+        });
+        let mut reader = Self { app, cx };
+        reader.draw();
+        reader
+    }
+
+    fn draw(&mut self) {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.refresh();
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Lets the pages come to rest.
+    fn rest(&mut self) {
+        self.draw();
+        std::thread::sleep(GLIDE + Duration::from_millis(30));
+        self.draw();
+    }
+
+    fn act(&mut self, act: impl FnOnce(&mut BibleApp, &mut gpui::Window, &mut gpui::Context<BibleApp>)) {
+        self.app.update_in(self.cx, act);
+        self.draw();
+    }
+
+    fn see<R>(&mut self, look: impl FnOnce(&BibleApp) -> R) -> R {
+        self.app.read_with(self.cx, |app, _| look(app))
+    }
+
+    fn vespers(&mut self) {
+        self.act(|app, window, cx| app.select_tab(AppTab::Vespers, window, cx));
+    }
+
+    fn begin(&mut self) {
+        self.act(|app, _, cx| app.begin_office(cx));
+    }
+
+    fn advance(&mut self) {
+        self.act(|app, _, cx| app.advance_office(cx));
+    }
+
+    fn part(&mut self) -> Option<Part> {
+        self.see(|app| {
+            let place = app.state.office_place?;
+            Some(app.state.vespers.today.as_ref()?.steps[place.step].part)
+        })
+    }
+
+    /// The place in the Bible, and the one kept for the next start.
+    fn places(&mut self) -> (PassageRef, PassageRef) {
+        self.see(|app| (app.state.current.clone(), app.state.prefs().passage.unwrap()))
+    }
+
+    fn scroll(&mut self, dy: f32, touch_phase: TouchPhase, source: ScrollSource) {
+        self.cx.simulate_event(ScrollEvent {
+            position: point(px(200.0), px(200.0)),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+            modifiers: Modifiers::default(),
+            touch_phase,
+            source,
+        });
+    }
+
+    /// A flick on a trackpad with the momentum that follows it.
+    fn flick(&mut self, direction: f32) {
+        self.scroll(0.0, TouchPhase::Started, ScrollSource::Pointer);
+        for speed in [3.0, 12.0, 30.0] {
+            self.scroll(direction * speed, TouchPhase::Moved, ScrollSource::Pointer);
+        }
+        self.scroll(0.0, TouchPhase::Ended, ScrollSource::Pointer);
+        for i in 0..40 {
+            self.scroll(direction * 30.0 * 0.9_f32.powi(i), TouchPhase::Moved, ScrollSource::Pointer);
+        }
+    }
+
+    fn page(&mut self) -> Page {
+        self.see(|app| app.tonight.pager.page())
+    }
+}
+
+fn romans() -> PassageRef {
+    PassageRef::chapter("ROM", 8)
+}
+
+#[gpui::test]
+fn a_flick_glides_to_the_schedule_and_back(cx: &mut TestAppContext) {
+    for screen in [DESKTOP, PHONE] {
+        let mut reader = Reader::new(cx, screen);
+        reader.vespers();
+        reader.flick(-1.0);
+        assert_eq!(reader.page(), Page::Schedule);
+        reader.rest();
+        assert_eq!(reader.see(|app| app.tonight.glide.current()), 1.0);
+        assert!(reader.see(|app| app.tonight.at_top()));
+        reader.flick(1.0);
+        reader.rest();
+        assert_eq!(reader.page(), Page::Verse);
+        assert_eq!(reader.see(|app| app.tonight.glide.current()), 0.0);
+        assert!(!reader.see(|app| app.tonight.glide.is_animating()));
+    }
+}
+
+#[gpui::test]
+fn a_long_schedule_scrolls_before_it_goes_back(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, (900.0, 330.0));
+    reader.vespers();
+    reader.flick(-1.0);
+    reader.rest();
+    reader.flick(-1.0);
+    assert!(!reader.see(|app| app.tonight.at_top()));
+    reader.flick(1.0);
+    reader.flick(1.0);
+    assert_eq!(reader.page(), Page::Verse);
+}
+
+#[gpui::test]
+fn a_finger_and_the_keyboard_turn_the_page_too(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, PHONE);
+    reader.vespers();
+    reader.scroll(-10.0, TouchPhase::Started, ScrollSource::Touch);
+    reader.scroll(-6.0, TouchPhase::Moved, ScrollSource::Touch);
+    reader.scroll(0.0, TouchPhase::Ended, ScrollSource::Touch);
+    assert_eq!(reader.page(), Page::Schedule);
+    reader.rest();
+
+    reader.act(|app, window, cx| app.focus_page(window, cx));
+    for (keys, page) in [
+        ("up", Page::Verse),
+        ("space", Page::Schedule),
+        ("shift-space", Page::Verse),
+        ("down", Page::Schedule),
+    ] {
+        reader.cx.simulate_keystrokes(keys);
+        reader.rest();
+        assert_eq!(reader.page(), page, "after {keys}");
+    }
+}
+
+#[gpui::test]
+fn the_office_leaves_the_read_tab_where_it_was(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.act(|app, _, _| app.scroll_to_verse(20));
+    let top = reader.see(|app| app.page.top());
+    assert!(top.item_ix > 0);
+
+    reader.vespers();
+    reader.begin();
+    assert_eq!(reader.part(), Some(Part::OpeningPrayer), "the verse has been read");
+    reader.advance();
+    assert_eq!(reader.part(), Some(Part::Psalm));
+    let (current, kept) = reader.places();
+    assert_eq!((current.book_id.as_str(), kept), ("PSA", romans()));
+
+    // Straight to the Read tab, from the middle of the psalm.
+    reader.act(|app, window, cx| app.select_tab(AppTab::Read, window, cx));
+    assert_eq!(reader.places(), (romans(), romans()));
+    assert_eq!(reader.see(|app| app.page.top()), top);
+
+    // And back again, at the same step, until the end.
+    reader.vespers();
+    reader.begin();
+    assert_eq!(reader.part(), Some(Part::Psalm));
+    for _ in 0..10 {
+        reader.advance();
+    }
+    assert_eq!(reader.part(), None);
+    assert!(reader.see(|app| app.state.vespers.today.as_ref().unwrap().finished));
+    assert_eq!(reader.places(), (romans(), romans()));
+    reader.begin();
+    assert_eq!(reader.part(), None, "nothing is left to begin");
+}
+
+#[gpui::test]
+fn an_office_is_taken_up_at_the_same_page(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, PHONE);
+    reader.act(|app, _, _| {
+        app.state.vespers.settings.toggle_prayer("lords-prayer", "lat");
+        app.state.vespers.rearrange(super::vespers_view::today(), 0);
+    });
+    reader.vespers();
+    reader.begin();
+    assert_eq!(reader.see(|app| app.state.office_place), Some(OfficePlace { step: 1, page: 0 }));
+    reader.advance();
+    let latin = Some(OfficePlace { step: 1, page: 1 });
+    assert_eq!(reader.see(|app| app.state.office_place), latin);
+    reader.act(|app, _, cx| app.back_to_tonight(cx));
+    reader.begin();
+    assert_eq!(reader.see(|app| app.state.office_place), latin);
+}
+
+#[gpui::test]
+fn the_chapter_of_the_day_opens_within_vespers(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    reader.act(|app, _, cx| app.open_daily_chapter(cx));
+    let daily = reader.see(|app| app.daily.as_ref().unwrap().reference.clone());
+    assert_eq!(reader.places(), (daily.clone(), romans()));
+    assert_eq!(reader.see(|app| app.state.active_tab), AppTab::Vespers);
+
+    // Leafing on stays in Vespers as well.
+    reader.act(|app, _, cx| app.turn_chapter(1, cx));
+    let (current, kept) = reader.places();
+    assert_ne!((&current.book_id, current.chapter), (&daily.book_id, daily.chapter));
+    assert_eq!(kept, romans());
+
+    reader.act(|app, _, cx| app.back_to_tonight(cx));
+    assert!(!reader.see(|app| app.state.within_vespers()));
+    assert_eq!(reader.places(), (romans(), romans()));
+
+    // From the chapter one can go straight on, and still nothing is lost.
+    reader.act(|app, _, cx| app.open_daily_chapter(cx));
+    reader.begin();
+    assert_eq!(reader.part(), Some(Part::OpeningPrayer));
+    reader.act(|app, window, cx| app.select_tab(AppTab::Read, window, cx));
+    assert_eq!(reader.places(), (romans(), romans()));
+}
+
+#[gpui::test]
+fn a_passage_asked_for_becomes_the_new_place(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    reader.begin();
+    let john = PassageRef::chapter("JHN", 3);
+    let wanted = john.clone();
+    reader.act(|app, _, cx| app.go_to(wanted, cx));
+    assert_eq!(reader.places(), (john.clone(), john));
+    assert_eq!(reader.see(|app| app.state.active_tab), AppTab::Read);
+    assert_eq!(reader.part(), None);
+}
+
+#[gpui::test]
+fn commentary_accompanies_the_readings_of_the_office(cx: &mut TestAppContext) {
+    for screen in [DESKTOP, PHONE] {
+        let mut reader = Reader::new(cx, screen);
+        let shown = |app: &BibleApp| app.state.commentary_open;
+        reader.vespers();
+        reader.begin();
+        reader.advance();
+        reader.act(|app, _, cx| app.tap_verse(2, false, cx));
+        reader.act(|app, _, cx| app.open_commentary_for_selection(cx));
+        assert!(reader.see(shown));
+        assert!(reader.see(|app| app.chapter_on_screen()));
+
+        // The next chapter does not show what was said about the last one.
+        reader.act(|app, _, _| {
+            app.state.loaded_commentary = Some(ChapterCommentary {
+                source_id: "test".into(),
+                source_name: "Test".into(),
+                book_id: "PSA".into(),
+                chapter: 1,
+                sections: Vec::<CommentarySection>::new(),
+                attribution: String::new(),
+                source_url: None,
+            });
+        });
+        reader.advance();
+        assert_eq!(reader.part(), Some(Part::Reading));
+        assert!(reader.see(|app| app.state.loaded_commentary.is_none()));
+        assert!(reader.see(shown), "still open beside the reading");
+
+        while reader.part() == Some(Part::Reading) {
+            reader.advance();
+        }
+        assert_eq!(reader.part(), Some(Part::Prayer));
+        assert!(!reader.see(shown), "a prayer has none");
+    }
+
+    // The Read tab's own panel is as it was left.
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.act(|app, _, cx| app.toggle_commentary_panel(cx));
+    reader.vespers();
+    reader.begin();
+    assert!(!reader.see(|app| app.state.commentary_open));
+    reader.act(|app, window, cx| app.select_tab(AppTab::Read, window, cx));
+    assert!(reader.see(|app| app.state.commentary_open));
+}

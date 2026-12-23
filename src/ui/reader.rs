@@ -71,6 +71,13 @@ impl Default for ReaderPage {
     }
 }
 
+#[cfg(test)]
+impl ReaderPage {
+    pub(super) fn top(&self) -> ListOffset {
+        self.list.logical_scroll_top()
+    }
+}
+
 /// The parallel mode in force: the reader's choice, or what suits the screen.
 pub fn parallel_mode(state: &AppState, layout: Layout) -> ParallelMode {
     state.parallel_mode.unwrap_or(if layout.phone {
@@ -830,7 +837,7 @@ fn to_roman(mut n: u16) -> String {
 
 /// Ends the glide after a swipe. While it runs, the next tap would only stop it
 /// instead of reaching the new page.
-fn stop_glide(window: &mut Window, cx: &mut App) {
+pub(super) fn stop_glide(window: &mut Window, cx: &mut App) {
     for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
         let touch = TouchEvent {
             id: TouchId(u64::MAX),
