@@ -20,6 +20,7 @@ pub mod bundled;
 pub mod cache;
 pub mod catalog;
 pub mod helloao;
+pub mod red_letters;
 pub mod search;
 
 use std::collections::{HashMap, HashSet};

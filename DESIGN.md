@@ -35,6 +35,11 @@ line by line, a drop cap three lines deep, words of Jesus in red. Verse
 numerals are joined to the first word by a no-break space, so none is left at the
 end of a line. `reader.rs` lays the chapter out in a virtualised list.
 
+The words of Jesus are red in the same verses of every translation, whether or not
+its publisher marked any. `data/red_letters.txt` lists where he speaks;
+`bible_api/red_letters.rs` finds the exact beginning and end in each text. Others
+quoting him stay black.
+
 A page that is left stays on screen until the next one has been fetched, then
 gives way to it. Every reading style also applies to translations side by side:
 verse by verse where numbers stand in the margin, otherwise paragraph by

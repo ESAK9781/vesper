@@ -581,14 +581,16 @@ fn parse_chapter_value(
         })
         .unwrap_or_default();
 
+    let mut chapter = Chapter {
+        book_id: book_id.to_string(),
+        book_name: book_name.to_string(),
+        number,
+        subtitle,
+        verses,
+    };
+    super::red_letters::mark(&mut chapter);
     Ok(ParsedChapter {
-        chapter: Chapter {
-            book_id: book_id.to_string(),
-            book_name: book_name.to_string(),
-            number,
-            subtitle,
-            verses,
-        },
+        chapter,
         headings,
         footnotes,
     })

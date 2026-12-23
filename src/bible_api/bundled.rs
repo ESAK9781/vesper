@@ -50,7 +50,11 @@ pub fn bundled_library() -> &'static [BundledTranslation] {
     static LIB: OnceLock<Vec<BundledTranslation>> = OnceLock::new();
     LIB.get_or_init(|| {
         serde_json::from_str::<StarterFile>(STARTER_JSON)
-            .map(|f| f.translations)
+            .map(|mut f| {
+                let chapters = f.translations.iter_mut().flat_map(|t| &mut t.chapters);
+                chapters.for_each(super::red_letters::mark);
+                f.translations
+            })
             .unwrap_or_else(|e| {
                 debug_assert!(false, "bundled starter.json is invalid: {e}");
                 Vec::new()
