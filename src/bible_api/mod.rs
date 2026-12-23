@@ -639,29 +639,56 @@ impl BibleSource {
     }
 }
 
-/// Lower-cases and strips common Latin diacritics / ligatures so that
-/// `"caelis"` matches `"cælis"` and `"daß"` matches `"dass"`.
+/// Reduces text to what people type when they search: lower case, without
+/// accents, ligatures, Hebrew points or Arabic vowel signs. `"caelis"` matches
+/// `"cælis"`, `"λογος"` matches `"λόγος"` and `"אור"` matches `"אוֹר"`.
 pub fn fold(s: &str) -> String {
+    use unicode_normalization::char::decompose_canonical;
+
     let mut out = String::with_capacity(s.len());
-    for c in s.chars().flat_map(char::to_lowercase) {
-        match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => out.push('a'),
-            'è' | 'é' | 'ê' | 'ë' | 'ē' => out.push('e'),
-            'ì' | 'í' | 'î' | 'ï' | 'ī' => out.push('i'),
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' => out.push('o'),
-            'ù' | 'ú' | 'û' | 'ü' | 'ū' => out.push('u'),
-            'ý' | 'ÿ' => out.push('y'),
-            'ç' => out.push('c'),
-            'ñ' => out.push('n'),
-            'æ' => out.push_str("ae"),
-            'œ' => out.push_str("oe"),
-            'ß' => out.push_str("ss"),
-            '’' | '‘' => out.push('\''),
-            '“' | '”' => out.push('"'),
-            _ => out.push(c),
+    for c in s.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
+        for c in c.to_lowercase() {
+            match c {
+                'æ' => out.push_str("ae"),
+                'œ' => out.push_str("oe"),
+                'ß' => out.push_str("ss"),
+                'ς' => out.push('σ'),
+                'ٱ' => out.push('ا'),
+                '’' | '‘' => out.push('\''),
+                '“' | '”' => out.push('"'),
+                // The Hebrew hyphen joins what a reader types as two words.
+                '\u{05be}' => out.push(' '),
+                _ => decompose_canonical(c, |part| {
+                    if !is_pointing(part) {
+                        out.push(part);
+                    }
+                }),
+            }
         }
     }
     out
+}
+
+/// Accents and vowel points that readers leave out. Not every combining mark
+/// is one: in Hindi or Thai they are letters.
+fn is_pointing(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x0300..=0x036F
+            | 0x0591..=0x05BD
+            | 0x05BF..=0x05C2
+            | 0x05C4..=0x05C5
+            | 0x05C7
+            | 0x0610..=0x061A
+            | 0x0640
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06ED
+    )
 }
 
 /// A [`BibleRepository`] backed by [`BibleSource`]: dynamic HelloAO data with
@@ -973,6 +1000,10 @@ mod tests {
     #[test]
     fn fold_normalizes() {
         assert_eq!(fold("Cælis DAẞ Œuvre Müller"), "caelis dass oeuvre muller");
+        assert_eq!(fold("Ἐν ἀρχῇ ἦν ὁ λόγος"), "εν αρχη ην ο λογοσ");
+        assert_eq!(fold("יְהִ֣י א֑וֹר עַל־פְּנֵ֣י"), "יהי אור על פני");
+        assert_eq!(fold("فِي ٱلْبَدْءِ"), "في البدء");
+        assert_eq!(fold("परमेश्वर"), "परमेश्वर");
     }
 
     /// Live smoke test against bible.helloao.org.
