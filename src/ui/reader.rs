@@ -2,7 +2,7 @@ use crate::models::{Chapter, LanguageCode, PassageRef, Verse};
 use crate::state::AppState;
 use crate::theme::{ReaderFont, ReadingStyle, Theme, ThemeMode};
 use crate::ui::BibleApp;
-use crate::ui::ornaments::drop_cap_ornaments;
+use crate::ui::ornaments::{drop_cap_ornaments, render_foliate_divider};
 use crate::ui::study_panels::{VerseActionBarProps, format_passage_ref, render_verse_action_bar};
 use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg};
 use std::rc::Rc;
@@ -446,9 +446,9 @@ fn render_chapter_masthead(
                 .child(
                     div()
                         .font_family(font)
-                        .text_size(px(9.0))
+                        .text_xs()
                         .text_color(theme.accent)
-                        .child("◆"),
+                        .child("❦"),
                 )
                 .child(
                     div()
@@ -468,20 +468,13 @@ fn render_chapter_masthead(
                 .child(format!("{} {}", chapter.book_name, chapter.number)),
         )
         .child(
-            // Subtle manuscript hairline rule with centered gold diamond finial
+            // Authentic gold-leaf foliate horizontal divider from the Vesper collection
             div()
                 .mt(px(4.0))
                 .flex()
                 .items_center()
-                .gap(px(10.0))
-                .child(div().w(px(42.0)).h(px(1.0)).bg(theme.border))
-                .child(
-                    div()
-                        .text_size(px(8.0))
-                        .text_color(theme.rubric)
-                        .child("◆"),
-                )
-                .child(div().w(px(42.0)).h(px(1.0)).bg(theme.border)),
+                .justify_center()
+                .child(render_foliate_divider(290.0)),
         )
         .child(
             div()
@@ -945,15 +938,8 @@ fn render_chapter_colophon(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .child(div().w(px(54.0)).h(px(1.0)).bg(theme.border))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.accent)
-                        .child("◆"),
-                )
-                .child(div().w(px(54.0)).h(px(1.0)).bg(theme.border)),
+                .justify_center()
+                .child(render_foliate_divider(250.0)),
         )
         .child(
             div()

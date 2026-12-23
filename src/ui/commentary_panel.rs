@@ -750,10 +750,23 @@ fn render_offline_or_empty_state(
         .gap(px(8.0))
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child(title),
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.accent)
+                        .child("❦"),
+                )
+                .child(
+                    div()
+                        .font_family("Iowan Old Style")
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(title),
+                ),
         )
         .child(
             div()

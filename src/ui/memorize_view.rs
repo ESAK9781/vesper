@@ -1,4 +1,5 @@
 use crate::theme::{Theme, ThemeMode};
+use crate::ui::ornaments::{render_corner_rinceaux, render_foliate_divider};
 use gpui::{
     App, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px, relative, rgb,
@@ -325,8 +326,17 @@ pub fn render_memorize_dashboard(
                         .px(px(28.0))
                         .flex()
                         .flex_col()
-                        .gap(px(24.0))
+                        .gap(px(20.0))
                         .child(render_top_cards(view, theme, callbacks))
+                        .child(
+                            div()
+                                .w_full()
+                                .py(px(2.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(render_foliate_divider(300.0)),
+                        )
                         .child(render_deck_section(view, &filtered_items, theme, callbacks)),
                 ),
         )
@@ -405,10 +415,12 @@ fn render_daily_hero_card(
     };
 
     div()
+        .relative()
+        .overflow_hidden()
         .flex_1()
         .min_w(px(360.0))
-        .p(px(22.0))
-        .rounded(px(12.0))
+        .p(px(24.0))
+        .rounded(px(10.0))
         .bg(theme.bg_surface)
         .border_1()
         .border_color(theme.border)
@@ -416,6 +428,14 @@ fn render_daily_hero_card(
         .flex_col()
         .justify_between()
         .gap(px(16.0))
+        .child(
+            div()
+                .absolute()
+                .top(px(4.0))
+                .left(px(4.0))
+                .opacity(0.65)
+                .child(render_corner_rinceaux(54.0)),
+        )
         .child(
             div()
                 .flex()
@@ -452,6 +472,7 @@ fn render_daily_hero_card(
                 )
                 .child(
                     div()
+                        .font_family("Iowan Old Style")
                         .text_2xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)

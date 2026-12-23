@@ -49,6 +49,7 @@ pub struct BibleApp {
 
 impl BibleApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        crate::ui::ornaments::init_png_ornaments(cx.svg_renderer());
         let state = AppState::new();
         let sidebar_anim = AnimatedValue::for_panel(if state.sidebar_open {
             SIDEBAR_OPEN_WIDTH
