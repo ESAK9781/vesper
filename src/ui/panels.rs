@@ -2,11 +2,11 @@
 
 use crate::commentary::CommentaryManager;
 use crate::memorize::{
-    FreeplayFilter, SessionMode, builtin_prayers,
-    stages::{ClozeSegment, QuizDirection, TokenKind},
+    ActiveSession, FreeplayFilter, MemoryItem, SessionMode, builtin_prayers,
+    stages::{QuizDirection, Token, TokenKind, tokenize},
 };
-use crate::models::{LanguageCode, PassageRef};
-use crate::state::{ActiveExercise, learning_to_practice_stage};
+use crate::models::{AppTab, LanguageCode, PassageRef};
+use crate::state::{ActiveExercise, DAILY_ITEMS, learning_to_practice_stage};
 use crate::ui::BibleApp;
 use crate::ui::commentary_panel::{
     CommentaryCardView, CommentaryPanelCallbacks, CommentaryPanelView, CommentarySourceItem,
@@ -14,10 +14,8 @@ use crate::ui::commentary_panel::{
 };
 use crate::ui::kit::Layout;
 use crate::ui::memorize_session::{
-    ClozeStageView, ClozeTokenView, FirstLetterStageView, FirstLetterWordView,
-    MemorizeSessionCallbacks, MemorizeSessionView, PhraseChipView, PhraseOrderStageView,
-    PracticeMode, QuizChoiceView, RatingPromptView, ReadStageView, ReferenceQuizStageView,
-    SessionCompleteView, SessionContentView, render_memorize_session,
+    ExerciseView, Look, MemorizeSessionView, OnPractice, OptionView, PracticeAction, PracticeStage,
+    ResultView, SessionContentView, Tray, Unit, render_memorize_session,
 };
 use crate::ui::memorize_view::{
     DeckCardView, MemorizeDashboardCallbacks, MemorizeDashboardView, PrayerCatalogItemView,
@@ -27,6 +25,26 @@ use crate::ui::study_panels::format_passage_ref;
 use chrono::Utc;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 use std::rc::Rc;
+use std::time::Duration;
+
+/// Joins tokens that belong together on a line and gives each its look.
+fn units(tokens: &[Token], look: impl Fn(usize) -> Look) -> Vec<Unit> {
+    let mut out: Vec<Unit> = vec![Vec::new()];
+    for (i, token) in tokens.iter().enumerate() {
+        if token.kind == TokenKind::Space {
+            out.push(Vec::new());
+        } else if let Some(unit) = out.last_mut() {
+            unit.push((token.text.clone(), look(i)));
+        }
+    }
+    out.retain(|unit| !unit.is_empty());
+    out
+}
+
+/// A word or phrase without the punctuation at its end.
+fn bare(text: &str) -> &str {
+    text.trim_end_matches(|c: char| c.is_ascii_punctuation() || "—–…”’".contains(c))
+}
 
 impl BibleApp {
     fn build_commentary_panel_view(&self, width_px: f32) -> CommentaryPanelView {
@@ -216,7 +234,11 @@ impl BibleApp {
     fn build_memorize_dashboard_view(&self, layout: Layout) -> MemorizeDashboardView {
         let now = Utc::now();
         let deck = &self.state.memorize_data.deck;
-        let daily_due_count = deck.due_count(now);
+        // What today's session will hold, past items included.
+        let daily_due_count = match deck.due_count(now) {
+            0 => 0,
+            _ => self.state.review_count(DAILY_ITEMS),
+        };
         let overall_mastery = deck.overall_retention();
 
         let deck_items = deck
@@ -266,359 +288,283 @@ impl BibleApp {
         }
     }
 
-    fn build_memorize_session_view(&self, progress: f32, layout: Layout) -> Option<MemorizeSessionView> {
+    fn build_memorize_session_view(&self, layout: Layout) -> Option<MemorizeSessionView> {
         let practice = self.state.active_practice.as_ref()?;
-        let (done, total_opt) = practice.session.progress();
-        let mode = match practice.session.mode {
-            SessionMode::DailyInterleaved => PracticeMode::DailyInterleaved {
-                current_index: (done + 1).min(total_opt.unwrap_or(1).max(1)),
-                total_items: total_opt.unwrap_or(1).max(1),
-            },
-            SessionMode::Freeplay => PracticeMode::Freeplay,
+        let item = practice.item.as_ref().and_then(|k| self.state.memorize_data.deck.get(k));
+        let settled = practice.result.is_some();
+        let (done, total) = practice.session.progress();
+        let place = match (&practice.exercise, total) {
+            (ActiveExercise::Complete { .. }, _) => String::new(),
+            // Once answered, the session itself is already one further.
+            (_, Some(total)) => format!("{} of {total}", done + usize::from(!settled)),
+            (_, None) => "Free practice".into(),
         };
+        let missed = practice.missed.as_ref().map(|answer| format!("It was “{}”", bare(answer)));
+        let caption = item.map(|i| match i.subtitle.as_str() {
+            "" => i.title.clone(),
+            subtitle => format!("{} · {subtitle}", i.title),
+        });
+        let hint_for = |exercise: &ActiveExercise| match exercise {
+            ActiveExercise::Read => "Read it slowly, then try it from memory",
+            ActiveExercise::Cloze(_) => "Which word is missing?",
+            ActiveExercise::PhraseOrder(_) => "What comes next?",
+            ActiveExercise::FirstLetter(_) if practice.slips > 0 => "Not quite. Try once more.",
+            ActiveExercise::FirstLetter(_) if layout.phone => "Tap the first letter of each word",
+            ActiveExercise::FirstLetter(_) => "Type the first letter of each word",
+            ActiveExercise::ReferenceQuiz(ex) => match ex.question.direction {
+                QuizDirection::TextToReference => "Where is this from?",
+                QuizDirection::ReferenceToOpening => "How does it begin?",
+            },
+            ActiveExercise::Complete { .. } => "",
+        };
+        let mut title = item.map_or(String::new(), |i| i.title.clone());
+        let mut view = ExerciseView {
+            passage: Vec::new(),
+            caption,
+            hint: hint_for(&practice.exercise).into(),
+            missed,
+            counter: None,
+            tray: Tray::Next,
+            help: Some(("Show me", PracticeAction::ShowRest)),
+        };
+        let option = |label: &str, verdict| OptionView { label: label.to_string(), verdict };
 
-        let current_item = practice
-            .session
-            .current()
-            .and_then(|k| self.state.memorize_data.deck.get(k));
-
-        let item_title = current_item
-            .map(|i| i.title.clone())
-            .unwrap_or_else(|| "Session".into());
-        let language_badge = current_item
-            .map(|i| i.key.language.badge())
-            .unwrap_or_else(|| "EN".into());
-
-        let content = match &practice.exercise {
+        match &practice.exercise {
             ActiveExercise::Read => {
-                let item = current_item?;
-                SessionContentView::Read(ReadStageView {
-                    text: item.text.clone(),
-                    reference_or_source: item.title.clone(),
-                    translation_label: (!item.subtitle.is_empty()).then(|| item.subtitle.clone()),
-                })
+                view.passage = units(&tokenize(&item?.text), |_| Look::Plain);
+                view.help = None;
             }
             ActiveExercise::Cloze(ex) => {
-                let mut tokens = Vec::new();
-                for (i, seg) in ex.segments().into_iter().enumerate() {
-                    match seg {
-                        ClozeSegment::Text(t) => tokens.push(ClozeTokenView {
-                            index: i,
-                            text: t,
-                            is_blank: false,
-                            is_revealed: true,
-                            is_correct: None,
-                        }),
-                        ClozeSegment::Blank {
-                            blank_index,
-                            shown,
-                            len,
-                        } => {
-                            let blank = &ex.blanks[blank_index];
-                            tokens.push(ClozeTokenView {
-                                index: blank_index,
-                                text: shown.unwrap_or_else(|| "_".repeat(len.max(3))),
-                                is_blank: true,
-                                is_revealed: blank.is_resolved(),
-                                is_correct: blank.correct,
-                            });
-                        }
+                let current = ex.current();
+                view.passage = units(&ex.tokens, |token| {
+                    match ex.blanks.iter().position(|b| b.token_index == token) {
+                        None => Look::Plain,
+                        Some(blank) => match ex.blanks[blank].known {
+                            Some(true) => Look::Right,
+                            Some(false) => Look::Missed,
+                            None if current == Some(blank) => Look::Current,
+                            None => Look::Hidden,
+                        },
                     }
+                });
+                if let Some(blank) = current {
+                    view.counter = Some(format!("{} of {}", blank + 1, ex.blanks.len()));
+                    view.tray = Tray::Options {
+                        options: ex.blanks[blank].options.iter().map(|o| option(o, None)).collect(),
+                        lines: false,
+                        step: blank,
+                    };
                 }
-                let revealed_count = ex.blanks.iter().filter(|b| b.is_resolved()).count();
-                SessionContentView::Cloze(ClozeStageView {
-                    tokens,
-                    revealed_count,
-                    total_blanks: ex.blanks.len(),
-                    all_revealed: ex.is_complete(),
-                })
             }
             ActiveExercise::PhraseOrder(ex) => {
-                let assembled_phrases = ex
-                    .selected
-                    .iter()
-                    .map(|&idx| PhraseChipView {
-                        id: idx,
-                        text: ex.phrases[idx].clone(),
-                        is_placed: true,
-                    })
-                    .collect();
-                let available_phrases = ex
-                    .chips()
-                    .into_iter()
-                    .map(|(idx, text, used)| PhraseChipView {
-                        id: idx,
-                        text: text.to_string(),
-                        is_placed: used,
-                    })
-                    .collect();
-                let is_complete = ex.is_complete();
-                let is_correct = is_complete.then(|| {
-                    ex.selected
-                        .iter()
-                        .enumerate()
-                        .all(|(pos, &i)| ex.phrases[i] == ex.phrases[pos])
-                });
-                SessionContentView::PhraseOrder(PhraseOrderStageView {
-                    assembled_phrases,
-                    available_phrases,
-                    is_complete,
-                    is_correct,
-                })
+                let placed = ex.placed.len();
+                for (i, phrase) in ex.phrases.iter().enumerate().take(placed + 1) {
+                    let look = match ex.placed.get(i) {
+                        Some(Some(false)) => Look::Missed,
+                        Some(_) => Look::Settled,
+                        // Of unknown length, so as not to help.
+                        None => {
+                            view.passage.push(vec![("\u{2003}".repeat(4), Look::Current)]);
+                            break;
+                        }
+                    };
+                    // One piece for each word, so that long phrases can wrap.
+                    let words = phrase.split_whitespace();
+                    view.passage.extend(words.map(|w| vec![(w.to_string(), look)]));
+                }
+                if !ex.is_complete() {
+                    view.counter = Some(format!("{} of {}", placed + 1, ex.phrases.len()));
+                    view.tray = Tray::Options {
+                        options: ex.options().iter().map(|&i| option(&ex.phrases[i], None)).collect(),
+                        lines: true,
+                        step: placed,
+                    };
+                }
             }
             ActiveExercise::FirstLetter(ex) => {
-                let mut words = Vec::new();
-                let mut pending_leading = String::new();
-                let mut word_idx = 0;
-
-                for seg in ex.segments() {
-                    match seg.kind {
-                        TokenKind::Word => {
-                            words.push(FirstLetterWordView {
-                                index: word_idx,
-                                word: seg.text,
-                                leading_punct: std::mem::take(&mut pending_leading),
-                                trailing_punct: String::new(),
-                                is_revealed: seg.revealed,
-                                is_current: seg.is_current,
-                                was_peeked: false,
-                            });
-                            word_idx += 1;
-                        }
-                        TokenKind::Punct => {
-                            if let Some(last) = words.last_mut() {
-                                last.trailing_punct.push_str(&seg.text);
-                            } else {
-                                pending_leading.push_str(&seg.text);
-                            }
-                        }
-                        TokenKind::Space => {}
+                view.passage = units(&ex.tokens, |token| {
+                    match ex.word_indices.binary_search(&token) {
+                        Err(_) => Look::Plain,
+                        Ok(word) => match ex.known.get(word) {
+                            Some(true) => Look::Settled,
+                            Some(false) => Look::Missed,
+                            None if word == ex.known.len() => Look::Current,
+                            None => Look::Hidden,
+                        },
                     }
-                }
-
-                SessionContentView::FirstLetter(FirstLetterStageView {
-                    words,
-                    accuracy_pct: ex.accuracy() * 100.0,
-                    mistakes: ex.mistakes as usize,
-                    last_input_error: practice.last_input_error,
-                    is_complete: ex.is_complete(),
-                })
+                });
+                let keys = ex.keys();
+                let always = keys.iter().flatten().any(|c| !c.is_ascii());
+                view.tray = Tray::Letters { keys, always };
+                view.help = Some(("Show the word", PracticeAction::Peek));
             }
             ActiveExercise::ReferenceQuiz(ex) => {
-                let q = ex.current_question().or_else(|| ex.questions.last())?;
-                let prompt_label = match q.direction {
-                    QuizDirection::TextToReference => "Which passage or prayer is this?".into(),
-                    QuizDirection::ReferenceToOpening => "How does this passage begin?".into(),
+                let question = &ex.question;
+                view.passage = units(&tokenize(&question.prompt), |_| Look::Plain);
+                view.caption = None;
+                if question.direction == QuizDirection::TextToReference && !settled {
+                    title.clear();
+                }
+                let verdict = |i| {
+                    if !settled {
+                        None
+                    } else if i == question.correct_index {
+                        Some(true)
+                    } else {
+                        (question.answered == Some(i)).then_some(false)
+                    }
                 };
-                let choices = q
-                    .choices
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, label)| QuizChoiceView {
-                        index: idx,
-                        label: label.clone(),
-                        is_selected: q.answered == Some(idx),
-                        is_correct: idx == q.correct_index,
-                    })
-                    .collect();
-                SessionContentView::ReferenceQuiz(ReferenceQuizStageView {
-                    prompt_label,
-                    prompt_text: q.prompt.clone(),
-                    choices,
-                    answered: q.answered.is_some(),
-                    selected_is_correct: q.answered.map(|a| a == q.correct_index),
-                })
+                view.tray = Tray::Options {
+                    options: (question.choices.iter().enumerate())
+                        .filter(|(i, _)| !settled || verdict(*i).is_some())
+                        .map(|(i, choice)| option(choice, verdict(i)))
+                        .collect(),
+                    lines: true,
+                    step: 0,
+                };
             }
-            ActiveExercise::Rating {
-                previous_mastery, ..
-            } => SessionContentView::Rating(RatingPromptView {
-                item_title: item_title.clone(),
-                language_badge: language_badge.clone(),
-                previous_mastery: *previous_mastery,
-                new_mastery: (*previous_mastery + 0.12).min(1.0),
-                interval_hints: [
-                    "< 10m".into(),
-                    "1d".into(),
-                    "3d".into(),
-                    "6d".into(),
-                ],
-            }),
-            ActiveExercise::Complete {
-                was_daily,
-                items_reviewed,
-                avg_accuracy_pct,
-                mastery_delta_pct,
-                streak_days,
-            } => SessionContentView::Complete(SessionCompleteView {
-                was_daily_session: *was_daily,
-                items_reviewed: *items_reviewed,
-                average_accuracy_pct: *avg_accuracy_pct,
-                mastery_delta_pct: *mastery_delta_pct,
-                streak_days: *streak_days,
-            }),
+            ActiveExercise::Complete { .. } => title.clear(),
+        }
+
+        let content = match practice.exercise {
+            ActiveExercise::Complete { was_daily, items_reviewed, right_pct, streak_days } => {
+                SessionContentView::Complete { was_daily, items: items_reviewed, right_pct, streak_days }
+            }
+            _ => {
+                let result = practice.result.as_ref().map(|r| ResultView {
+                    all_right: r.tally.all_right(),
+                    title: match (r.tally.all_right(), r.tally.total) {
+                        (true, _) => "All right".into(),
+                        (false, 1) => "Not quite".into(),
+                        (false, total) => format!("{} of {total} right", r.tally.right),
+                    },
+                    detail: self.comes_back(item, &practice.session),
+                });
+                SessionContentView::Exercise(view, result)
+            }
         };
 
         Some(MemorizeSessionView {
-            phone: layout.phone,
+            layout,
             embedded: self.state.office_place.is_some(),
-            mode,
-            progress,
-            item_title,
-            language_badge,
-            active_stage: learning_to_practice_stage(practice.stage),
-            completed_stages: practice.completed_stages.clone(),
+            place,
+            progress: self.session_progress(),
+            language_badge: if title.is_empty() {
+                String::new()
+            } else {
+                item.map_or(String::new(), |i| i.key.language.badge())
+            },
+            title,
+            stage: learning_to_practice_stage(practice.stage),
+            reached: item.map_or(PracticeStage::Read, |i| {
+                learning_to_practice_stage(i.review.current_stage)
+            }),
             content,
+            turn: practice.turn,
+            slips: practice.slips,
+            follow: practice.follow.clone(),
         })
     }
 
+    /// When an item just practised is asked for again.
+    fn comes_back(&self, item: Option<&MemoryItem>, session: &ActiveSession) -> String {
+        let Some(item) = item else {
+            return String::new();
+        };
+        if session.mode == SessionMode::DailyInterleaved
+            && session.queue[session.position..].contains(&item.key)
+        {
+            return "It comes back in a moment".into();
+        }
+        match (item.review.due_at - Utc::now()).num_hours() {
+            ..20 => "It comes back later today".into(),
+            20..36 => "It comes back tomorrow".into(),
+            hours => format!("It comes back in {} days", (hours + 12) / 24),
+        }
+    }
+
+    /// Whether the practice screen is the one in front.
+    fn practice_on_screen(&self) -> bool {
+        self.state.active_practice.is_some()
+            && match self.state.active_tab {
+                AppTab::Memorize => true,
+                AppTab::Vespers => self.state.office_place.is_some(),
+                AppTab::Read => false,
+            }
+    }
+
+    /// Letters and numbers answer, Return goes on. Returns whether the key was used.
+    pub(super) fn practice_key(
+        &mut self,
+        key: &str,
+        typed: Option<char>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.practice_on_screen() {
+            return false;
+        }
+        let letters = (self.state.active_practice.as_ref())
+            .is_some_and(|p| p.result.is_none() && matches!(p.exercise, ActiveExercise::FirstLetter(_)));
+        let action = match (key, typed) {
+            ("enter" | "space", _) => PracticeAction::Next,
+            (_, Some(letter)) if letters => PracticeAction::Letter(letter),
+            (_, Some(digit @ '1'..='9')) => PracticeAction::Choose(digit as usize - '1' as usize),
+            _ => return false,
+        };
+        self.practice_act(action, cx);
+        true
+    }
+
+    pub fn practice_act(&mut self, action: PracticeAction, cx: &mut Context<Self>) {
+        /// How long an all-right answer is shown before moving on by itself.
+        const MOMENT: Duration = Duration::from_millis(1000);
+
+        let state = &mut self.state;
+        match action {
+            PracticeAction::Exit => state.active_practice = None,
+            PracticeAction::Stage(stage) => state.practice_select_stage(stage),
+            PracticeAction::Choose(option) => {
+                state.practice_choose(option);
+            }
+            PracticeAction::Letter(letter) => {
+                state.practice_letter(letter);
+            }
+            PracticeAction::Peek => state.practice_peek(),
+            PracticeAction::ShowRest => state.practice_show_rest(),
+            PracticeAction::KeepGoing => state.start_freeplay_session(FreeplayFilter::all()),
+            PracticeAction::Next => {
+                state.practice_next();
+                self.after_practice(cx);
+            }
+        }
+        cx.notify();
+
+        let waiting = |app: &Self| {
+            let practice = app.state.active_practice.as_ref()?;
+            practice.result.as_ref()?.tally.all_right().then_some(practice.turn)
+        };
+        if let Some(turn) = waiting(self) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(MOMENT).await;
+                let _ = this.update(cx, |app, cx| {
+                    if waiting(app) == Some(turn) {
+                        app.practice_act(PracticeAction::Next, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
     pub fn render_practice(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
-        let entity = cx.entity();
-        let progress = self.session_progress();
-        let Some(view) = self.build_memorize_session_view(progress, layout) else {
+        let Some(view) = self.build_memorize_session_view(layout) else {
             return div().into_any_element();
         };
-        let e_exit = entity.clone();
-        let e_stage = entity.clone();
-        let e_next = entity.clone();
-        let e_cloze = entity.clone();
-        let e_reveal = entity.clone();
-        let e_phrase = entity.clone();
-        let e_undo = entity.clone();
-        let e_reset = entity.clone();
-        let e_peek = entity.clone();
-        let e_quiz = entity.clone();
-        let e_rate = entity.clone();
-        let e_freeplay = entity.clone();
-        let e_dash = entity.clone();
-        let e_letter = entity.clone();
-
-        let cbs = MemorizeSessionCallbacks {
-            on_exit: Some(Rc::new(move |_w, cx| {
-                e_exit.update(cx, |app, cx| {
-                    app.state.active_practice = None;
-                    cx.notify();
-                });
-            })),
-            on_select_stage: Some(Rc::new(move |st, _w, cx| {
-                e_stage.update(cx, |app, cx| {
-                    app.state.practice_select_stage(st);
-                    cx.notify();
-                });
-            })),
-            on_next_stage: Some(Rc::new(move |_w, cx| {
-                e_next.update(cx, |app, cx| {
-                    app.state.practice_advance_stage_or_rate();
-                    cx.notify();
-                });
-            })),
-            on_cloze_click_blank: Some(Rc::new(move |idx, _w, cx| {
-                e_cloze.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::Cloze(ex) = &mut p.exercise
-                    {
-                        ex.reveal(idx);
-                        cx.notify();
-                    }
-                });
-            })),
-            on_cloze_reveal_all: Some(Rc::new(move |_w, cx| {
-                e_reveal.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::Cloze(ex) = &mut p.exercise
-                    {
-                        ex.reveal_all();
-                        cx.notify();
-                    }
-                });
-            })),
-            on_phrase_select: Some(Rc::new(move |idx, _w, cx| {
-                e_phrase.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                    {
-                        ex.select(idx);
-                        if ex.is_complete() {
-                            ex.validate();
-                        }
-                        cx.notify();
-                    }
-                });
-            })),
-            on_phrase_undo: Some(Rc::new(move |_w, cx| {
-                e_undo.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                    {
-                        ex.undo();
-                        cx.notify();
-                    }
-                });
-            })),
-            on_phrase_reset: Some(Rc::new(move |_w, cx| {
-                e_reset.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::PhraseOrder(ex) = &mut p.exercise
-                    {
-                        ex.reset();
-                        cx.notify();
-                    }
-                });
-            })),
-            on_first_letter_peek: Some(Rc::new(move |_w, cx| {
-                e_peek.update(cx, |app, cx| {
-                    if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::FirstLetter(ex) = &mut p.exercise
-                        && let Some(word) = ex.peek_current_word()
-                        && let Some(ch) = word.chars().next()
-                    {
-                        let _ = app.state.practice_handle_first_letter_char(ch);
-                        cx.notify();
-                    }
-                });
-            })),
-            on_quiz_select_choice: Some(Rc::new(move |choice_idx, _w, cx| {
-                e_quiz.update(cx, |app, cx| {
-                    let advance = if let Some(p) = &mut app.state.active_practice
-                        && let ActiveExercise::ReferenceQuiz(ex) = &mut p.exercise
-                    {
-                        ex.answer(choice_idx);
-                        ex.is_complete()
-                    } else {
-                        false
-                    };
-                    if advance {
-                        app.state.practice_advance_stage_or_rate();
-                    }
-                    cx.notify();
-                });
-            })),
-            on_rate_item: Some(Rc::new(move |rating, _w, cx| {
-                e_rate.update(cx, |app, cx| {
-                    app.state.practice_rate_current(rating);
-                    app.after_practice(cx);
-                    cx.notify();
-                });
-            })),
-            on_continue_freeplay: Some(Rc::new(move |_w, cx| {
-                e_freeplay.update(cx, |app, cx| {
-                    app.state.start_freeplay_session(FreeplayFilter::all());
-                    cx.notify();
-                });
-            })),
-            on_letter: Some(Rc::new(move |letter, _w, cx| {
-                e_letter.update(cx, |app, cx| {
-                    app.state.practice_handle_first_letter_char(letter);
-                    cx.notify();
-                });
-            })),
-            on_return_dashboard: Some(Rc::new(move |_w, cx| {
-                e_dash.update(cx, |app, cx| {
-                    app.state.active_practice = None;
-                    cx.notify();
-                });
-            })),
-        };
-        render_memorize_session(&view, self.state.theme, &cbs).into_any_element()
+        let entity = cx.entity();
+        let on: OnPractice = Rc::new(move |action, _, cx| {
+            entity.update(cx, |app, cx| app.practice_act(action, cx));
+        });
+        render_memorize_session(&view, self.state.theme, &on).into_any_element()
     }
 
     pub fn render_memorize(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {

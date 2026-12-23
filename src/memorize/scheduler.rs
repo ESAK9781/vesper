@@ -3,10 +3,10 @@
 
 use super::{LearningStage, MemoryItem, MemoryItemKey, MemoryKind, normalize_language};
 use crate::models::LanguageCode;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Lowest ease factor allowed (as in classic SM-2).
 pub const MIN_EASE: f32 = 1.3;
@@ -18,8 +18,10 @@ pub const MAX_EASE: f32 = 3.2;
 const MASTERY_INTERVAL_SATURATION: f32 = 90.0;
 /// How soon a lapsed item comes back.
 const RELEARN_DELAY_MINUTES: i64 = 10;
+/// Length of a daily session made only of past items.
+const PAST_ALONE: usize = 5;
 
-/// The learner's self-assessment after practicing an item.
+/// How well an item was known, judged from the answers given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReviewRating {
     Again,
@@ -45,7 +47,7 @@ impl ReviewRating {
         }
     }
 
-    /// Suggest a rating from an exercise accuracy in `0.0..=1.0`.
+    /// The rating for the share of an exercise that was right, `0.0..=1.0`.
     pub fn from_accuracy(accuracy: f32) -> Self {
         match accuracy {
             a if a >= 0.97 => ReviewRating::Easy,
@@ -194,76 +196,150 @@ impl ReviewState {
 pub struct SessionPlanner;
 
 impl SessionPlanner {
-    /// Gather due items (most overdue first), keep at most `max_items`, then
-    /// interleave them so consecutive items differ in book/prayer, language
-    /// and kind as much as possible.
+    /// The daily queue, at most `max_items` long: what is due, and between it
+    /// some items already learned that are not due yet, so that nothing is
+    /// left alone for too long.
+    ///
+    /// Learned items that are due go before new ones. Neighbours differ in
+    /// book or prayer, language and kind as much as possible.
     pub fn build_daily_interleaved(
         items: &[MemoryItem],
         now: DateTime<Utc>,
         max_items: usize,
     ) -> Vec<MemoryItemKey> {
-        let mut due: Vec<&MemoryItem> = items.iter().filter(|i| i.is_due(now)).collect();
+        let (mut due, mut past): (Vec<&MemoryItem>, Vec<&MemoryItem>) = items
+            .iter()
+            .filter(|i| i.is_due(now) || !i.review.is_new())
+            .partition(|i| i.is_due(now));
         due.sort_by(|a, b| {
-            a.review
-                .due_at
-                .cmp(&b.review.due_at)
+            (a.review.is_new().cmp(&b.review.is_new()))
+                .then(a.review.due_at.cmp(&b.review.due_at))
                 .then(a.created_at.cmp(&b.created_at))
                 .then_with(|| a.key.storage_id().cmp(&b.key.storage_id()))
         });
-        due.truncate(max_items);
-        Self::interleave(&due)
+        most_neglected_first(&mut past, now);
+
+        // Room kept for past items however much is due.
+        let kept = if max_items > 1 {
+            (max_items / 4).max(1)
+        } else {
+            // A single place goes to what is due; new items share it with past
+            // ones, day by day.
+            let only_new = due.first().is_none_or(|i| i.review.is_new());
+            usize::from(only_new && now.num_days_from_ce() % 2 == 0)
+        }
+        .min(past.len());
+        due.truncate(max_items.saturating_sub(kept));
+        let wanted = match due.len() {
+            0 => PAST_ALONE,
+            n => n.div_ceil(2).max(2),
+        };
+        past.truncate(wanted.max(kept).min(max_items - due.len()));
+
+        // Halfway through each share of the queue, which spreads both evenly.
+        let place = |i: usize, of: usize| (2 * i + 1) as f32 / (2 * of) as f32;
+        let mut order: Vec<(f32, bool)> = (0..due.len())
+            .map(|i| (place(i, due.len()), false))
+            .chain((0..past.len()).map(|i| (place(i, past.len()), true)))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        Self::merge(due, past, order.into_iter().map(|(_, is_past)| is_past))
     }
 
-    /// Build a freeplay queue: matching items, weakest first, interleaved.
-    pub fn build_freeplay(items: &[MemoryItem], filter: &FreeplayFilter) -> Vec<MemoryItemKey> {
-        let mut pool: Vec<&MemoryItem> = items.iter().filter(|i| filter.matches(i)).collect();
-        pool.sort_by(|a, b| {
-            a.review
-                .mastery_score
-                .total_cmp(&b.review.mastery_score)
-                .then(a.review.due_at.cmp(&b.review.due_at))
+    /// The free practice queue: everything that matches, new and learned items
+    /// in turn, the longest unseen first. All of it comes up before anything
+    /// is repeated.
+    pub fn build_freeplay(
+        items: &[MemoryItem],
+        filter: &FreeplayFilter,
+        now: DateTime<Utc>,
+    ) -> Vec<MemoryItemKey> {
+        let (mut new, mut past): (Vec<&MemoryItem>, Vec<&MemoryItem>) = items
+            .iter()
+            .filter(|i| filter.matches(i))
+            .partition(|i| i.review.is_new());
+        new.sort_by(|a, b| {
+            (a.created_at.cmp(&b.created_at))
                 .then_with(|| a.key.storage_id().cmp(&b.key.storage_id()))
         });
-        let base = Self::interleave(&pool);
+        most_neglected_first(&mut past, now);
+        if let Some(n) = filter.count {
+            // Half of a short session is kept for each kind, if there are enough.
+            let old = past.len().min(n.div_ceil(2).max(n.saturating_sub(new.len())));
+            past.truncate(old);
+            new.truncate(n - old);
+        }
+        let (news, olds) = (new.len(), past.len());
+        let turns = (0..news.max(olds))
+            .flat_map(|i| [(i < news).then_some(false), (i < olds).then_some(true)])
+            .flatten();
+        let base = Self::merge(new, past, turns);
         match filter.count {
             Some(n) if !base.is_empty() => base.iter().cycle().take(n).cloned().collect(),
             _ => base,
         }
     }
 
-    /// Greedy interleaving: at each step choose the candidate least similar to
-    /// the previous item; ties go to the most crowded group (so no group gets
-    /// stranded at the end), then to the original priority order.
-    pub fn interleave(items: &[&MemoryItem]) -> Vec<MemoryItemKey> {
-        let mut remaining: Vec<(usize, &MemoryItemKey)> =
-            items.iter().map(|i| &i.key).enumerate().collect();
-        let mut out: Vec<MemoryItemKey> = Vec::with_capacity(remaining.len());
-        while !remaining.is_empty() {
+    /// Takes from the second list where `order` says so, otherwise from the
+    /// first: each time the item least like the one before. Ties go to the most
+    /// crowded group (so that no group is stranded at the end), then to the
+    /// order given.
+    fn merge<'a>(
+        mut first: Vec<&'a MemoryItem>,
+        mut second: Vec<&'a MemoryItem>,
+        order: impl Iterator<Item = bool>,
+    ) -> Vec<MemoryItemKey> {
+        let mut out: Vec<MemoryItemKey> = Vec::with_capacity(first.len() + second.len());
+        for from_second in order {
+            let pool = if from_second { &mut second } else { &mut first };
             let mut group_counts: HashMap<String, usize> = HashMap::new();
             let mut lang_counts: HashMap<&LanguageCode, usize> = HashMap::new();
-            for (_, key) in &remaining {
-                *group_counts.entry(key.group()).or_default() += 1;
-                *lang_counts.entry(&key.language).or_default() += 1;
+            for item in pool.iter() {
+                *group_counts.entry(item.key.group()).or_default() += 1;
+                *lang_counts.entry(&item.key.language).or_default() += 1;
             }
             let prev = out.last();
-            let best = remaining
+            let best = pool
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, (order, key))| {
+                .min_by_key(|(order, item)| {
                     (
-                        prev.map_or(0, |p| similarity_penalty(p, key)),
-                        Reverse(group_counts[&key.group()]),
-                        Reverse(lang_counts[&key.language]),
+                        prev.map_or(0, |p| similarity_penalty(p, &item.key)),
+                        Reverse(group_counts[&item.key.group()]),
+                        Reverse(lang_counts[&item.key.language]),
                         *order,
                     )
                 })
-                .map(|(idx, _)| idx)
-                .expect("remaining is non-empty");
-            let (_, key) = remaining.remove(best);
-            out.push(key.clone());
+                .map(|(idx, _)| idx);
+            if let Some(best) = best {
+                out.push(pool.remove(best).key.clone());
+            }
         }
         out
     }
+}
+
+/// Learned items in the order they deserve another look: first those not seen
+/// for half a day, by how long ago that was and how weak they are, then the
+/// ones just practised.
+fn most_neglected_first(items: &mut [&MemoryItem], now: DateTime<Utc>) {
+    let days_unseen = |i: &MemoryItem| {
+        i.review.last_reviewed_at.map_or(f32::MAX / 8.0, |seen| {
+            ((now - seen).num_minutes() as f32 / 1440.0).max(0.0)
+        })
+    };
+    let rank = |i: &MemoryItem| {
+        let days = days_unseen(i);
+        let neglect = days * (1.0 + 2.0 * (1.0 - i.review.mastery_score));
+        (days < 0.5, if days < 0.5 { -days } else { -neglect })
+    };
+    items.sort_by(|a, b| {
+        let ((a_recent, a_rank), (b_recent, b_rank)) = (rank(a), rank(b));
+        (a_recent.cmp(&b_recent))
+            .then(a_rank.total_cmp(&b_rank))
+            .then(a.review.mastery_score.total_cmp(&b.review.mastery_score))
+            .then_with(|| a.key.storage_id().cmp(&b.key.storage_id()))
+    });
 }
 
 /// How similar two consecutive items are; higher means worse interleaving.
@@ -402,8 +478,8 @@ pub struct ActiveSession {
 }
 
 impl ActiveSession {
-    /// Start today's interleaved review. An empty queue counts as "nothing
-    /// due" and immediately offers freeplay.
+    /// Start today's review: due items with some past ones between them. An
+    /// empty queue (nothing in the deck) immediately offers freeplay.
     pub fn daily(items: &[MemoryItem], now: DateTime<Utc>, max_items: usize) -> Self {
         let queue = SessionPlanner::build_daily_interleaved(items, now, max_items);
         let empty = queue.is_empty();
@@ -423,7 +499,7 @@ impl ActiveSession {
 
     /// Start freeplay directly.
     pub fn freeplay(items: &[MemoryItem], filter: FreeplayFilter, now: DateTime<Utc>) -> Self {
-        let queue = SessionPlanner::build_freeplay(items, &filter);
+        let queue = SessionPlanner::build_freeplay(items, &filter, now);
         Self {
             mode: SessionMode::Freeplay,
             queue,
@@ -439,9 +515,14 @@ impl ActiveSession {
     }
 
     /// Switch a (completed) daily session into freeplay, keeping history.
-    pub fn transition_to_freeplay(&mut self, items: &[MemoryItem], filter: FreeplayFilter) {
+    pub fn transition_to_freeplay(
+        &mut self,
+        items: &[MemoryItem],
+        filter: FreeplayFilter,
+        now: DateTime<Utc>,
+    ) {
         self.mode = SessionMode::Freeplay;
-        self.queue = SessionPlanner::build_freeplay(items, &filter);
+        self.queue = SessionPlanner::build_freeplay(items, &filter, now);
         self.position = 0;
         self.freeplay_filter = filter;
         self.freeplay_offered = false;
@@ -478,9 +559,14 @@ impl ActiveSession {
         }
     }
 
+    /// Items practised so far; one that came back counts once.
+    pub fn distinct_reviewed(&self) -> usize {
+        self.reviewed.iter().map(|(key, _)| key).collect::<HashSet<_>>().len()
+    }
+
     pub fn summary(&self) -> SessionSummary {
         SessionSummary {
-            reviewed: self.reviewed.len(),
+            reviewed: self.distinct_reviewed(),
             again_count: self
                 .reviewed
                 .iter()
@@ -490,7 +576,8 @@ impl ActiveSession {
         }
     }
 
-    /// Record a rating for the current item, update its schedule, and advance.
+    /// Record how the current item went in an exercise of the given stage,
+    /// update its schedule, and advance. Items that are not due keep their date.
     ///
     /// In daily mode an `Again` re-queues the item once a few positions later;
     /// finishing the queue records the streak and offers freeplay. Endless
@@ -498,6 +585,7 @@ impl ActiveSession {
     pub fn record_review(
         &mut self,
         items: &mut [MemoryItem],
+        practised: LearningStage,
         rating: ReviewRating,
         now: DateTime<Utc>,
         streak: &mut DailyStreak,
@@ -507,9 +595,22 @@ impl ActiveSession {
         };
         if let Some(item) = items.iter_mut().find(|i| i.key == key) {
             let before = item.review.mastery_score;
-            match self.mode {
-                SessionMode::DailyInterleaved => item.review.apply(rating, now),
-                SessionMode::Freeplay => item.review.apply_practice(rating, now),
+            // Reading is not a step to pass: the exercise after it is.
+            let stage = item.review.current_stage.max(LearningStage::ClozeLight);
+            item.review.current_stage = stage;
+            // An item missed earlier in this session is relearned right away.
+            let relearning = self.mode == SessionMode::DailyInterleaved
+                && item.review.interval_days == 0
+                && self.requeued.contains(&key);
+            if relearning {
+                item.review.apply(rating, now);
+            } else {
+                item.review.apply_practice(rating, now);
+            }
+            // Success in something easier does not prove the harder stage.
+            if practised < stage && item.review.current_stage > stage {
+                item.review.current_stage = stage;
+                item.review.recompute_mastery();
             }
             self.mastery_delta += item.review.mastery_score - before;
         }
@@ -535,12 +636,12 @@ impl ActiveSession {
                 self.freeplay_offered = true;
                 streak.record_completion(now.date_naive());
                 ReviewOutcome::DailyComplete {
-                    reviewed: self.reviewed.len(),
+                    reviewed: self.distinct_reviewed(),
                     streak: streak.current,
                 }
             }
             SessionMode::Freeplay if self.is_endless() => {
-                let mut queue = SessionPlanner::build_freeplay(items, &self.freeplay_filter);
+                let mut queue = SessionPlanner::build_freeplay(items, &self.freeplay_filter, now);
                 // Avoid repeating the item just practiced when possible.
                 if queue.len() > 1 && queue.first() == self.reviewed.last().map(|(k, _)| k) {
                     queue.rotate_left(1);
@@ -550,12 +651,12 @@ impl ActiveSession {
                 match self.current() {
                     Some(next) => ReviewOutcome::Next(next.clone()),
                     None => ReviewOutcome::FreeplayComplete {
-                        reviewed: self.reviewed.len(),
+                        reviewed: self.distinct_reviewed(),
                     },
                 }
             }
             SessionMode::Freeplay => ReviewOutcome::FreeplayComplete {
-                reviewed: self.reviewed.len(),
+                reviewed: self.distinct_reviewed(),
             },
         }
     }
@@ -689,15 +790,14 @@ mod tests {
             SessionPlanner::build_daily_interleaved(&deck.items, t0(), 50)
         );
 
-        // Respects max_items and only includes due items.
+        // Respects max_items.
         assert_eq!(
             SessionPlanner::build_daily_interleaved(&deck.items, t0(), 3).len(),
             3
         );
         deck.items[0].review.apply(ReviewRating::Good, t0());
         let q = SessionPlanner::build_daily_interleaved(&deck.items, t0(), 50);
-        assert_eq!(q.len(), 7);
-        assert!(!q.contains(&deck.items[0].key));
+        assert_eq!(q.len(), 8, "the learned item comes up as a past one");
     }
 
     #[test]
@@ -712,9 +812,9 @@ mod tests {
         assert_eq!(session.progress(), (0, Some(2)));
         assert!(!session.freeplay_offered);
 
-        let out = session.record_review(&mut deck.items, ReviewRating::Good, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::Next(_)));
-        let out = session.record_review(&mut deck.items, ReviewRating::Good, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
         assert_eq!(
             out,
             ReviewOutcome::DailyComplete {
@@ -726,14 +826,14 @@ mod tests {
         assert!(streak.completed_on(t0().date_naive()));
         assert!(session.summary().mastery_delta > 0.0);
 
-        session.transition_to_freeplay(&deck.items, FreeplayFilter::all());
+        session.transition_to_freeplay(&deck.items, FreeplayFilter::all(), t0());
         assert_eq!(session.mode, SessionMode::Freeplay);
         assert!(session.is_endless());
         assert!(session.current().is_some());
         // Endless freeplay keeps going.
         for _ in 0..5 {
             let out =
-                session.record_review(&mut deck.items, ReviewRating::Good, t0(), &mut streak);
+                session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Good, t0(), &mut streak);
             assert!(matches!(out, ReviewOutcome::Next(_)));
         }
         // Freeplay doesn't touch the streak or the (not yet due) schedule.
@@ -747,9 +847,9 @@ mod tests {
         verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
         let mut streak = DailyStreak::default();
         let mut session = ActiveSession::daily(&deck.items, t0(), 10);
-        let out = session.record_review(&mut deck.items, ReviewRating::Again, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Again, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::Next(_)));
-        let out = session.record_review(&mut deck.items, ReviewRating::Again, t0(), &mut streak);
+        let out = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Again, t0(), &mut streak);
         assert!(matches!(out, ReviewOutcome::DailyComplete { .. }));
         assert_eq!(session.summary().again_count, 2);
     }
@@ -782,16 +882,16 @@ mod tests {
             && k.kind == MemoryKind::Prayer));
         let mut last = ReviewOutcome::NoActiveItem;
         for _ in 0..3 {
-            last = session.record_review(&mut deck.items, ReviewRating::Hard, t0(), &mut streak);
+            last = session.record_review(&mut deck.items, LearningStage::ReferenceQuiz, ReviewRating::Hard, t0(), &mut streak);
         }
-        assert_eq!(last, ReviewOutcome::FreeplayComplete { reviewed: 3 });
+        assert_eq!(last, ReviewOutcome::FreeplayComplete { reviewed: 2 });
         assert_eq!(streak.current, 0);
 
         let stage_filter = FreeplayFilter {
-            stage: Some(LearningStage::ClozeLight),
+            stage: Some(LearningStage::FirstLetters),
             ..FreeplayFilter::default()
         };
-        assert!(SessionPlanner::build_freeplay(&deck.items, &stage_filter).is_empty());
+        assert!(SessionPlanner::build_freeplay(&deck.items, &stage_filter, t0()).is_empty());
     }
 
     #[test]
@@ -817,5 +917,202 @@ mod tests {
         assert_eq!(ReviewRating::from_accuracy(0.9), ReviewRating::Good);
         assert_eq!(ReviewRating::from_accuracy(0.7), ReviewRating::Hard);
         assert_eq!(ReviewRating::from_accuracy(0.2), ReviewRating::Again);
+    }
+
+    /// Items first seen `days_ago`, reviewed once with success and due in 30 days.
+    fn learned(deck: &mut Deck, book: &str, days_ago: i64) -> MemoryItemKey {
+        verse(deck, book, 1, 1, LanguageCode::english());
+        let item = deck.items.last_mut().unwrap();
+        item.review.apply(ReviewRating::Good, t0() - Duration::days(days_ago));
+        item.review.interval_days = 30;
+        item.review.due_at = t0() + Duration::days(30);
+        item.review.recompute_mastery();
+        item.key.clone()
+    }
+
+    #[test]
+    fn past_items_are_spread_between_due_ones() {
+        let mut deck = Deck::new();
+        for book in ["GEN", "EXO", "LEV", "NUM", "DEU", "JOS"] {
+            verse(&mut deck, book, 1, 1, LanguageCode::english());
+        }
+        let past: Vec<_> = ["MAT", "MRK", "LUK", "JHN", "ACT"]
+            .iter()
+            .enumerate()
+            .map(|(i, b)| learned(&mut deck, b, 2 + i as i64))
+            .collect();
+        let queue = SessionPlanner::build_daily_interleaved(&deck.items, t0(), 12);
+        let places: Vec<usize> =
+            (0..queue.len()).filter(|&i| past.contains(&queue[i])).collect();
+        assert_eq!((queue.len(), places.len()), (9, 3));
+        assert!(places.windows(2).all(|p| p[1] - p[0] > 1), "bunched: {places:?}");
+        // The longest unseen are chosen.
+        assert!(past[2..].iter().all(|k| queue.contains(k)));
+
+        // A crowded day still has room for past ones, within the limit.
+        for ch in 2..20 {
+            verse(&mut deck, "ISA", ch, 1, LanguageCode::english());
+        }
+        for max in [2, 3, 12] {
+            let queue = SessionPlanner::build_daily_interleaved(&deck.items, t0(), max);
+            assert_eq!(queue.len(), max);
+            let old = queue.iter().filter(|k| past.contains(k)).count();
+            assert_eq!(old, (max / 4).max(1));
+        }
+    }
+
+    #[test]
+    fn past_items_come_up_when_little_or_nothing_is_due() {
+        let mut deck = Deck::new();
+        assert!(SessionPlanner::build_daily_interleaved(&deck.items, t0(), 12).is_empty());
+        let past = [learned(&mut deck, "MAT", 9), learned(&mut deck, "LUK", 3)];
+        let alone = SessionPlanner::build_daily_interleaved(&deck.items, t0(), 12);
+        assert_eq!(alone.len(), 2);
+        assert_eq!(SessionPlanner::build_daily_interleaved(&deck.items, t0(), 1), past[..1]);
+
+        verse(&mut deck, "GEN", 1, 1, LanguageCode::english());
+        let queue = SessionPlanner::build_daily_interleaved(&deck.items, t0(), 12);
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue[1].canonical_id, "GEN:1:1");
+        // One place, shared between a new item and past ones day by day.
+        let pick = |day| {
+            let now = t0() + Duration::days(day);
+            SessionPlanner::build_daily_interleaved(&deck.items, now, 1).remove(0)
+        };
+        assert_ne!(past.contains(&pick(0)), past.contains(&pick(1)));
+    }
+
+    #[test]
+    fn weak_items_and_learned_due_ones_go_first() {
+        let mut deck = Deck::new();
+        learned(&mut deck, "MAT", 4);
+        let weak = learned(&mut deck, "LUK", 4);
+        deck.get_mut(&weak).unwrap().review.lapses = 4;
+        deck.get_mut(&weak).unwrap().review.recompute_mastery();
+        assert_eq!(SessionPlanner::build_daily_interleaved(&deck.items, t0(), 1), [weak.clone()]);
+
+        verse(&mut deck, "GEN", 1, 1, LanguageCode::english());
+        deck.get_mut(&weak).unwrap().review.due_at = t0();
+        for day in 0..2 {
+            let now = t0() + Duration::days(day);
+            assert_eq!(SessionPlanner::build_daily_interleaved(&deck.items, now, 1), [weak.clone()]);
+        }
+    }
+
+    #[test]
+    fn early_reviews_leave_the_schedule_alone() {
+        let mut deck = Deck::new();
+        let key = learned(&mut deck, "MAT", 4);
+        let before = deck.get(&key).unwrap().review.clone();
+        for rating in ReviewRating::ALL {
+            let mut session = ActiveSession::daily(&deck.items, t0(), 12);
+            session.record_review(
+                &mut deck.items,
+                LearningStage::ClozeLight,
+                rating,
+                t0(),
+                &mut DailyStreak::default(),
+            );
+            let after = &deck.get(&key).unwrap().review;
+            assert_eq!(after.due_at, before.due_at);
+            assert_eq!(after.interval_days, before.interval_days);
+            assert_eq!(after.ease_factor, before.ease_factor);
+            assert_eq!(after.lapses, before.lapses);
+            assert_eq!(after.last_reviewed_at, Some(t0()));
+        }
+    }
+
+    #[test]
+    fn a_missed_item_is_relearned_in_the_same_session() {
+        let mut deck = Deck::new();
+        verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
+        let mut streak = DailyStreak::default();
+        let mut session = ActiveSession::daily(&deck.items, t0(), 12);
+        assert_eq!(session.progress(), (0, Some(1)));
+        let stage = LearningStage::ClozeLight;
+        session.record_review(&mut deck.items, stage, ReviewRating::Again, t0(), &mut streak);
+        assert_eq!(session.progress(), (1, Some(2)), "it comes back once");
+        assert_eq!(deck.items[0].review.current_stage, LearningStage::Read);
+        let out = session.record_review(&mut deck.items, stage, ReviewRating::Good, t0(), &mut streak);
+        assert_eq!(out, ReviewOutcome::DailyComplete { reviewed: 1, streak: 1 });
+        assert_eq!(deck.items[0].review.due_at, t0() + Duration::days(1));
+        assert_eq!(deck.items[0].review.current_stage, LearningStage::ClozeHeavy);
+    }
+
+    #[test]
+    fn an_easier_exercise_does_not_raise_the_stage() {
+        let mut deck = Deck::new();
+        verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
+        for (practised, after) in [
+            (LearningStage::ClozeLight, LearningStage::PhraseOrder),
+            (LearningStage::PhraseOrder, LearningStage::FirstLetters),
+        ] {
+            deck.items[0].review.current_stage = LearningStage::PhraseOrder;
+            let mut session = ActiveSession::freeplay(&deck.items, FreeplayFilter::all(), t0());
+            let mut streak = DailyStreak::default();
+            session.record_review(&mut deck.items, practised, ReviewRating::Easy, t0(), &mut streak);
+            assert_eq!(deck.items[0].review.current_stage, after);
+        }
+    }
+
+    #[test]
+    fn free_practice_mixes_old_and_new_and_shows_everything() {
+        let mut deck = Deck::new();
+        for book in ["GEN", "EXO", "LEV"] {
+            verse(&mut deck, book, 1, 1, LanguageCode::english());
+        }
+        for (i, book) in ["MAT", "MRK", "LUK", "JHN", "ACT"].iter().enumerate() {
+            learned(&mut deck, book, 2 + i as i64);
+        }
+        let is_new = |deck: &Deck, key: &MemoryItemKey| deck.get(key).unwrap().review.is_new();
+        let queue = SessionPlanner::build_freeplay(&deck.items, &FreeplayFilter::all(), t0());
+        assert_eq!(queue.len(), 8);
+        let kinds: Vec<bool> = queue[..6].iter().map(|k| is_new(&deck, k)).collect();
+        assert_eq!(kinds, [true, false, true, false, true, false]);
+        let short = FreeplayFilter { count: Some(4), ..FreeplayFilter::all() };
+        let short = SessionPlanner::build_freeplay(&deck.items, &short, t0());
+        assert_eq!(short.iter().filter(|k| is_new(&deck, k)).count(), 2);
+
+        // Leaving and starting again goes on with the others.
+        let mut seen = HashSet::new();
+        let mut now = t0();
+        for _ in 0..4 {
+            let mut session = ActiveSession::freeplay(&deck.items, FreeplayFilter::all(), now);
+            for _ in 0..2 {
+                seen.insert(session.current().unwrap().clone());
+                now += Duration::minutes(1);
+                session.record_review(
+                    &mut deck.items,
+                    LearningStage::ClozeLight,
+                    ReviewRating::Again,
+                    now,
+                    &mut DailyStreak::default(),
+                );
+            }
+        }
+        assert_eq!(seen.len(), 8, "some were never shown");
+    }
+
+    #[test]
+    fn free_practice_with_one_or_two_items() {
+        let mut deck = Deck::new();
+        for count in 1..=2 {
+            verse(&mut deck, "JHN", 3, count, LanguageCode::english());
+            let mut session = ActiveSession::freeplay(&deck.items, FreeplayFilter::all(), t0());
+            let mut last = None;
+            for _ in 0..6 {
+                let key = session.current().cloned();
+                assert!(key.is_some());
+                assert!(count == 1 || key != last, "the same item twice in a row");
+                last = key;
+                session.record_review(
+                    &mut deck.items,
+                    LearningStage::ClozeLight,
+                    ReviewRating::Good,
+                    t0(),
+                    &mut DailyStreak::default(),
+                );
+            }
+        }
     }
 }

@@ -3,20 +3,24 @@ use crate::commentary::{ChapterCommentary, CommentaryManager};
 use crate::data::BibleRepository;
 use crate::memorize::{
     ActiveSession, ClozeExercise, FirstLetterExercise, FirstLetterOutcome, FreeplayFilter,
-    LearningStage, MemorizeData, MemorizeStore, MemoryItemKey, PhraseOrderExercise,
-    ReferenceQuizExercise, ReviewOutcome, ReviewRating, add_prayer_to_deck, add_verse_to_deck,
-    builtin_prayers,
+    LearningStage, MemorizeData, MemorizeStore, MemoryItem, MemoryItemKey, PhraseOrderExercise,
+    ReferenceQuizExercise, ReviewOutcome, ReviewRating, SessionPlanner, add_prayer_to_deck,
+    add_verse_to_deck, builtin_prayers, stages::Tally,
 };
 use crate::models::{AppTab, Book, Chapter, LanguageCode, PassageRef, TranslationInfo, Verse};
 use crate::parallel::{ParallelMode, VersePos};
 use crate::prefs::Prefs;
 use crate::study::StudyStore;
 use crate::theme::{Theme, ThemeMode, TypographySettings};
-use crate::ui::memorize_session::{PracticeStage, Sm2Rating};
+use crate::ui::memorize_session::{Follow, PracticeStage};
 use crate::ui::memorize_view::MemorizeFilter;
 use crate::vespers::Vespers;
 use chrono::Utc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Most items in a daily practice session.
+pub const DAILY_ITEMS: usize = 12;
 
 /// Which panel is active in the left sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,29 +125,92 @@ pub enum ActiveExercise {
     PhraseOrder(PhraseOrderExercise),
     FirstLetter(FirstLetterExercise),
     ReferenceQuiz(ReferenceQuizExercise),
-    Rating {
-        previous_mastery: f32,
-        suggested_rating: ReviewRating,
-    },
     Complete {
         was_daily: bool,
         items_reviewed: usize,
-        avg_accuracy_pct: f32,
-        mastery_delta_pct: f32,
+        /// `None` if nothing was asked.
+        right_pct: Option<u32>,
         streak_days: u32,
     },
+}
+
+impl ActiveExercise {
+    /// What was right without help. `None` where there is nothing to answer.
+    pub fn tally(&self) -> Option<Tally> {
+        let tally = match self {
+            ActiveExercise::Read | ActiveExercise::Complete { .. } => return None,
+            ActiveExercise::Cloze(ex) => ex.tally(),
+            ActiveExercise::PhraseOrder(ex) => ex.tally(),
+            ActiveExercise::FirstLetter(ex) => ex.tally(),
+            ActiveExercise::ReferenceQuiz(ex) => ex.tally(),
+        };
+        (tally.total > 0).then_some(tally)
+    }
+
+    fn is_answered(&self) -> bool {
+        match self {
+            ActiveExercise::Read | ActiveExercise::Complete { .. } => false,
+            ActiveExercise::Cloze(ex) => ex.current().is_none(),
+            ActiveExercise::PhraseOrder(ex) => ex.is_complete(),
+            ActiveExercise::FirstLetter(ex) => ex.is_complete(),
+            ActiveExercise::ReferenceQuiz(ex) => ex.is_complete(),
+        }
+    }
+
+    /// Whether something has already been answered wrongly or shown.
+    fn has_misses(&self) -> bool {
+        match self {
+            ActiveExercise::Read | ActiveExercise::Complete { .. } => false,
+            ActiveExercise::Cloze(ex) => ex.blanks.iter().any(|b| b.known == Some(false)),
+            ActiveExercise::PhraseOrder(ex) => ex.placed.contains(&Some(false)),
+            ActiveExercise::FirstLetter(ex) => ex.known.contains(&false),
+            ActiveExercise::ReferenceQuiz(ex) => ex.is_complete() && !ex.question.is_correct(),
+        }
+    }
+
+    fn show_rest(&mut self) {
+        match self {
+            ActiveExercise::Read | ActiveExercise::Complete { .. } => {}
+            ActiveExercise::Cloze(ex) => ex.show_rest(),
+            ActiveExercise::PhraseOrder(ex) => ex.show_rest(),
+            ActiveExercise::FirstLetter(ex) => ex.show_rest(),
+            ActiveExercise::ReferenceQuiz(ex) => ex.show_rest(),
+        }
+    }
+}
+
+/// A finished exercise, already counted, while its answers are looked at.
+#[derive(Debug, Clone)]
+pub struct PracticeResult {
+    pub tally: Tally,
+    outcome: ReviewOutcome,
 }
 
 /// Runtime state for an active memorization session.
 #[derive(Debug, Clone)]
 pub struct ActivePracticeState {
     pub session: ActiveSession,
+    /// The item on screen. The session is already one further once it is answered.
+    pub item: Option<MemoryItemKey>,
     pub stage: LearningStage,
-    pub completed_stages: Vec<PracticeStage>,
     pub exercise: ActiveExercise,
-    pub last_input_error: bool,
-    pub accuracy_sum: f32,
-    pub accuracy_count: usize,
+    /// The text was looked up, or another exercise left after a mistake.
+    pub helped: bool,
+    pub result: Option<PracticeResult>,
+    /// What was just answered wrongly: the right word or phrase.
+    pub missed: Option<String>,
+    /// Wrong letters since the current word was reached.
+    pub slips: usize,
+    /// Never the same for two exercises, whatever the session.
+    pub turn: u64,
+    pub follow: Follow,
+    accuracy_sum: f32,
+    accuracy_count: usize,
+}
+
+fn next_turn() -> u64 {
+    static TURN: AtomicU64 = AtomicU64::new(1);
+    TURN.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Core application state shared across all GPUI views.
@@ -387,6 +454,12 @@ impl AppState {
         self.memorize_data.deck.due_count(Utc::now())
     }
 
+    /// Items a daily session of at most `max` would hold: those due, and some
+    /// learned earlier. Zero only while there is nothing to practise at all.
+    pub fn review_count(&self, max: usize) -> usize {
+        SessionPlanner::build_daily_interleaved(&self.memorize_data.deck.items, Utc::now(), max).len()
+    }
+
     pub fn select_verse(&mut self, verse: Option<u16>, extend_range: bool) {
         self.note_editor_open = false;
         match (verse, extend_range, self.current.verse) {
@@ -474,7 +547,7 @@ impl AppState {
 
     pub fn start_daily_memorize_session(&mut self) {
         let now = Utc::now();
-        let session = ActiveSession::daily(&self.memorize_data.deck.items, now, 12);
+        let session = ActiveSession::daily(&self.memorize_data.deck.items, now, DAILY_ITEMS);
         if session.current().is_none() {
             self.start_freeplay_session(FreeplayFilter::all());
             return;
@@ -511,229 +584,207 @@ impl AppState {
     }
 
     pub fn init_practice_from_session(&mut self, session: ActiveSession) {
-        let stage = session
-            .current()
-            .and_then(|k| self.memorize_data.deck.get(k))
-            .map(|i| i.review.current_stage)
-            .unwrap_or(LearningStage::Read);
-
-        let exercise = self.build_exercise_for_current(&session, stage);
-        let completed_stages = completed_stages_before(stage);
         self.active_practice = Some(ActivePracticeState {
             session,
-            stage,
-            completed_stages,
-            exercise,
-            last_input_error: false,
+            item: None,
+            stage: LearningStage::Read,
+            exercise: ActiveExercise::Read,
+            helped: false,
+            result: None,
+            missed: None,
+            slips: 0,
+            turn: 0,
+            follow: Follow::default(),
             accuracy_sum: 0.0,
             accuracy_count: 0,
         });
+        self.practice_open_item();
     }
 
-    fn build_exercise_for_current(
-        &self,
-        session: &ActiveSession,
-        stage: LearningStage,
-    ) -> ActiveExercise {
-        let Some(key) = session.current() else {
-            return ActiveExercise::Read;
+    /// Shows the session's current item in the exercise it is ready for.
+    fn practice_open_item(&mut self) {
+        let Some(practice) = &mut self.active_practice else {
+            return;
         };
-        let Some(item) = self.memorize_data.deck.get(key) else {
-            return ActiveExercise::Read;
-        };
-        match stage {
-            LearningStage::Read => ActiveExercise::Read,
-            LearningStage::ClozeLight => ActiveExercise::Cloze(ClozeExercise::light(&item.text)),
-            LearningStage::ClozeHeavy => ActiveExercise::Cloze(ClozeExercise::heavy(&item.text)),
-            LearningStage::PhraseOrder => {
-                ActiveExercise::PhraseOrder(PhraseOrderExercise::new(&item.text))
-            }
-            LearningStage::FirstLetters => ActiveExercise::FirstLetter(
-                FirstLetterExercise::with_language(&item.text, &item.key.language),
-            ),
-            LearningStage::ReferenceQuiz => ActiveExercise::ReferenceQuiz(
-                ReferenceQuizExercise::new(item, &self.memorize_data.deck.items),
-            ),
+        practice.item = practice.session.current().cloned();
+        practice.helped = false;
+        practice.result = None;
+        let item = practice.item.as_ref().and_then(|key| self.memorize_data.deck.get(key));
+        if let Some(stage) = item.map(exercise_stage) {
+            self.practice_open_stage(stage);
         }
     }
 
+    fn practice_open_stage(&mut self, stage: LearningStage) {
+        let deck = &self.memorize_data.deck;
+        let Some(practice) = &mut self.active_practice else {
+            return;
+        };
+        let Some(item) = practice.item.as_ref().and_then(|key| deck.get(key)) else {
+            return;
+        };
+        practice.stage = stage;
+        practice.exercise = build_exercise(item, &deck.items, stage);
+        practice.missed = None;
+        practice.slips = 0;
+        practice.turn = next_turn();
+        practice.follow = Follow::default();
+    }
+
+    /// Another exercise for the item on screen, chosen by the learner.
     pub fn practice_select_stage(&mut self, ui_stage: PracticeStage) {
-        let target_stage = match ui_stage {
+        let Some(practice) = &mut self.active_practice else {
+            return;
+        };
+        if practice.result.is_some() || matches!(practice.exercise, ActiveExercise::Complete { .. }) {
+            return;
+        }
+        let known = (practice.item.as_ref())
+            .and_then(|key| self.memorize_data.deck.get(key))
+            .map_or(LearningStage::Read, |i| i.review.current_stage);
+        let stage = match ui_stage {
             PracticeStage::Read => LearningStage::Read,
+            PracticeStage::Cloze if known >= LearningStage::ClozeHeavy => LearningStage::ClozeHeavy,
             PracticeStage::Cloze => LearningStage::ClozeLight,
             PracticeStage::PhraseOrder => LearningStage::PhraseOrder,
             PracticeStage::FirstLetter => LearningStage::FirstLetters,
             PracticeStage::ReferenceQuiz => LearningStage::ReferenceQuiz,
         };
-        let Some(session) = self.active_practice.as_ref().map(|p| p.session.clone()) else {
-            return;
-        };
-        let exercise = self.build_exercise_for_current(&session, target_stage);
-        if let Some(practice) = &mut self.active_practice {
-            practice.stage = target_stage;
-            practice.exercise = exercise;
-            practice.last_input_error = false;
-        }
+        practice.helped |= stage == LearningStage::Read || practice.exercise.has_misses();
+        self.practice_open_stage(stage);
     }
 
-    pub fn practice_advance_stage_or_rate(&mut self) {
+    /// Answers with one of the options on screen.
+    pub fn practice_choose(&mut self, option: usize) -> bool {
         let Some(practice) = &mut self.active_practice else {
-            return;
+            return false;
         };
-        let ui_stage = learning_to_practice_stage(practice.stage);
-        if !practice.completed_stages.contains(&ui_stage) {
-            practice.completed_stages.push(ui_stage);
-        }
-
-        // Record accuracy sample if exercise produced one
-        let suggested = match &practice.exercise {
+        let (right, answer) = match &mut practice.exercise {
             ActiveExercise::Cloze(ex) => {
-                let s = ex.score();
-                practice.accuracy_sum += s;
-                practice.accuracy_count += 1;
-                ReviewRating::from_accuracy(s)
-            }
-            ActiveExercise::FirstLetter(ex) => {
-                let a = ex.accuracy();
-                practice.accuracy_sum += a;
-                practice.accuracy_count += 1;
-                ReviewRating::from_accuracy(a)
+                let answer = ex.current().map(|i| ex.answer(i).to_string());
+                (ex.choose(option), answer)
             }
             ActiveExercise::PhraseOrder(ex) => {
-                let a = if ex.mistakes == 0 { 1.0 } else { 0.7 };
-                practice.accuracy_sum += a;
-                practice.accuracy_count += 1;
-                ReviewRating::from_accuracy(a)
+                let answer = ex.phrases.get(ex.placed.len()).cloned();
+                (ex.choose(option), answer)
             }
-            ActiveExercise::ReferenceQuiz(ex) => {
-                let a = ex.score();
-                practice.accuracy_sum += a;
-                practice.accuracy_count += 1;
-                ReviewRating::from_accuracy(a)
-            }
-            _ => ReviewRating::Good,
+            ActiveExercise::ReferenceQuiz(ex) => (ex.choose(option), None),
+            _ => return false,
         };
-
-        // Transition straight to rating prompt after completing the current stage
-        let prev_mastery = practice
-            .session
-            .current()
-            .and_then(|k| self.memorize_data.deck.get(k))
-            .map(|i| i.review.mastery_score)
-            .unwrap_or(0.0);
-
-        practice.exercise = ActiveExercise::Rating {
-            previous_mastery: prev_mastery,
-            suggested_rating: suggested,
+        let Some(right) = right else {
+            return false;
         };
-        practice.last_input_error = false;
+        practice.missed = answer.filter(|_| !right);
+        self.practice_settle();
+        true
     }
 
-    pub fn practice_handle_first_letter_char(&mut self, ch: char) -> bool {
+    /// A letter typed or tapped. Returns whether it was meant for the exercise.
+    pub fn practice_letter(&mut self, ch: char) -> bool {
         let Some(practice) = &mut self.active_practice else {
             return false;
         };
         let ActiveExercise::FirstLetter(ex) = &mut practice.exercise else {
             return false;
         };
+        let word = ex.current_word().map(str::to_string);
+        if practice.result.is_some() {
+            return false;
+        }
+        practice.missed = None;
         match ex.handle_char(ch) {
-            FirstLetterOutcome::Matched => {
-                practice.last_input_error = false;
-                true
+            FirstLetterOutcome::Matched | FirstLetterOutcome::Completed => practice.slips = 0,
+            FirstLetterOutcome::Shown => {
+                practice.slips = 0;
+                practice.missed = word;
             }
-            FirstLetterOutcome::Missed => {
-                practice.last_input_error = true;
-                true
-            }
-            FirstLetterOutcome::Completed => {
-                practice.last_input_error = false;
-                self.practice_advance_stage_or_rate();
-                true
-            }
-            FirstLetterOutcome::Ignored => false,
+            FirstLetterOutcome::Missed => practice.slips += 1,
+            FirstLetterOutcome::Ignored => return false,
+        }
+        self.practice_settle();
+        true
+    }
+
+    /// Shows the word asked for.
+    pub fn practice_peek(&mut self) {
+        if let Some(practice) = &mut self.active_practice
+            && let ActiveExercise::FirstLetter(ex) = &mut practice.exercise
+        {
+            practice.missed = ex.current_word().map(str::to_string);
+            practice.slips = 0;
+            ex.peek();
+            self.practice_settle();
         }
     }
 
-    pub fn practice_rate_current(&mut self, rating: Sm2Rating) {
-        let engine_rating = match rating {
-            Sm2Rating::Again => ReviewRating::Again,
-            Sm2Rating::Hard => ReviewRating::Hard,
-            Sm2Rating::Good => ReviewRating::Good,
-            Sm2Rating::Easy => ReviewRating::Easy,
-        };
-
-        let now = Utc::now();
-        let outcome = {
-            let Some(practice) = &mut self.active_practice else {
-                return;
-            };
-            practice.session.record_review(
-                &mut self.memorize_data.deck.items,
-                engine_rating,
-                now,
-                &mut self.memorize_data.streak,
-            )
-        };
-        let _ = self.memorize_store.save(&self.memorize_data);
-
-        match outcome {
-            ReviewOutcome::Next(_) => {
-                let (session, next_stage) = {
-                    let Some(p) = &self.active_practice else {
-                        return;
-                    };
-                    let st = p
-                        .session
-                        .current()
-                        .and_then(|k| self.memorize_data.deck.get(k))
-                        .map(|i| i.review.current_stage)
-                        .unwrap_or(LearningStage::Read);
-                    (p.session.clone(), st)
-                };
-                let exercise = self.build_exercise_for_current(&session, next_stage);
-                if let Some(p) = &mut self.active_practice {
-                    p.stage = next_stage;
-                    p.completed_stages = completed_stages_before(next_stage);
-                    p.exercise = exercise;
-                    p.last_input_error = false;
-                }
-            }
-            ReviewOutcome::DailyComplete { reviewed, streak } => {
-                if let Some(p) = &mut self.active_practice {
-                    let avg = if p.accuracy_count > 0 {
-                        (p.accuracy_sum / p.accuracy_count as f32) * 100.0
-                    } else {
-                        100.0
-                    };
-                    let delta = p.session.mastery_delta * 100.0;
-                    p.exercise = ActiveExercise::Complete {
-                        was_daily: true,
-                        items_reviewed: reviewed,
-                        avg_accuracy_pct: avg,
-                        mastery_delta_pct: delta,
-                        streak_days: streak,
-                    };
-                }
-            }
-            ReviewOutcome::FreeplayComplete { .. } | ReviewOutcome::NoActiveItem => {
-                let streak = self.memorize_data.streak.current;
-                if let Some(p) = &mut self.active_practice {
-                    let avg = if p.accuracy_count > 0 {
-                        (p.accuracy_sum / p.accuracy_count as f32) * 100.0
-                    } else {
-                        100.0
-                    };
-                    let delta = p.session.mastery_delta * 100.0;
-                    p.exercise = ActiveExercise::Complete {
-                        was_daily: false,
-                        items_reviewed: p.session.reviewed.len(),
-                        avg_accuracy_pct: avg,
-                        mastery_delta_pct: delta,
-                        streak_days: streak,
-                    };
-                }
-            }
+    /// Shows all that is still hidden, which then counts as not known.
+    pub fn practice_show_rest(&mut self) {
+        if let Some(practice) = &mut self.active_practice {
+            practice.exercise.show_rest();
+            self.practice_settle();
         }
+    }
+
+    /// Counts the exercise once its last question is answered.
+    fn practice_settle(&mut self) {
+        let Some(practice) = &mut self.active_practice else {
+            return;
+        };
+        if practice.result.is_some() || !practice.exercise.is_answered() {
+            return;
+        }
+        let Some(tally) = practice.exercise.tally() else {
+            return;
+        };
+        let accuracy = tally.accuracy();
+        practice.accuracy_sum += accuracy;
+        practice.accuracy_count += 1;
+        let rating = match ReviewRating::from_accuracy(accuracy) {
+            ReviewRating::Good | ReviewRating::Easy if practice.helped => ReviewRating::Hard,
+            rating => rating,
+        };
+        let outcome = practice.session.record_review(
+            &mut self.memorize_data.deck.items,
+            practice.stage,
+            rating,
+            Utc::now(),
+            &mut self.memorize_data.streak,
+        );
+        practice.slips = 0;
+        practice.result = Some(PracticeResult { tally, outcome });
+        let _ = self.memorize_store.save(&self.memorize_data);
+    }
+
+    /// From reading to the exercise, and from an answered exercise to the next
+    /// item or the end. Does nothing while there is something to answer.
+    pub fn practice_next(&mut self) {
+        let Some(practice) = &mut self.active_practice else {
+            return;
+        };
+        if matches!(practice.exercise, ActiveExercise::Read) {
+            let stage = (practice.item.as_ref())
+                .and_then(|key| self.memorize_data.deck.get(key))
+                .map_or(LearningStage::Read, exercise_stage);
+            self.practice_open_stage(stage.max(LearningStage::ClozeLight));
+            return;
+        }
+        let Some(result) = practice.result.take() else {
+            return;
+        };
+        let was_daily = match result.outcome {
+            ReviewOutcome::Next(_) => return self.practice_open_item(),
+            ReviewOutcome::DailyComplete { .. } => true,
+            ReviewOutcome::FreeplayComplete { .. } | ReviewOutcome::NoActiveItem => false,
+        };
+        practice.exercise = ActiveExercise::Complete {
+            was_daily,
+            items_reviewed: practice.session.distinct_reviewed(),
+            right_pct: (practice.accuracy_count > 0)
+                .then(|| (practice.accuracy_sum / practice.accuracy_count as f32 * 100.0).round() as u32),
+            streak_days: self.memorize_data.streak.current,
+        };
+        practice.turn = next_turn();
+        practice.follow = Follow::default();
     }
 
     pub fn add_builtin_prayer_by_catalog_id(&mut self, catalog_id: &str) {
@@ -789,12 +840,38 @@ pub fn learning_to_practice_stage(stage: LearningStage) -> PracticeStage {
     }
 }
 
-fn completed_stages_before(stage: LearningStage) -> Vec<PracticeStage> {
-    let target = learning_to_practice_stage(stage).index();
-    PracticeStage::ALL
-        .into_iter()
-        .filter(|s| s.index() < target)
-        .collect()
+/// The exercise an item is ready for. Once every stage is passed, the quiz
+/// takes turns with recalling the whole text.
+fn exercise_stage(item: &MemoryItem) -> LearningStage {
+    match item.review.current_stage {
+        LearningStage::ReferenceQuiz if item.review.total_reviews % 2 == 1 => {
+            LearningStage::FirstLetters
+        }
+        stage => stage,
+    }
+}
+
+fn build_exercise(item: &MemoryItem, deck: &[MemoryItem], stage: LearningStage) -> ActiveExercise {
+    let round = item.review.total_reviews;
+    let exercise = match stage {
+        LearningStage::Read => return ActiveExercise::Read,
+        LearningStage::ClozeLight | LearningStage::ClozeHeavy => ActiveExercise::Cloze(
+            ClozeExercise::for_stage(&item.text, &item.key.language, stage, round),
+        ),
+        LearningStage::PhraseOrder => ActiveExercise::PhraseOrder(PhraseOrderExercise::new(&item.text)),
+        LearningStage::FirstLetters => ActiveExercise::FirstLetter(
+            FirstLetterExercise::with_language(&item.text, &item.key.language),
+        ),
+        LearningStage::ReferenceQuiz => {
+            // Halved, since only every other round is a quiz at the last stage.
+            ActiveExercise::ReferenceQuiz(ReferenceQuizExercise::new(item, deck, round / 2))
+        }
+    };
+    // A text too short for the exercise can still be asked for as a whole.
+    if exercise.tally().is_none() {
+        return ActiveExercise::ReferenceQuiz(ReferenceQuizExercise::new(item, deck, round));
+    }
+    exercise
 }
 
 pub fn format_memory_key_badge(key: &MemoryItemKey) -> String {
@@ -829,5 +906,149 @@ mod tests {
         assert_eq!(state.theme_mode, ThemeMode::Dark);
         state.cycle_theme();
         assert_eq!(state.theme_mode, ThemeMode::Light);
+    }
+
+    fn practising(prayers: &[&str]) -> AppState {
+        let mut state = AppState::new();
+        state.memorize_store = MemorizeStore::at(
+            std::env::temp_dir().join(format!("vesper-practice-{}", next_turn())),
+        );
+        state.memorize_data = MemorizeData::default();
+        for id in prayers {
+            state.add_builtin_prayer_by_catalog_id(id);
+        }
+        state.start_daily_memorize_session();
+        state
+    }
+
+    fn practice(state: &AppState) -> &ActivePracticeState {
+        state.active_practice.as_ref().unwrap()
+    }
+
+    /// Answers the next question right or wrong.
+    fn answer(state: &mut AppState, right: bool) {
+        let options: Vec<bool> = match &practice(state).exercise {
+            ActiveExercise::Cloze(ex) => {
+                let i = ex.current().unwrap();
+                ex.blanks[i].options.iter().map(|o| o == ex.answer(i)).collect()
+            }
+            ActiveExercise::PhraseOrder(ex) => {
+                ex.options().iter().map(|&i| i == ex.placed.len()).collect()
+            }
+            ActiveExercise::ReferenceQuiz(ex) => {
+                (0..4).map(|i| i == ex.question.correct_index).collect()
+            }
+            ActiveExercise::FirstLetter(ex) => {
+                let first = ex.current_word().unwrap().chars().next().unwrap();
+                if !right {
+                    state.practice_letter('#');
+                    return state.practice_peek();
+                }
+                assert!(state.practice_letter(first));
+                return;
+            }
+            other => panic!("nothing to answer in {other:?}"),
+        };
+        assert!(state.practice_choose(options.iter().position(|o| *o == right).unwrap()));
+    }
+
+    fn answer_all(state: &mut AppState, right: bool) {
+        while practice(state).result.is_none() {
+            answer(state, right);
+        }
+    }
+
+    #[test]
+    fn an_empty_deck_starts_no_session() {
+        let mut state = practising(&[]);
+        assert!(state.active_practice.is_none());
+        assert_eq!(state.review_count(3), 0);
+        state.start_freeplay_session(FreeplayFilter::all());
+        assert!(state.active_practice.is_none());
+    }
+
+    #[test]
+    fn reading_leads_to_an_exercise_and_is_not_a_success() {
+        let mut state = practising(&["glory-be::eng"]);
+        assert!(matches!(practice(&state).exercise, ActiveExercise::Read));
+        let before = state.memorize_data.clone();
+        state.practice_next();
+        assert!(matches!(practice(&state).exercise, ActiveExercise::Cloze(_)));
+        assert_eq!(state.memorize_data, before);
+        // Going on without answering is not possible.
+        state.practice_next();
+        assert!(practice(&state).session.reviewed.is_empty());
+        answer_all(&mut state, true);
+        assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Easy);
+        assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::ClozeHeavy);
+        state.practice_next();
+        assert!(matches!(
+            practice(&state).exercise,
+            ActiveExercise::Complete { was_daily: true, items_reviewed: 1, right_pct: Some(100), .. }
+        ));
+    }
+
+    #[test]
+    fn every_exercise_is_rated_by_what_was_right() {
+        for stage in [
+            PracticeStage::Cloze,
+            PracticeStage::PhraseOrder,
+            PracticeStage::FirstLetter,
+            PracticeStage::ReferenceQuiz,
+        ] {
+            for (right, rating) in [(true, ReviewRating::Easy), (false, ReviewRating::Again)] {
+                let mut state = practising(&["glory-be::eng"]);
+                state.practice_select_stage(stage);
+                answer_all(&mut state, right);
+                assert_eq!(practice(&state).session.reviewed[0].1, rating, "{stage:?}");
+                assert_eq!(practice(&state).result.as_ref().unwrap().tally.all_right(), right);
+            }
+            // Giving up counts as not known.
+            let mut state = practising(&["glory-be::eng"]);
+            state.practice_select_stage(stage);
+            state.practice_show_rest();
+            assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Again);
+        }
+    }
+
+    #[test]
+    fn looking_at_the_text_first_is_not_knowing_it() {
+        let mut state = practising(&["glory-be::eng"]);
+        state.practice_next();
+        state.practice_select_stage(PracticeStage::Read);
+        state.practice_next();
+        answer_all(&mut state, true);
+        assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Hard);
+        // Nor is starting over after a mistake.
+        let mut state = practising(&["glory-be::eng"]);
+        state.practice_next();
+        answer(&mut state, false);
+        state.practice_select_stage(PracticeStage::ReferenceQuiz);
+        answer_all(&mut state, true);
+        assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Hard);
+    }
+
+    #[test]
+    fn a_session_of_two_shows_each_and_brings_back_the_missed_one() {
+        let mut state = practising(&["glory-be::eng", "lords-prayer::lat"]);
+        assert_eq!(state.review_count(3), 2);
+        let mut shown = Vec::new();
+        for right in [false, true, true] {
+            shown.push(practice(&state).item.clone().unwrap());
+            state.practice_next();
+            answer_all(&mut state, right);
+            // Its answers are still those of the same item.
+            assert_eq!(practice(&state).item, shown.last().cloned());
+            state.practice_next();
+        }
+        assert_eq!(shown[0], shown[2]);
+        assert_ne!(shown[0], shown[1]);
+        assert!(matches!(
+            practice(&state).exercise,
+            ActiveExercise::Complete { was_daily: true, items_reviewed: 2, right_pct: Some(67), .. }
+        ));
+        // Nothing is due any more, yet there is something to go over.
+        assert_eq!(state.due_count(), 0);
+        assert_eq!(state.review_count(1), 1);
     }
 }

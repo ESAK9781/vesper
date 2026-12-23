@@ -628,11 +628,8 @@ impl BibleApp {
         if command || self.state.overlay.is_some() || self.state.note_editor_open {
             return;
         }
-        if self.state.active_practice.is_some()
-            && let Some(letter) = event.keystroke.key_char.as_ref().and_then(|s| s.chars().next())
-            && self.state.practice_handle_first_letter_char(letter)
-        {
-            cx.notify();
+        let typed = event.keystroke.key_char.as_ref().and_then(|s| s.chars().next());
+        if self.practice_key(key, typed, cx) {
             return;
         }
         if self.state.active_tab == AppTab::Read {
