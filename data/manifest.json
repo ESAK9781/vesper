@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "description": "Public Domain / CC0 Bible translations and commentaries that may be mirrored in this repository (see data/LICENSES.md). Copyrighted resources are never listed here.",
+  "source": {
+    "api_base_url": "https://bible.helloao.org/api",
+    "commentary_prefix": "c"
+  },
+  "corpus_dir": "data/corpus",
+  "bundled_starter_file": "data/bundled/starter.json",
+  "translations": [
+    { "id": "BSB", "code": "BSB", "name": "Berean Standard Bible", "language": "eng", "language_name": "English", "license": "CC0-1.0 / Public Domain", "starter": true },
+    { "id": "ENGWEBP", "code": "WEB", "name": "World English Bible", "language": "eng", "language_name": "English", "license": "Public Domain", "starter": false },
+    { "id": "eng_kjv", "code": "KJV", "name": "King James Version (1769)", "language": "eng", "language_name": "English", "license": "Public Domain", "starter": true },
+    { "id": "deu_l12", "code": "L12", "name": "Lutherbibel 1912", "language": "deu", "language_name": "Deutsch", "license": "Public Domain", "starter": true },
+    { "id": "deu_elo", "code": "ELO", "name": "Unrevidierte Elberfelder (1905)", "language": "deu", "language_name": "Deutsch", "license": "Public Domain", "starter": false },
+    { "id": "lat_clv", "code": "CLV", "name": "Clementine Vulgate (1598)", "language": "lat", "language_name": "Latina", "license": "Public Domain", "starter": true }
+  ],
+  "commentaries": [
+    { "id": "matthew-henry", "name": "Matthew Henry's Commentary", "language": "eng", "license": "Public Domain" },
+    { "id": "adam-clarke", "name": "Adam Clarke's Commentary", "language": "eng", "license": "Public Domain" },
+    { "id": "jamieson-fausset-brown", "name": "Jamieson-Fausset-Brown Commentary", "language": "eng", "license": "Public Domain" },
+    { "id": "john-gill", "name": "John Gill's Exposition of the Bible", "language": "eng", "license": "Public Domain" },
+    { "id": "catena", "name": "Catena Aurea (Thomas Aquinas)", "language": "eng", "license": "Public Domain" }
+  ],
+  "starter_chapters": [
+    { "book": "GEN", "chapter": 1 },
+    { "book": "PSA", "chapter": 23 },
+    { "book": "MAT", "chapter": 6 },
+    { "book": "JHN", "chapter": 1 },
+    { "book": "JHN", "chapter": 3 },
+    { "book": "ROM", "chapter": 8 }
+  ],
+  "starter_extra_chapters": {
+    "lat_clv": [
+      { "book": "PSA", "chapter": 22, "note": "The Vulgate follows Septuagint psalm numbering: Hebrew Psalm 23 (The Lord is my shepherd) is Vulgate Psalm 22 (Dominus regit me)." }
+    ]
+  },
+  "never_bundle": [
+    { "id": "enduring-word", "name": "David Guzik's Enduring Word Commentary", "reason": "Copyrighted; fetched live on demand and cached locally on the user's device only." }
+  ]
+}
