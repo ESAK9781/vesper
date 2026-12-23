@@ -15,7 +15,7 @@ use crate::ui::kit::{
     segmented, switch,
 };
 use crate::ui::reader::language_name;
-use crate::ui::sheets::SearchState;
+use crate::ui::search::SearchState;
 use crate::vespers::Part;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
@@ -437,6 +437,7 @@ impl BibleApp {
                 layout,
                 theme,
             ))
+            .child(self.missing_books_switch(layout, cx))
             .child(div().flex().child(
                 quiet_button("add-translations", "Add translations", layout, theme).on_click(cx.listener(
                     |app, _: &ClickEvent, _, cx| {
@@ -446,6 +447,53 @@ impl BibleApp {
                 )),
             ))
             .into_any_element()
+    }
+
+    fn missing_books_switch(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.state.theme;
+        let on = self.state.fill_missing_books;
+        let favourite = self.state.favourite();
+        let detail = match self.state.loans.get(&favourite.id).filter(|_| on) {
+            None => "Books your translation leaves out, such as Tobit or Maccabees, come from the best known one in \
+                     its language that has them, for reading and searching. When off, they aren’t listed."
+                .to_string(),
+            Some(loans) if loans.is_empty() => {
+                format!("No other translation in its language has more books than the {}.", favourite.name)
+            }
+            Some(loans) => {
+                let from: Vec<_> = loans.iter().map(|l| l.from.name.as_str()).collect();
+                let count = loans.iter().map(|l| l.books.len()).sum();
+                format!(
+                    "The {} takes {} from the {}.",
+                    favourite.name,
+                    count_of(count, "book", "books"),
+                    from.join(" and the ")
+                )
+            }
+        };
+        div()
+            .id("missing-books")
+            .flex()
+            .items_center()
+            .gap(px(14.0))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(layout.ui_text())
+                            .text_color(theme.text_primary)
+                            .child("Fill in missing books"),
+                    )
+                    .child(note(detail, layout, theme)),
+            )
+            .child(switch(on, theme))
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.set_fill_missing_books(!on, cx)))
     }
 
     /// Looks only once, since the list is drawn again with every movement.
@@ -1047,7 +1095,8 @@ impl BibleApp {
         self.state = AppState::new();
         self.settings = SettingsPlace::default();
         let turn = self.search.turn + 1;
-        self.search = SearchState { turn, ..SearchState::default() };
+        self.search = SearchState::default();
+        self.search.turn = turn;
         for input in [&self.search_input, &self.translation_input, &self.language_input, &self.note_input] {
             input.update(cx, |input, cx| input.set_text("", cx));
         }

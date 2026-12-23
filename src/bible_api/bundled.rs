@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::catalog::{CatalogEntry, Extent};
 use super::helloao::normalize_book_id;
-use crate::models::{Book, Chapter, TranslationInfo};
+use crate::models::{Book, Chapter, Testament, TranslationInfo};
 
 const STARTER_JSON: &str = include_str!("../../data/bundled/starter.json");
 
@@ -73,8 +73,11 @@ pub fn bundled_catalog() -> Vec<CatalogEntry> {
                 "lat" => "Latin".into(),
                 _ => info.language_name.clone(),
             },
-            info,
             extent: Extent::Whole,
+            deuterocanon: bundled_translation(&info.id).map_or(0, |t| {
+                t.books.iter().filter(|b| b.testament == Testament::Deuterocanon).count() as u32
+            }),
+            info,
         })
         .collect()
 }

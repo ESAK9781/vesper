@@ -1,4 +1,5 @@
-use crate::models::PassageRef;
+use crate::bible_api::fold;
+use crate::models::{Book, PassageRef};
 
 /// Book entry mapping canonical 3-letter USFM ID to canonical English display name
 /// and all recognized English, German, and Latin names & abbreviations.
@@ -597,6 +598,39 @@ pub fn parse_reference(input: &str) -> Option<PassageRef> {
     }
 }
 
+/// What a reader typed to go somewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedPassage {
+    pub passage: PassageRef,
+    /// Only a book was named, which may just as well be a word to look for.
+    pub book_only: bool,
+}
+
+/// Like [`parse_reference`], but also knows books by the names they have in
+/// the reader's translation, and accepts a book by itself.
+pub fn parse_typed(input: &str, books: &[Book]) -> Option<TypedPassage> {
+    let input = input.trim();
+    let named = |name: &str| {
+        let name = fold(name.trim());
+        books.iter().find(|b| fold(&b.name) == name).map(|b| b.id.clone())
+    };
+    let whole = |id: String| TypedPassage { passage: PassageRef::chapter(id, 1), book_only: true };
+    if let Some(id) = named(input) {
+        return Some(whole(id));
+    }
+    let own = split_book_and_numbers(input).and_then(|(book, numbers)| {
+        let id = named(book)?;
+        // The numbers are read the same way with any book.
+        let passage = parse_reference(&format!("GEN {numbers}"))?;
+        Some(PassageRef { book_id: id, ..passage })
+    });
+    if let Some(passage) = own.or_else(|| parse_reference(input)) {
+        return Some(TypedPassage { passage, book_only: false });
+    }
+    let name = normalize_book_name(input);
+    (name.len() >= 3).then(|| exact_book_id(&name)).flatten().map(|id| whole(id.into()))
+}
+
 /// Split input into `(book_part, numeric_part)`.
 ///
 /// Finds the boundary where the chapter/verse specification begins, while preserving
@@ -689,28 +723,11 @@ fn resolve_book_id(raw_book: &str) -> Option<&'static str> {
         return None;
     }
 
-    // 1. Exact match against USFM IDs or alias table
-    for entry in BOOK_TABLE {
-        if entry.usfm.eq_ignore_ascii_case(&norm) {
-            return Some(entry.usfm);
-        }
-        if entry.aliases.iter().any(|&a| a == norm) {
-            return Some(entry.usfm);
-        }
+    if let Some(id) = exact_book_id(&norm) {
+        return Some(id);
     }
 
-    // Also try without spaces (e.g., "1cor" vs "1 cor")
-    let no_spaces: String = norm.chars().filter(|c| *c != ' ').collect();
-    for entry in BOOK_TABLE {
-        if entry.aliases.iter().any(|&a| {
-            let a_compact: String = a.chars().filter(|c| *c != ' ').collect();
-            a_compact == no_spaces
-        }) {
-            return Some(entry.usfm);
-        }
-    }
-
-    // 2. Unambiguous prefix match (minimum 3 chars) so partial typing in Cmd+K works smoothly
+    // Unambiguous prefix match (minimum 3 chars) so partial typing in Cmd+K works smoothly
     if norm.len() >= 3 {
         let mut matched: Option<&'static str> = None;
         for entry in BOOK_TABLE {
@@ -731,6 +748,30 @@ fn resolve_book_id(raw_book: &str) -> Option<&'static str> {
         }
     }
 
+    None
+}
+
+/// A normalized name that is in the table as it stands, with or without spaces.
+fn exact_book_id(norm: &str) -> Option<&'static str> {
+    for entry in BOOK_TABLE {
+        if entry.usfm.eq_ignore_ascii_case(&norm) {
+            return Some(entry.usfm);
+        }
+        if entry.aliases.iter().any(|&a| a == norm) {
+            return Some(entry.usfm);
+        }
+    }
+
+    // Also try without spaces (e.g., "1cor" vs "1 cor")
+    let no_spaces: String = norm.chars().filter(|c| *c != ' ').collect();
+    for entry in BOOK_TABLE {
+        if entry.aliases.iter().any(|&a| {
+            let a_compact: String = a.chars().filter(|c| *c != ' ').collect();
+            a_compact == no_spaces
+        }) {
+            return Some(entry.usfm);
+        }
+    }
     None
 }
 
@@ -786,6 +827,29 @@ fn normalize_book_name(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_a_translation_s_own_names_and_books_alone() {
+        let book = |id: &str, name: &str| Book {
+            id: id.into(),
+            name: name.into(),
+            abbrev: name.into(),
+            testament: crate::models::Testament::Old,
+            chapter_count: 9,
+        };
+        let books = [book("1ES", "1 Esdras"), book("PS2", "Psalm 151"), book("EXO", "Éxodo")];
+        let typed = |input: &str| {
+            parse_typed(input, &books).map(|t| (t.passage.book_id, t.passage.chapter, t.passage.verse, t.book_only))
+        };
+        assert_eq!(typed("1 Esdras 3:2"), Some(("1ES".into(), 3, Some(2), false)));
+        assert_eq!(typed("exodo 20"), Some(("EXO".into(), 20, None, false)));
+        assert_eq!(typed("psalm 151"), Some(("PS2".into(), 1, None, true)));
+        assert_eq!(typed("Psalm 23"), Some(("PSA".into(), 23, None, false)));
+        assert_eq!(typed("1 john"), Some(("1JN".into(), 1, None, true)));
+        assert_eq!(typed("John 3:16"), Some(("JHN".into(), 3, Some(16), false)));
+        assert_eq!(typed("still waters"), None);
+        assert_eq!(typed("he"), None);
+    }
 
     #[test]
     fn parses_english_references() {

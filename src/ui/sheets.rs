@@ -1,37 +1,19 @@
-//! Sheets over the page: passages, translations, type and paper, search, saved.
+//! Sheets over the page: passages, translations, type and paper, saved.
 
-use crate::bible_api::SearchHit;
 use crate::models::{PassageRef, Testament, TranslationInfo};
 use crate::parallel::ParallelMode;
 use crate::state::{Overlay, SettingsTab, SidebarTab};
-use crate::study::parse_reference;
 use crate::theme::{ReaderFont, ReadingStyle, ThemeMode};
 use crate::ui::BibleApp;
-use crate::ui::flow::{Type, is_rtl, rtl_wrapped};
 use crate::ui::kit::{
     Icon, Layout, Sheet, contained, heading, icon, icon_button, quiet_button, section_label,
     segmented, switch,
 };
 use crate::ui::reader::{language_name, max_sides, parallel_mode};
-use crate::ui::study_panels::format_passage_ref;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement,
     SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
-use std::time::Duration;
-
-/// Results of the latest search.
-#[derive(Debug, Clone, Default)]
-pub struct SearchState {
-    pub hits: Vec<SearchHit>,
-    pub searching: bool,
-    /// The query the results answer.
-    pub answered: String,
-    /// Raised with every keystroke, so that slow answers can be recognised.
-    pub turn: u64,
-}
-
-const MAX_HITS: usize = 200;
 
 impl BibleApp {
     pub fn render_overlay(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -547,197 +529,6 @@ impl BibleApp {
             .into_any_element()
     }
 
-    // ------------------------------------------------------------------- Search
-
-    /// Runs after each keystroke; waits briefly so fast typing stays smooth.
-    pub fn search_changed(&mut self, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).text().trim().to_string();
-        self.search.turn += 1;
-        let turn = self.search.turn;
-        if query.chars().count() < 2 {
-            self.search = SearchState { turn, ..Default::default() };
-            cx.notify();
-            return;
-        }
-        self.search.searching = true;
-        cx.notify();
-        let source = self.state.bible_repo.source();
-        let id = self.state.current_translation().id.clone();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(140)).await;
-            let current = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                this.read_with(cx, |app, _| app.search.turn == turn).unwrap_or(false)
-            };
-            if !current(&this, cx) {
-                return;
-            }
-            source.ensure_complete(&id).await;
-            if !current(&this, cx) {
-                return;
-            }
-            let text = query.clone();
-            let hits = cx
-                .background_executor()
-                .spawn(async move {
-                    let _ = source.load_complete(&id);
-                    source.search_translation(&id, &text, MAX_HITS)
-                })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                if app.search.turn == turn {
-                    app.search.hits = hits;
-                    app.search.searching = false;
-                    app.search.answered = query;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Return goes to a typed reference, or else to the first result.
-    pub fn search_submitted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = parse_reference(self.search_input.read(cx).text()).or_else(|| {
-            let hit = self.search.hits.first()?;
-            Some(PassageRef::verse(hit.book_id.clone(), hit.chapter, hit.verse))
-        });
-        if let Some(passage) = target {
-            self.close_overlay(window, cx);
-            self.go_to(passage, cx);
-        }
-    }
-
-    fn render_search(&mut self, layout: Layout, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.state.theme;
-        let query = self.search_input.read(cx).text().trim().to_string();
-        let reference = parse_reference(&query);
-        let row = |id: SharedString| {
-            div()
-                .id(id)
-                .w_full()
-                .px(px(if layout.phone { 20.0 } else { 22.0 }))
-                .py(px(9.0))
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_surface_hover))
-                .active(move |s| s.bg(theme.bg_surface_hover))
-        };
-        let title = |text: String| {
-            div()
-                .text_size(px(14.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.rubric)
-                .child(text)
-        };
-        let label = |text: String| {
-            div()
-                .px(px(if layout.phone { 20.0 } else { 22.0 }))
-                .py(px(6.0))
-                .child(section_label(text, layout, theme))
-        };
-
-        let mut results = div().flex().flex_col();
-        if let Some(passage) = reference {
-            results = results.child(
-                row("go-to-reference".into())
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(icon(Icon::Book, 18.0, theme.rubric))
-                    .child(title(format!("Go to {}", format_passage_ref(&passage, None))))
-                    .on_click(open_result(passage, cx)),
-            );
-        }
-        if query.chars().count() < 2 {
-            let recent: Vec<_> = self.state.study.history.iter().take(8).cloned().collect();
-            if recent.is_empty() {
-                results = results.child(label("Try “John 3:16” or “still waters”".into()));
-            } else {
-                results = results.child(label("Recently read".into()));
-            }
-            for (i, entry) in recent.into_iter().enumerate() {
-                let name = entry.label.clone();
-                results = results.child(
-                    row(format!("recent-{i}").into())
-                        .child(div().text_size(px(15.0)).child(name))
-                        .on_click(open_result(entry.passage, cx)),
-                );
-            }
-        } else if self.search.searching && self.search.answered.is_empty() {
-            results = results.child(label("Searching the whole Bible…".into()));
-        } else if self.search.hits.is_empty() && !self.search.searching {
-            results = results.child(label(format!(
-                "Nothing found in {}",
-                self.state.current_translation().name
-            )));
-        } else {
-            let count = self.search.hits.len();
-            results = results.child(label(if count >= MAX_HITS {
-                format!("First {MAX_HITS} verses")
-            } else if count == 1 {
-                "1 verse".into()
-            } else {
-                format!("{count} verses")
-            }));
-        }
-        let ty = Type {
-            font: self.state.typography.font.family_name(),
-            size: 16.0,
-            line_height: 23.0,
-            color: theme.text_primary,
-        };
-        let room = if layout.phone { layout.width - 40.0 } else { 556.0 };
-        let hits = std::mem::take(&mut self.search.hits);
-        if query.chars().count() >= 2 {
-            results = results.children(hits.iter().enumerate().map(|(i, hit)| {
-                row(format!("hit-{i}").into())
-                    .child(title(format!("{} {}:{}", hit.book_name, hit.chapter, hit.verse)))
-                    .child(
-                        div()
-                            .font_family(ty.font)
-                            .text_size(px(ty.size))
-                            .line_height(px(ty.line_height))
-                            .when(is_rtl(&hit.text), |d| d.text_right())
-                            .line_clamp(3)
-                            .children(rtl_wrapped(&hit.text, room, ty, window).into_iter().take(3)),
-                    )
-                    .on_click(open_result(PassageRef::verse(hit.book_id.clone(), hit.chapter, hit.verse), cx))
-            }));
-        }
-        self.search.hits = hits;
-
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .px(px(if layout.phone { 16.0 } else { 22.0 }))
-                    .child(self.input_box(&self.search_input, layout)),
-            )
-            .child(
-                div()
-                    .id("search-results")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pb(px(16.0))
-                    .child(results),
-            );
-        Sheet {
-            id: "search",
-            title: "Search".into(),
-            width: 600.0,
-            tall: true,
-            leading: None,
-        }
-        .render(body, layout, theme, cx)
-    }
-
     // -------------------------------------------------------------------- Saved
 
     fn render_saved(&mut self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
@@ -857,14 +648,4 @@ fn translation_row(
                 app.switch_translation(chosen.id.clone(), cx);
             }
         }))
-}
-
-fn open_result(
-    passage: PassageRef,
-    cx: &mut Context<BibleApp>,
-) -> impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    cx.listener(move |app, _: &ClickEvent, window, cx| {
-        app.close_overlay(window, cx);
-        app.go_to(passage.clone(), cx);
-    })
 }

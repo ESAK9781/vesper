@@ -1,4 +1,4 @@
-use crate::bible_api::{CatalogEntry, DynamicBibleRepository, SourceConfig, bundled};
+use crate::bible_api::{CatalogEntry, DynamicBibleRepository, Loan, SourceConfig, bundled};
 use crate::commentary::{ChapterCommentary, CommentaryManager};
 use crate::data::BibleRepository;
 use crate::memorize::{
@@ -17,6 +17,7 @@ use crate::ui::memorize_view::MemorizeFilter;
 use crate::vespers::Vespers;
 use chrono::Utc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// Most items in a daily practice session.
@@ -224,6 +225,11 @@ pub struct AppState {
 
     /// Translations added in Settings, the only ones offered elsewhere.
     pub library: Vec<TranslationInfo>,
+    /// Books a translation lacks are taken from the most popular one in the same
+    /// language that has them. Otherwise they are left out.
+    pub fill_missing_books: bool,
+    /// Those books, by the id of the translation without them.
+    pub loans: BTreeMap<String, Vec<Loan>>,
     /// Translations picked to read alongside, and what they say here.
     pub parallels: Vec<TranslationInfo>,
     pub parallel_on: bool,
@@ -305,6 +311,8 @@ impl AppState {
             chapter_loading: true,
             chapter_error: None,
             library: prefs.library(),
+            fill_missing_books: prefs.fill_missing_books,
+            loans: prefs.loans,
             parallels: prefs.parallels,
             parallel_on: prefs.parallel_on,
             hide_tab_labels: prefs.hide_tab_labels,
@@ -345,6 +353,26 @@ impl AppState {
 
     pub fn current_translation(&self) -> &TranslationInfo {
         self.bible_repo.translation()
+    }
+
+    /// The translation whose text is on the page: the one being read, or the
+    /// one it takes this book from.
+    pub fn shown_translation(&self) -> &TranslationInfo {
+        self.bible_repo.translation_of(&self.current.book_id)
+    }
+
+    /// The reader's favourite, which gives the verse of the day and is searched.
+    /// Until one is chosen, it is the one being read.
+    pub fn favourite(&self) -> &TranslationInfo {
+        self.vespers.settings.verse_translation.as_ref().unwrap_or(self.current_translation())
+    }
+
+    /// The books a translation takes from others, unless that is turned off.
+    pub fn loans_for(&self, id: &str) -> Vec<Loan> {
+        if !self.fill_missing_books {
+            return Vec::new();
+        }
+        self.loans.get(id).cloned().unwrap_or_default()
     }
 
     pub fn current_chapter(&self) -> Option<&Chapter> {
@@ -428,6 +456,8 @@ impl AppState {
             parallel_mode: self.parallel_mode,
             // Readings of the office are a detour, not the reader's place.
             passage: Some(self.resume_passage.clone().unwrap_or_else(|| self.current.clone())),
+            fill_missing_books: self.fill_missing_books,
+            loans: self.loans.clone(),
         }
     }
 
@@ -541,7 +571,7 @@ impl AppState {
         let (title, text) = self
             .selected_verse_text()
             .ok_or_else(|| "Select a verse first".to_string())?;
-        let translation = self.current_translation();
+        let translation = self.shown_translation();
         let lang = LanguageCode(translation.language.clone());
         let badge = lang.badge();
         let code = translation.code.clone();

@@ -1,8 +1,8 @@
 //! The root view: owns the state, loads texts, and arranges the screen.
 
-use crate::bible_api::BibleSource;
+use crate::bible_api::{BibleSource, Loan, catalog};
 use crate::commentary::CommentaryManager;
-use crate::models::{AppTab, Chapter, PassageRef, TranslationInfo};
+use crate::models::{AppTab, Book, Chapter, PassageRef, TranslationInfo};
 use crate::parallel::{align, counterpart_chapters};
 use crate::state::{AppState, Overlay, Side, SideText};
 use crate::theme::{ThemeMode, TypographySettings};
@@ -12,7 +12,7 @@ use crate::ui::kit::Layout;
 use crate::ui::paintings::Backdrop;
 use crate::ui::reader::ReaderPage;
 use crate::ui::settings::SettingsPlace;
-use crate::ui::sheets::SearchState;
+use crate::ui::search::SearchState;
 use crate::ui::sidebar::{SIDEBAR_OPEN_WIDTH, render_sidebar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::vespers_view::DailyText;
@@ -36,6 +36,10 @@ pub struct BibleApp {
     /// Raised whenever another passage or set of translations is asked for, so
     /// that texts arriving late are not shown in the wrong place.
     load_turn: u64,
+    /// Where to go once the translation being opened is there.
+    pub(super) go_next: Option<PassageRef>,
+    /// Translations whose missing books are being looked for.
+    seeking_loans: HashSet<String>,
     /// Whole translations already asked for.
     downloads: HashSet<String>,
     toast_turn: u64,
@@ -85,6 +89,8 @@ impl BibleApp {
             focus_handle: cx.focus_handle(),
             page: ReaderPage::default(),
             load_turn: 0,
+            go_next: None,
+            seeking_loans: HashSet::new(),
             downloads: HashSet::new(),
             toast_turn: 0,
             picked_book: None,
@@ -111,7 +117,10 @@ impl BibleApp {
             Some(info) if info.id != self.state.current_translation().id => {
                 self.open_translation(info.id, false, cx);
             }
-            _ => self.load_passage(cx),
+            _ => {
+                self.use_loans(cx);
+                self.load_passage(cx);
+            }
         }
     }
 
@@ -203,13 +212,7 @@ impl BibleApp {
         self.picking_daily = false;
         match overlay {
             Overlay::Passages => self.picked_book = None,
-            Overlay::Search => {
-                self.search_input.update(cx, |input, cx| {
-                    input.set_text("", cx);
-                    input.focus(window, cx);
-                });
-                self.search = SearchState::default();
-            }
+            Overlay::Search => self.enter_search(window, cx),
             Overlay::Settings(tab) => self.enter_settings(tab, cx),
             _ => {}
         }
@@ -311,7 +314,7 @@ impl BibleApp {
         self.load_turn += 1;
         let turn = self.load_turn;
         let source = self.state.bible_repo.source();
-        let main_id = self.state.current_translation().id.clone();
+        let main_id = self.state.shown_translation().id.clone();
         let (book, number) = (self.state.current.book_id.clone(), self.state.current.chapter);
         let parallels = self.active_parallels();
 
@@ -451,18 +454,23 @@ impl BibleApp {
                 }
                 match result {
                     Ok((info, books)) => {
-                        let old = app.state.current_translation().id.clone();
+                        let old = app.state.shown_translation().id.clone();
+                        app.state.bible_repo.apply_translation(info, books);
+                        app.use_loans(cx);
+                        let new = app.state.shown_translation().id.clone();
                         let current = &mut app.state.current;
                         // Stay with the same psalm where the numbering differs.
                         if announce
                             && let Some(chapter) =
-                                counterpart_chapters(&old, &info.id, &current.book_id, current.chapter)
+                                counterpart_chapters(&old, &new, &current.book_id, current.chapter)
                                     .first()
                             && *chapter != current.chapter
                         {
                             *current = PassageRef::chapter(current.book_id.clone(), *chapter);
                         }
-                        app.state.bible_repo.apply_translation(info, books);
+                        if let Some(passage) = app.go_next.take() {
+                            app.state.navigate_to(passage);
+                        }
                     }
                     Err(_) => app.toast("That translation couldn’t be opened. Are you online?", cx),
                 }
@@ -515,6 +523,60 @@ impl BibleApp {
         }
         self.save_prefs();
         self.load_passage(cx);
+    }
+
+    // ---------------------------------------------------------- Missing books
+
+    /// Gives the translation being read the books it takes from others, and
+    /// looks for those of the favourite as well.
+    pub(super) fn use_loans(&mut self, cx: &mut Context<Self>) {
+        let reading = self.state.current_translation().clone();
+        let favourite = self.state.favourite().clone();
+        let loans = self.state.loans_for(&reading.id);
+        self.state.bible_repo.apply_loans(loans);
+        if !self.state.fill_missing_books {
+            return;
+        }
+        for info in [reading, favourite] {
+            if self.state.loans.contains_key(&info.id) || !self.seeking_loans.insert(info.id.clone()) {
+                continue;
+            }
+            let source = self.state.bible_repo.source();
+            cx.spawn(async move |this, cx| {
+                let found = find_loans(&source, &info, cx).await;
+                let _ = this.update(cx, |app, cx| {
+                    app.seeking_loans.remove(&info.id);
+                    // Out of reach for now, so the next opening tries again.
+                    let Some(loans) = found else { return };
+                    app.state.loans.insert(info.id.clone(), loans);
+                    app.save_prefs();
+                    if info.id == app.state.current_translation().id {
+                        app.use_loans(cx);
+                        if app.state.chapter_error.is_some() {
+                            app.load_passage(cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub fn set_fill_missing_books(&mut self, on: bool, cx: &mut Context<Self>) {
+        let lent = self.state.shown_translation().id != self.state.current_translation().id;
+        self.state.fill_missing_books = on;
+        self.use_loans(cx);
+        if !on && lent {
+            // The page is in a book that has just gone.
+            let first = self.state.books().first().map_or("GEN".to_string(), |b| b.id.clone());
+            self.state.navigate_to(PassageRef::chapter(first, 1));
+        }
+        if !on && lent || self.state.chapter_error.is_some() {
+            self.load_passage(cx);
+        }
+        self.save_prefs();
+        cx.notify();
     }
 
     // ------------------------------------------------------------- Commentary
@@ -658,7 +720,7 @@ impl BibleApp {
 }
 
 /// Loads a chapter, over the network if need be.
-async fn load_chapter(
+pub(super) async fn load_chapter(
     source: &Arc<BibleSource>,
     id: &str,
     book: &str,
@@ -674,12 +736,8 @@ async fn load_chapter(
 
 /// Whether a translation has a book; `None` if its book list is out of reach.
 async fn has_book(source: &Arc<BibleSource>, id: &str, book: &str, cx: &mut AsyncApp) -> Option<bool> {
-    source.ensure_books(id).await;
-    let (source, id, book) = (source.clone(), id.to_string(), book.to_string());
-    cx.background_executor()
-        .spawn(async move { source.load_books(&id) })
+    books_of(source, id, cx)
         .await
-        .ok()
         .map(|books| books.iter().any(|b| b.id.eq_ignore_ascii_case(&book)))
 }
 
@@ -689,6 +747,45 @@ async fn explain_failure(source: &Arc<BibleSource>, id: &str, book: &str, cx: &m
     } else {
         "Vesper couldn’t reach the text. Check your connection.".into()
     }
+}
+
+/// The books `info` lacks and who has them; `None` if that is out of reach.
+async fn find_loans(
+    source: &Arc<BibleSource>,
+    info: &TranslationInfo,
+    cx: &mut AsyncApp,
+) -> Option<Vec<Loan>> {
+    source.ensure_catalog().await;
+    let list = {
+        let source = source.clone();
+        cx.background_executor().spawn(async move { source.list_catalog() }).await.ok()?
+    };
+    if list.len() <= crate::bible_api::bundled::bundled_library().len() {
+        return None;
+    }
+    let own = books_of(source, &info.id, cx).await?;
+    let mut loans: Vec<Loan> = Vec::new();
+    for (part, lenders) in catalog::lenders(&list, info, &own) {
+        for lender in lenders.into_iter().take(12) {
+            let mut books = books_of(source, &lender.id, cx).await?;
+            books.retain(|b| b.testament == part && !own.iter().any(|o| o.id == b.id));
+            if books.is_empty() {
+                continue;
+            }
+            match loans.iter_mut().find(|l| l.from.id == lender.id) {
+                Some(loan) => loan.books.append(&mut books),
+                None => loans.push(Loan { from: lender.clone(), books }),
+            }
+            break;
+        }
+    }
+    Some(loans)
+}
+
+pub(super) async fn books_of(source: &Arc<BibleSource>, id: &str, cx: &mut AsyncApp) -> Option<Vec<Book>> {
+    source.ensure_books(id).await;
+    let (source, id) = (source.clone(), id.to_string());
+    cx.background_executor().spawn(async move { source.load_books(&id) }).await.ok()
 }
 
 fn local_side(source: &BibleSource, main_id: &str, main: &Chapter, id: &str) -> Option<SideText> {
@@ -739,9 +836,14 @@ async fn prepare_ahead(
 ) {
     let next = this
         .read_with(cx, |app, _| {
-            let mut ids = vec![app.state.current_translation().id.clone()];
+            let next = app.state.neighbour(1);
+            let mut ids = vec![app.state.shown_translation().id.clone()];
             ids.extend(app.active_parallels().into_iter().map(|p| p.id));
-            (ids, app.state.neighbour(1))
+            let own = &app.state.current_translation().id;
+            if !ids.contains(own) {
+                ids.push(own.clone());
+            }
+            (ids, next)
         })
         .ok();
     let Some((ids, next)) = next else { return };

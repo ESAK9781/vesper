@@ -1,7 +1,8 @@
 //! Every translation on offer, and the order to offer them in.
 
 use super::fold;
-use crate::models::TranslationInfo;
+use super::helloao::{CANON, testament_for_book};
+use crate::models::{Book, Testament, TranslationInfo};
 
 /// A translation that can be added, with what is needed to sort and find it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +11,8 @@ pub struct CatalogEntry {
     /// English name of the language, such as "German" for Deutsch.
     pub language: String,
     pub extent: Extent,
+    /// How many deuterocanonical books it has.
+    pub deuterocanon: u32,
 }
 
 /// How much of the Bible a translation has, most first.
@@ -47,7 +50,7 @@ impl Extent {
 const POPULAR: &[&[&str]] = &[
     // English: King James, Berean, World English, American Standard, NET, ...
     &[
-        "eng_kjv", "BSB", "ENGWEBP", "eng_asv", "eng_net", "eng_dra", "eng_gnv", "eng_ylt", "eng_leb",
+        "eng_kjv", "BSB", "ENGWEBP", "eng_asv", "eng_net", "eng_kja", "eng_dra", "eng_gnv", "eng_ylt", "eng_leb",
         "eng_bbe", "eng_dby", "eng_wbs", "eng_rv5",
     ],
     // Spanish: Reina-Valera first
@@ -138,6 +141,39 @@ pub fn find<'a>(entries: &'a [CatalogEntry], language: Option<&str>, query: &str
     found
 }
 
+/// The rest of the Bible for a translation that has only `own`: for each part
+/// it lacks, the books it needs and which translations to ask for them, most
+/// popular first. A translation with some deuterocanonical books has
+/// all that its tradition counts, so nothing is added to those.
+pub fn lenders<'a>(
+    entries: &'a [CatalogEntry],
+    borrower: &TranslationInfo,
+    own: &[Book],
+) -> Vec<(Testament, Vec<&'a TranslationInfo>)> {
+    let has = |id: &str| own.iter().any(|b| b.id.eq_ignore_ascii_case(id));
+    let lacks_canon = |t: Testament| {
+        CANON.iter().any(|(id, _)| testament_for_book(id) == t && !has(id))
+    };
+    let parts = [
+        (Testament::Old, lacks_canon(Testament::Old)),
+        (Testament::Deuterocanon, !own.iter().any(|b| b.testament == Testament::Deuterocanon)),
+        (Testament::New, lacks_canon(Testament::New)),
+    ];
+    parts
+        .into_iter()
+        .filter(|(_, lacking)| *lacking)
+        .map(|(part, _)| {
+            let mut found: Vec<&CatalogEntry> = entries
+                .iter()
+                .filter(|e| e.info.language == borrower.language && e.info.id != borrower.id)
+                .filter(|e| part != Testament::Deuterocanon || e.deuterocanon > 0)
+                .collect();
+            sort_by_popularity(&mut found);
+            (part, found.into_iter().map(|e| &e.info).collect())
+        })
+        .collect()
+}
+
 /// A language to choose from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Language {
@@ -190,6 +226,7 @@ mod tests {
             },
             language: language.2.into(),
             extent,
+            deuterocanon: 0,
         }
     }
 
@@ -220,6 +257,45 @@ mod tests {
         );
         // With every language, the leading translation of each comes first.
         assert_eq!(ids(find(&some(), None, ""))[..3], ["eng_kjv", "deu_l12", "BSB"]);
+    }
+
+    #[test]
+    fn missing_books_come_from_the_most_popular_that_has_them() {
+        let mut all = some();
+        for (id, books) in [("eng_dra", 7), ("eng_other", 15), ("eng_kja", 14)] {
+            let mut lender = entry(id, "Lender", ("eng", "English", "English"), Extent::Whole);
+            lender.deuterocanon = books;
+            all.push(lender);
+        }
+        let book = |id: &str| Book {
+            id: id.into(),
+            name: id.into(),
+            abbrev: id.into(),
+            testament: testament_for_book(id),
+            chapter_count: 1,
+        };
+        let canon: Vec<Book> = CANON.iter().map(|(id, _)| book(id)).collect();
+        let kjv = all.iter().find(|e| e.info.id == "eng_kjv").unwrap().info.clone();
+        let asked = |own: &[Book]| -> Vec<(Testament, Vec<String>)> {
+            lenders(&all, &kjv, own)
+                .into_iter()
+                .map(|(t, l)| (t, l.into_iter().map(|i| i.id.clone()).collect()))
+                .collect()
+        };
+        let found = asked(&canon);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, Testament::Deuterocanon);
+        assert_eq!(found[0].1, ["eng_kja", "eng_dra", "eng_other"]);
+
+        let mut catholic = canon.clone();
+        catholic.push(book("TOB"));
+        assert!(asked(&catholic).is_empty());
+
+        let new_only: Vec<Book> = canon.into_iter().filter(|b| b.testament == Testament::New).collect();
+        let found = asked(&new_only);
+        assert_eq!(found.iter().map(|f| f.0).collect::<Vec<_>>(), [Testament::Old, Testament::Deuterocanon]);
+        assert_eq!(found[0].1[0], "BSB");
+        assert!(!found[0].1.iter().any(|id| id == "deu_l12" || id == "eng_kjv"));
     }
 
     #[test]

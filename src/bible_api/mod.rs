@@ -20,6 +20,7 @@ pub mod bundled;
 pub mod cache;
 pub mod catalog;
 pub mod helloao;
+pub mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,11 +29,13 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, anyhow};
 
 use crate::data::BibleRepository;
-use crate::models::{Book, Chapter, TranslationInfo};
+use crate::models::{Book, Chapter, Testament, TranslationInfo};
+use serde::{Deserialize, Serialize};
 
 pub use bundled::DEFAULT_TRANSLATION_ID;
 pub use cache::{DiskCache, SourceConfig};
 pub use catalog::CatalogEntry;
+pub use search::{SearchFilter, SearchHit};
 pub use helloao::{CompleteText, HELLOAO_API_BASE_URL, HelloAoClient, ParsedChapter};
 
 /// Where a loaded document came from.
@@ -52,15 +55,41 @@ impl Origin {
     }
 }
 
-/// A single full-text search result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchHit {
-    pub translation_id: String,
-    pub book_id: String,
-    pub book_name: String,
-    pub chapter: u16,
-    pub verse: u16,
-    pub text: String,
+/// Books one translation takes from another in the same language because it
+/// does not have them itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loan {
+    pub from: TranslationInfo,
+    pub books: Vec<Book>,
+}
+
+impl Loan {
+    pub fn has(&self, book_id: &str) -> bool {
+        self.books.iter().any(|b| b.id.eq_ignore_ascii_case(book_id))
+    }
+}
+
+/// A translation's own books with the lent ones in their places: Old
+/// Testament, deuterocanonical books, New Testament.
+pub fn with_loans(own: &[Book], loans: &[Loan]) -> Vec<Book> {
+    let mut books = own.to_vec();
+    if loans.is_empty() {
+        return books;
+    }
+    for book in loans.iter().flat_map(|l| &l.books) {
+        if !books.iter().any(|b| b.id == book.id) {
+            books.push(book.clone());
+        }
+    }
+    books.sort_by_key(|b| {
+        let part = match b.testament {
+            Testament::Old => 0,
+            Testament::Deuterocanon => 1,
+            Testament::New => 2,
+        };
+        (part, helloao::canonical_book_order(&b.id))
+    });
+    books
 }
 
 type ChapterKey = (String, String, u16);
@@ -379,17 +408,34 @@ impl BibleSource {
         self.complete.lock().ok()?.get(translation_id).cloned()
     }
 
-    /// Finds verses containing every word of `query`, in canonical order.
+    /// Finds verses containing every word of `query`, or with `filter.phrase`
+    /// the words just as they are, among the books that `allows` lets through.
+    /// Those with the exact phrase come first, and then the order of the Bible.
     /// Covers the whole translation once [`Self::load_complete`] has run, and
     /// otherwise the chapters at hand. Blocking.
     pub fn search_translation(
         &self,
         translation_id: &str,
         query: &str,
+        filter: &SearchFilter,
+        allows: impl Fn(&str) -> bool,
         limit: usize,
     ) -> Vec<SearchHit> {
+        let phrase = fold(query.trim());
+        let words: Vec<&str> = phrase.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let allows = |book: &str| filter.allows(book) && allows(book);
         let Some(complete) = self.complete_text(translation_id) else {
-            return self.search_text(query, Some(translation_id), None, limit);
+            let mut hits = self.search_text(query, Some(translation_id), None, usize::MAX);
+            for hit in &mut hits {
+                hit.exact = fold(&hit.text).contains(&phrase);
+            }
+            hits.retain(|h| allows(&h.book_id) && (h.exact || !filter.phrase));
+            hits.sort_by_key(|h| !h.exact);
+            hits.truncate(limit);
+            return hits;
         };
         let known = self
             .indexes
@@ -411,6 +457,7 @@ impl BibleSource {
                                 chapter: chapter.number,
                                 verse: verse.number,
                                 text: verse.text,
+                                exact: false,
                             },
                         })
                     })
@@ -422,21 +469,24 @@ impl BibleSource {
             built
         });
 
-        let phrase = fold(query.trim());
-        let words: Vec<&str> = phrase.split_whitespace().collect();
-        if words.is_empty() {
-            return Vec::new();
+        let mut exact = Vec::new();
+        let mut loose = Vec::new();
+        for v in index.iter().filter(|v| allows(&v.hit.book_id)) {
+            if v.folded.contains(&phrase) {
+                exact.push(SearchHit { exact: true, ..v.hit.clone() });
+                if exact.len() == limit {
+                    break;
+                }
+            } else if !filter.phrase
+                && loose.len() < limit
+                && words.iter().all(|w| v.folded.contains(w))
+            {
+                loose.push(v.hit.clone());
+            }
         }
-        // The exact phrase first, then verses with all the words anywhere.
-        let exact = index.iter().filter(|v| v.folded.contains(&phrase));
-        let loose = index.iter().filter(|v| {
-            !v.folded.contains(&phrase) && words.iter().all(|w| v.folded.contains(w))
-        });
+        exact.append(&mut loose);
+        exact.truncate(limit);
         exact
-            .chain(loose)
-            .take(limit)
-            .map(|v| v.hit.clone())
-            .collect()
     }
 
     /// Loads a chapter from local sources only (memory, disk cache, or bundled).
@@ -640,6 +690,7 @@ impl BibleSource {
                         chapter: chapter.number,
                         verse: verse.number,
                         text: verse.text.clone(),
+                        exact: false,
                     });
                 }
             }
@@ -720,6 +771,9 @@ fn is_pointing(c: char) -> bool {
 pub struct DynamicBibleRepository {
     source: Arc<BibleSource>,
     translation: TranslationInfo,
+    own_books: Vec<Book>,
+    loans: Vec<Loan>,
+    /// Its own and the lent ones.
     books: Vec<Book>,
 }
 
@@ -765,6 +819,8 @@ impl DynamicBibleRepository {
         Self {
             source,
             translation,
+            own_books: books.clone(),
+            loans: Vec::new(),
             books,
         }
     }
@@ -791,7 +847,25 @@ impl DynamicBibleRepository {
     /// Applies a translation prepared elsewhere (non-blocking).
     pub fn apply_translation(&mut self, info: TranslationInfo, books: Vec<Book>) {
         self.translation = info;
-        self.books = books;
+        self.books = books.clone();
+        self.own_books = books;
+        self.loans.clear();
+    }
+
+    /// Adds the books this translation lacks, or with none takes them away.
+    pub fn apply_loans(&mut self, loans: Vec<Loan>) {
+        self.books = with_loans(&self.own_books, &loans);
+        self.loans = loans;
+    }
+
+    /// The translation whose text a book is read in: this one, unless the book
+    /// is lent.
+    pub fn translation_of(&self, book_id: &str) -> &TranslationInfo {
+        if self.own_books.iter().any(|b| b.id.eq_ignore_ascii_case(book_id)) {
+            return &self.translation;
+        }
+        let lender = self.loans.iter().find(|l| l.has(book_id));
+        lender.map_or(&self.translation, |l| &l.from)
     }
 
     /// Loads any chapter of any translation (see [`BibleSource::load_chapter`]).

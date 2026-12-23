@@ -116,10 +116,11 @@ impl BibleApp {
 
     /// The chapters a step reads, in the numbering of the current translation.
     fn office_passages(&self, step: &Step) -> Vec<PassageRef> {
-        let id = &self.state.current_translation().id;
+        let repo = &self.state.bible_repo;
         step.passages
             .iter()
             .flat_map(|p| {
+                let id = &repo.translation_of(&p.book_id).id;
                 counterpart_chapters(PLAN_NUMBERING, id, &p.book_id, p.chapter)
                     .into_iter()
                     .map(|c| PassageRef::chapter(p.book_id.clone(), c))
@@ -839,6 +840,7 @@ impl BibleApp {
         cx: &mut Context<Self>,
     ) {
         self.change_vespers(|v| v.settings.verse_translation = info, cx);
+        self.use_loans(cx);
         self.load_daily_verse(cx);
         self.open_overlay(Overlay::Settings(SettingsTab::Vespers), window, cx);
     }

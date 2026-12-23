@@ -75,7 +75,7 @@ impl BibleApp {
             return;
         };
         let label = self.selected_label();
-        let code = &self.state.current_translation().code;
+        let code = &self.state.shown_translation().code;
         cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{label} ({code})")));
         self.toast(format!("Copied {label}"), cx);
     }

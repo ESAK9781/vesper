@@ -129,6 +129,7 @@ const DEUTEROCANON: &[(&str, &str)] = &[
     ("PS2", "Ps 151"),
     ("3MA", "3 Macc"),
     ("4MA", "4 Macc"),
+    ("DAG", "Dan Gr"),
 ];
 
 /// Normalizes a book id to canonical upper-case USFM form (`"jhn"` -> `"JHN"`).
@@ -217,17 +218,21 @@ struct RawTranslation {
     number_of_books: u32,
     #[serde(default)]
     total_number_of_verses: u32,
+    #[serde(default)]
+    number_of_apocryphal_books: u32,
 }
 
 impl From<RawTranslation> for CatalogEntry {
     fn from(raw: RawTranslation) -> Self {
         let extent = Extent::of(raw.number_of_books, raw.total_number_of_verses);
+        let deuterocanon = raw.number_of_apocryphal_books;
         let english = raw.language_english_name.clone().filter(|s| !s.trim().is_empty());
         let info = TranslationInfo::from(raw);
         CatalogEntry {
             language: english.unwrap_or_else(|| info.language_name.clone()),
             info,
             extent,
+            deuterocanon,
         }
     }
 }

@@ -92,6 +92,7 @@ icons! {
     ChevronLeft => r##"<path d="M14.5 5.5L8 12l6.5 6.5"/>"##,
     ChevronRight => r##"<path d="M9.5 5.5L16 12l-6.5 6.5"/>"##,
     ChevronDown => r##"<path d="M6 9.5l6 6 6-6"/>"##,
+    ChevronUp => r##"<path d="M6 14.5l6-6 6 6"/>"##,
     ArrowUp => r##"<path d="M12 19V5.5M6 11l6-6 6 6"/>"##,
     ArrowDown => r##"<path d="M12 5v13.5M6 13l6 6 6-6"/>"##,
     Swap => r##"<path d="M7 4v15M3.5 15.5L7 19l3.5-3.5M17 20V5M13.5 8.5L17 5l3.5 3.5"/>"##,

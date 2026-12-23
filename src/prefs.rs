@@ -1,12 +1,13 @@
 //! What Vesper remembers between visits: appearance, translations and the
 //! place last read.
 
-use crate::bible_api::bundled::bundled_translation;
+use crate::bible_api::{Loan, bundled::bundled_translation};
 use crate::models::{PassageRef, TranslationInfo};
 use crate::parallel::ParallelMode;
 use crate::platform::{self, fs};
 use crate::theme::{ThemeMode, TypographySettings};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,10 @@ pub struct Prefs {
     pub hide_tab_labels: bool,
     pub parallel_mode: Option<ParallelMode>,
     pub passage: Option<PassageRef>,
+    /// Books a translation lacks are taken from another one.
+    pub fill_missing_books: bool,
+    /// Those books, by the id of the translation without them.
+    pub loans: BTreeMap<String, Vec<Loan>>,
 }
 
 impl Prefs {

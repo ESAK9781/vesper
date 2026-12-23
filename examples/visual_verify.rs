@@ -5,7 +5,7 @@
 
 use bible_app::bible_api::bundled::bundled_translation;
 use bible_app::memorize::add_verse_to_deck;
-use bible_app::models::{AppTab, LanguageCode, PassageRef, TranslationInfo};
+use bible_app::models::{AppTab, LanguageCode, PassageRef, Testament, TranslationInfo};
 use bible_app::parallel::ParallelMode;
 use bible_app::state::{ActiveExercise, Overlay, SettingsTab};
 use bible_app::theme::ThemeMode;
@@ -106,6 +106,40 @@ const STEPS: &[Step] = &[
     ("translations", |app, w, cx| {
         app.set_paper(ThemeMode::Light, cx);
         app.open_overlay(Overlay::Translations, w, cx);
+    }),
+    ("search-reference", |app, w, cx| app.search_for("John 3:16-18", w, cx)),
+    ("search-book", |app, w, cx| app.search_for("mark", w, cx)),
+    ("search-words", |app, w, cx| app.search_for("still waters", w, cx)),
+    ("search-advanced", |app, w, cx| {
+        app.search_for("love", w, cx);
+        app.show_search_filters(true, cx);
+        app.filter_search(
+            |f| {
+                f.set_testament(Some(Testament::New));
+                f.toggle_book("JHN");
+            },
+            cx,
+        );
+    }),
+    ("search-filtered", |app, _, cx| app.show_search_filters(false, cx)),
+    ("missing-books", |app, w, cx| {
+        app.open_overlay(Overlay::Settings(SettingsTab::Translations), w, cx);
+        app.set_fill_missing_books(true, cx);
+    }),
+    ("missing-books-found", |_, _, _| {}),
+    ("search-lent", |app, w, cx| {
+        app.set_paper(ThemeMode::Dark, cx);
+        app.search_for("Tobit 4", w, cx);
+    }),
+    ("search-lent-words", |app, w, cx| app.search_for("almsgiving", w, cx)),
+    ("passages-lent", |app, w, cx| app.open_overlay(Overlay::Passages, w, cx)),
+    ("read-lent", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.go_to(PassageRef::chapter("TOB", 4), cx);
+    }),
+    ("read-lent-off", |app, _, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        app.set_fill_missing_books(false, cx);
     }),
     ("appearance", |app, w, cx| app.open_overlay(Overlay::Appearance, w, cx)),
     ("no-labels", |app, w, cx| {
@@ -310,7 +344,9 @@ fn main() {
                         handle.update(cx, |app, window, cx| act(app, window, cx)).expect("step");
                         // Texts arrive in the background; lists measure on the first frame.
                         let mut image = None;
-                        for wait in [260, 340] {
+                        // Whole translations have to be downloaded first.
+                        let first = if step.starts_with("search") || step.starts_with("missing") { 2500 } else { 260 };
+                        for wait in [first, 340] {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             image = cx
                                 .update_window(handle.into(), |_, window, cx| {

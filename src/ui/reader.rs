@@ -114,7 +114,7 @@ impl BibleApp {
             .filter(|s| !matches!(s.text, SideText::Loading))
             .count();
         let key = PageKey {
-            translation: state.current_translation().id.clone(),
+            translation: state.shown_translation().id.clone(),
             book: chapter.book_id.clone(),
             chapter: chapter.number,
             arrangement,
@@ -508,7 +508,7 @@ impl<'a> PageSheet<'a> {
         if spaced.chars().any(char::is_uppercase) {
             spaced = spaced.chars().flat_map(|c| [c, '\u{2009}']).collect();
         }
-        let translation = self.state.current_translation();
+        let translation = self.state.shown_translation();
         let edition = format!("{} · {}", translation.name, language_name(translation));
         let small = |text: String, color| {
             div().font_family(font).text_size(px(12.5)).text_color(color).child(text)
@@ -639,7 +639,7 @@ impl<'a> PageSheet<'a> {
                 .child(div().text_color(theme.rubric).child(name.to_string()))
                 .children(place.map(|p| div().text_color(theme.text_muted).child(p)))
         };
-        let own = self.state.current_translation();
+        let own = self.state.shown_translation();
         div()
             .w(px(total))
             .pl(px(GUTTER))
