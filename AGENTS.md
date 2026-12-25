@@ -50,6 +50,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - A browser shares only within a tap. The files have to be finished before it, and `navigator.share` called straight from the click handler, before any `await`.
 - An exported text is drawn with Vesper's own fonts, not those of the system. A script that is not built in is fetched from the website, so a new one has to be in `web/fonts` and `script_fonts.rs`, and live, before the apps can export it. `cargo run --example export_samples -- /tmp/samples` makes some of every kind.
 - On Linux a key counts as held until it is let go, because X11 does not say that it repeats. A test that presses the same key twice has to send a `KeyUpEvent` between, or it hangs there and nowhere else.
+- A phone's browser may say that a page being read has no focus, and then `Window::is_window_active` is false. On the web, ask `is_visible` instead. Playwright always claims the focus, so a browser test does not notice unless it replaces `document.hasFocus`.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
 - Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.

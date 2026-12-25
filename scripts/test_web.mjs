@@ -128,12 +128,34 @@ async function touches(context, name) {
   site.close();
 }
 
+/** Time counts while the page is on screen, even if the browser says that it has
+ * no focus, and is saved when it leaves the screen. */
+async function time(context) {
+  const site = await serve(dist);
+  const page = await context.newPage();
+  // Playwright always claims the focus, which phones do not.
+  await page.addInitScript(() => { Document.prototype.hasFocus = () => false; });
+  await page.goto(site.url);
+  await open(page);
+  await page.waitForTimeout(1000);
+  await page.touchscreen.tap(39, page.viewportSize().height - 30); // Vespers, the first tab
+  await page.waitForTimeout(12_000);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const usage = await page.evaluate(() => JSON.parse(localStorage.getItem('vesper:/data/bible-app/usage.json') ?? '{}'));
+  const [day = {}] = Object.values(usage.days ?? {});
+  if (!(day.v >= 10 && day.v <= 16)) throw new Error(`12 seconds of Vespers became ${JSON.stringify(usage)}`);
+  site.close();
+}
+
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const results = await Promise.allSettled((browsers.length ? browsers : ['chromium', 'webkit']).flatMap((kind) => {
   const browser = playwright[kind].launch(kind === 'chromium' && process.env.CHROME_CHANNEL
     ? { channel: process.env.CHROME_CHANNEL } : {});
-  const runs = [['phone', phone, downloads], ['touch', phone, touches], ['desktop', {}, downloads], ...(older ? [['returning', {}, updates]] : [])]
+  const runs = [['phone', phone, downloads], ['touch', phone, touches], ['time', phone, time], ['desktop', {}, downloads], ...(older ? [['returning', {}, updates]] : [])]
     .map(async ([size, options, run]) => {
       const name = `${kind}-${size}`;
       const context = await (await browser).newContext(options);

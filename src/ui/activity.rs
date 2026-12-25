@@ -21,8 +21,10 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// How long someone may read without touching anything. Practice asks for an
-/// answer more often than that.
+/// How long someone may read without touching anything. Prayer is stiller than
+/// reading, and practice asks for an answer more often. A phone darkens by
+/// itself long before.
+const PRAYER_PATIENCE: Duration = Duration::from_secs(600);
 const READING_PATIENCE: Duration = Duration::from_secs(180);
 const PRACTICE_PATIENCE: Duration = Duration::from_secs(90);
 /// Most that is lost when the app is closed by force.
@@ -39,20 +41,18 @@ pub struct Activity {
     span: Span,
     /// The bar pointed at.
     picked: Option<usize>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Activity {
     pub(super) fn new(window: &mut Window, cx: &mut Context<BibleApp>) -> Self {
         let now = Instant::now();
-        let clock = Clock::new(now, window.is_window_active());
+        let clock = Clock::new(now, in_front(window));
         let input = clock.input.clone();
         let subscriptions = [
-            cx.observe_window_activation(window, |app, window, _| {
-                app.count_time();
-                app.activity.clock.set_in_front(window.is_window_active(), Instant::now());
-                app.save_activity();
-            }),
+            cx.observe_window_activation(window, |app, window, _| app.come_or_go(window)),
+            // The last a phone lets a page do before it may be closed.
+            cx.observe_window_visibility(window, |app, _, window, _| app.come_or_go(window)),
             cx.intercept_keystrokes(move |_, _, _| input.set(Instant::now())),
             // What was counted since the last save is not lost with the app.
             cx.on_app_quit(|app, _| {
@@ -72,7 +72,7 @@ impl Activity {
                 let tick = this.update_in(cx, |app, window, cx| {
                     app.count_time();
                     let now = Instant::now();
-                    app.activity.clock.set_in_front(window.is_window_active(), now);
+                    app.activity.clock.set_in_front(in_front(window), now);
                     if now.saturating_duration_since(app.activity.saved) >= SAVE_EVERY {
                         app.save_activity();
                     }
@@ -120,6 +120,13 @@ impl Activity {
     }
 }
 
+/// Whether the reader has Vesper before them. A browser may say that a page
+/// being read is without focus, and phones do, so there it only has to be on
+/// screen.
+fn in_front(window: &Window) -> bool {
+    if cfg!(target_family = "wasm") { window.is_visible() } else { window.is_window_active() }
+}
+
 fn note(input: &std::cell::Cell<Instant>, phase: DispatchPhase) {
     if phase == DispatchPhase::Capture {
         input.set(Instant::now());
@@ -127,11 +134,18 @@ fn note(input: &std::cell::Cell<Instant>, phase: DispatchPhase) {
 }
 
 impl BibleApp {
+    /// The window came to the front or left it.
+    fn come_or_go(&mut self, window: &Window) {
+        self.count_time();
+        self.activity.clock.set_in_front(in_front(window), Instant::now());
+        self.save_activity();
+    }
+
     /// Books the time since the last call to where the reader is. Called every
     /// few seconds and before going anywhere else.
     pub(super) fn count_time(&mut self) {
         let (area, patience) = match self.state.active_tab {
-            AppTab::Vespers => (Area::Vespers, READING_PATIENCE),
+            AppTab::Vespers => (Area::Vespers, PRAYER_PATIENCE),
             AppTab::Read | AppTab::Search | AppTab::Places => (Area::Read, READING_PATIENCE),
             AppTab::Memorize => (Area::Memorize, PRACTICE_PATIENCE),
         };

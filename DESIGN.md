@@ -129,9 +129,11 @@ passage and scroll position, on disk as well.
 ## Activity
 
 `usage.rs` keeps seconds, offices, sessions and chapters by day in `usage.json`,
-on the device only. Time counts while the window is in front and until three
-minutes after the last touch (`Clock`); it is booked before every change of place
-and saved every half minute, and when the window closes or the app quits.
+on the device only. Time counts while the window is in front, or on the web while
+the page is on screen, and until some minutes after the last touch (`Clock`): ten
+in Vespers, three in Read. It is booked before every change of place and saved
+every half minute, when the page leaves the screen, and when the window closes or
+the app quits. Saving adds what another open copy has saved in the meantime.
 
 An office, a memorize session or five minutes in Read keep a day. One missed day
 in seven is forgiven and shown as such; today never ends a streak. The tone is

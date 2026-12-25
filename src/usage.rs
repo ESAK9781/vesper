@@ -140,6 +140,9 @@ pub struct Usage {
     before: Run,
     /// The streak of the memorize page has been taken over.
     memorize_adopted: bool,
+    /// The days as they were last read or saved here.
+    #[serde(skip)]
+    known: BTreeMap<NaiveDate, Day>,
 }
 
 impl Usage {
@@ -148,16 +151,39 @@ impl Usage {
     }
 
     pub fn load() -> Self {
-        fs::read_to_string(Self::path())
+        let mut usage: Self = fs::read_to_string(Self::path())
             .ok()
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        usage.known = usage.days.clone();
+        usage
     }
 
     /// `today` is the last day to keep.
     pub fn save(&mut self, today: NaiveDate) {
-        self.forget_before(today - Days::new(DAYS_KEPT));
+        let first = today - Days::new(DAYS_KEPT);
+        self.forget_before(first);
+        let saved = fs::read_saved(&Self::path()).ok().and_then(|json| serde_json::from_str::<Self>(&json).ok());
+        if let Some(saved) = saved {
+            self.join(&saved, first);
+        }
         crate::prefs::write_json(&Self::path(), self);
+        self.known = self.days.clone();
+    }
+
+    /// Adds what another open copy of Vesper has saved in the meantime, which
+    /// would otherwise be overwritten. Nothing ever becomes less.
+    fn join(&mut self, saved: &Self, first: NaiveDate) {
+        for (date, saved) in saved.days.range(first..) {
+            let known = self.known.get(date).copied().unwrap_or_default();
+            let day = self.day_mut(*date);
+            macro_rules! join {
+                ($($part:ident)*) => {
+                    $(day.$part = day.$part.max(saved.$part.saturating_add(day.$part.saturating_sub(known.$part)));)*
+                };
+            }
+            join!(vespers read memorize offices sessions chapters passages);
+        }
     }
 
     fn forget_before(&mut self, first: NaiveDate) {
@@ -499,6 +525,22 @@ mod tests {
         assert_eq!(usage.streak(day(6)), Streak { current: 6, longest: 40, kept_today: true });
         usage.adopt_memorize(4, 40, Some(day(9)), day(9));
         assert!(!usage.kept(day(9)));
+    }
+
+    #[test]
+    fn two_open_copies_keep_each_others_time() {
+        let mut first = Usage::load();
+        let mut second = Usage::load();
+        first.add_time(day(1), Area::Vespers, 600);
+        first.save(day(1));
+        second.add_time(day(1), Area::Vespers, 30);
+        second.finish_office(day(1));
+        second.save(day(1));
+        first.add_time(day(1), Area::Read, 5);
+        first.save(day(1));
+        first.save(day(1));
+        let expected = Day { vespers: 630, read: 5, offices: 1, ..Day::default() };
+        assert_eq!(Usage::load().day(day(1)), expected);
     }
 
     #[test]

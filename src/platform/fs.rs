@@ -8,6 +8,10 @@ mod imp {
 
     pub use std::fs::{create_dir_all, read_to_string, remove_file, rename, write};
 
+    pub fn read_saved(path: &Path) -> io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
     pub fn exists(path: &Path) -> bool {
         path.exists()
     }
@@ -173,6 +177,14 @@ mod imp {
 
     pub fn create_dir_all(_path: impl AsRef<Path>) -> io::Result<()> {
         Ok(())
+    }
+
+    /// What is saved now, perhaps by another tab. `read_to_string` answers with
+    /// what this one last knew.
+    pub fn read_saved(path: &Path) -> io::Result<String> {
+        storage()
+            .and_then(|s| s.get_item(&format!("{PREFIX}{}", key(path))).ok().flatten())
+            .ok_or_else(missing)
     }
 
     pub fn exists(path: &Path) -> bool {
