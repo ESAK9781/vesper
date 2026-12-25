@@ -1173,6 +1173,7 @@ mod tests {
             Overlay::Appearance,
             Overlay::Search,
             Overlay::Ribbons,
+            Overlay::Share,
         ]
         .into_iter()
         .chain(SettingsTab::ALL.map(Overlay::Settings))

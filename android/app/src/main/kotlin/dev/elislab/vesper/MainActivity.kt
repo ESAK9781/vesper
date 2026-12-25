@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
         asking.toList().also { asking.clear() }.forEach { it() }
     }
 
+    // Registers with Android, which has to happen before the app has started.
+    private val outgoing = Outgoing(this, background)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
@@ -274,10 +277,17 @@ class MainActivity : ComponentActivity() {
 
     // --------------------------------------------------------- The bridge
 
+    private fun packed(id: Int, document: Document): ByteArray = ByteBuffer.allocate(8 + document.body.size)
+        .putInt(id).putInt(document.status).put(document.body).array()
+
     /** Answers `assets/bridge.js`, which describes the messages. */
     @SuppressLint("RequiresFeature")
     private fun answer(view: WebView, message: WebMessageCompat, origin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
         if (!isMainFrame || origin.toString() != HOME) return
+        if (message.type == WebMessageCompat.TYPE_ARRAY_BUFFER) {
+            outgoing.take(message.arrayBuffer) { id, answer -> if (page === view) reply.postMessage(packed(id, answer)) }
+            return
+        }
         val question = try {
             JSONObject(message.data ?: return)
         } catch (_: JSONException) {
@@ -289,9 +299,7 @@ class MainActivity : ComponentActivity() {
         }
         val id = question.optInt("id")
         fun give(document: Document) {
-            val bytes = ByteBuffer.allocate(8 + document.body.size)
-                .putInt(id).putInt(document.status).put(document.body).array()
-            if (page === view) reply.postMessage(bytes)
+            if (page === view) reply.postMessage(packed(id, document))
         }
         fun give(text: String) = give(Document(HttpURLConnection.HTTP_OK, text.toByteArray()))
         when {

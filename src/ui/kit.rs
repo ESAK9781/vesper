@@ -128,6 +128,7 @@ icons! {
     Copy => r##"<rect x="8.5" y="8.5" width="11" height="11.5" rx="1.5"/><path d="M15.5 8.5V5.5A1.5 1.5 0 0 0 14 4H6a1.5 1.5 0 0 0-1.5 1.5V14A1.5 1.5 0 0 0 6 15.5h2.5"/>"##,
     Commentary => r##"<path d="M4 5h16v11.5h-8L7.5 20v-3.5H4zM8 9h8M8 12.5h5"/>"##,
     Share => r##"<path d="M12 15V4M8 7.5L12 3.5l4 4M6 11.5v8h12v-8"/>"##,
+    Download => r##"<path d="M12 3.5V15M8 11.5l4 4 4-4M5 15.5v4h14v-4"/>"##,
     Refresh => r##"<path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4v4h-4"/>"##,
 }
 

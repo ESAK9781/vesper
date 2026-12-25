@@ -245,6 +245,35 @@ own copy, and `Schedule.kt` decides from that when an alarm rings, without the p
 
 Wording is quiet and never blames.
 
+## Sharing
+
+Whatever is read can be passed on or kept, as a picture or as a PDF. One small
+sign opens it, at the place that names the text: beside a chapter's title and at
+its end, on the card of a chosen verse, beside the verse of the day, and after the
+source of a prayer. Search, the deck and the places have none, as they lead to the
+passage. Commentaries are never exported.
+
+The sheet (`src/ui/share.rs`) is the same everywhere: a look at the first page,
+Share, which offers the picture first, and Download, which offers the PDF first.
+Each names the other kind beside it. Where the system has no share menu (Linux,
+some browsers), a single picture is copied instead.
+
+`src/export` makes the files and knows nothing of the screen. It shapes and
+arranges the text itself (`text.rs`, `page.rs`), so that a picture and a PDF come
+from the same pages, and the same on every platform:
+
+- A picture is 1080 wide and up to 1920 high, on the reader's paper. A longer text
+  becomes several, with their numbers. Beyond `MOST_PICTURES` there is only the
+  PDF, and the sheet says so. Nothing is ever cut.
+- A PDF is on white, its page as wide as A4 and as high as Letter, so that it
+  prints whole on both. Its text can be marked and copied, Hebrew and Arabic too.
+- Chosen verses are set as a saying, in the middle of the page; everything else as
+  in the reader, with its initial. The verse of the day stands on its painting.
+- Each names the place, the translation and, small at the foot, Vesper.
+
+`src/platform/share.rs` hands the files over. The page (`web/index.html`) does it
+in a browser, and `Outgoing.kt` on Android.
+
 ## Loading
 
 Anything on the device shows at once. Otherwise the chapter is fetched, then the
@@ -267,11 +296,12 @@ code as the desktop.
 | `src/ui/app.rs` | root view: loading, navigation, keyboard |
 | `src/ui/chrome.rs`, `sheets.rs`, `verse_card.rs` | header and tab bar, sheets, actions on a verse |
 | `src/reminders.rs`, `src/ui/reminders.rs` | reminders: what is chosen and handed to the phone; their page |
+| `src/export`, `src/ui/share.rs`, `src/platform/share.rs` | pictures and PDFs: making them, their sheet, handing them over |
 | `src/ui/settings.rs` | settings, translations, commentaries, starting over |
 | `src/ui/places.rs` | ribbons, favourites and the list of places |
 | `src/ui/activity.rs` | counting time, and the page that shows it |
 | `src/ui/prayer_library.rs` | the prayer library, and the prayers of Vespers |
 | `src/ui/kit.rs` | buttons, switches, sheets, icons |
 | `src/update.rs` | signed self-updates |
-| `android/` | the app around the web build: files, updates, reminders; `bridge.js` lists what it offers the page |
+| `android/` | the app around the web build: files, sharing, updates, reminders; `bridge.js` lists what it offers the page |
 | `web/`, `docs/` | the web app's page and worker; the website |

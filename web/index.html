@@ -103,8 +103,72 @@
       if (!newest) setTimeout(() => location.reload(), 600);
       return { body: new TextEncoder().encode(JSON.stringify(newest ? { state: 'newest' } : { state: 'newer', version: '' })) };
     };
+    if (!inApp) offerFiles();
     if (!inApp && 'serviceWorker' in navigator && location.hostname !== 'localhost') {
       navigator.serviceWorker.register('sw.js').then(keepTexts, console.warn);
+    }
+
+    // Files to share or keep, as [{name, type, bytes}]; see src/platform/share.rs.
+    // The Android app brings its own. Any of these browsers may lack any of it.
+    function offerFiles() {
+      const file = ({ name, type, bytes }) => new File([bytes], name, { type });
+      const answer = (state, place = '') => ({ body: new TextEncoder().encode(JSON.stringify({ state, place })) });
+      const shares = (files) => {
+        try {
+          return typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files });
+        } catch { return false; }
+      };
+      const copies = () => typeof navigator.clipboard?.write === 'function' && 'ClipboardItem' in window;
+
+      // How a file of a kind can be passed on: 'share', 'copy' or ''.
+      window.vesperCanShare = (type) => {
+        const name = type === 'application/pdf' ? 'a.pdf' : 'a.png';
+        if (shares([file({ name, type, bytes: new Uint8Array(1) })])) return 'share';
+        return type === 'image/png' && copies() ? 'copy' : '';
+      };
+      window.vesperShare = async (files) => {
+        const whole = files.map(file);
+        if (!shares(whole)) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': whole[0] })]);
+          return answer('copied');
+        }
+        try {
+          try {
+            await navigator.share({ files: whole });
+          } catch (err) {
+            // Some browsers take only the end of a touch or a click for a wish
+            // of the reader's, which follows what Vesper hears of first.
+            if (err.name !== 'NotAllowedError') throw err;
+            await new Promise((done, fail) => {
+              const names = ['touchend', 'click'];
+              const again = () => { stop(); navigator.share({ files: whole }).then(done, fail); };
+              const late = setTimeout(() => { stop(); fail(err); }, 700);
+              const stop = () => { clearTimeout(late); names.forEach((n) => removeEventListener(n, again, true)); };
+              names.forEach((n) => addEventListener(n, again, true));
+            });
+          }
+          return answer('shared');
+        } catch (err) {
+          if (err.name === 'AbortError') return answer('left');
+          throw err;
+        }
+      };
+      window.vesperSave = async (files) => {
+        // An installed page on an iPhone would show the file with no way back.
+        // Its share sheet can keep files and pictures.
+        if (navigator.standalone === true && shares(files.map(file))) return window.vesperShare(files);
+        for (const [i, one] of files.entries()) {
+          if (i) await new Promise((done) => setTimeout(done, 350));
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(file(one));
+          link.download = one.name;
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        }
+        return answer('saved', 'your downloads');
+      };
     }
 
     // Texts read before the service worker was in charge, on a first visit,

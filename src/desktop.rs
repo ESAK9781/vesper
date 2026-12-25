@@ -4,14 +4,8 @@
 use gpui::{App, Bounds, Pixels, Size, px, size};
 use std::borrow::Cow;
 
-macro_rules! fonts {
-    ($($name:literal),* $(,)?) => {
-        [$(include_bytes!(concat!("../web/fonts/", $name, ".ttf")).as_slice()),*]
-    };
-}
-
 /// The faces of `theme::ReaderFont`, and the interface face of Linux.
-const FONTS: [&[u8]; 12] = fonts![
+const FONTS: [&str; 12] = [
     "EBGaramond-400",
     "EBGaramond-600",
     "EBGaramond-700",
@@ -33,7 +27,7 @@ pub fn prepare(cx: &mut App) {
     if log::set_logger(&Stderr).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }
-    let fonts = FONTS.into_iter().map(Cow::Borrowed).collect();
+    let fonts = FONTS.into_iter().filter_map(crate::export::fonts::built_in).map(Cow::Borrowed).collect();
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         log::error!("could not install fonts: {err:#}");
     }

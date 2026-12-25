@@ -614,7 +614,16 @@ impl BibleApp {
                         div().flex().flex_col().gap(px(size * 0.22)).children(paragraph.lines())
                     })),
             )
-            .child(note(source, layout, theme))
+            .child(
+                div()
+                    .max_w(px(size * 30.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(note(source, layout, theme).min_w_0())
+                    .child(self.share_prayer_button(prayer, layout, cx)),
+            )
     }
 
     // ----------------------------------------------------------------- Vespers

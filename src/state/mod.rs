@@ -127,6 +127,8 @@ pub enum Overlay {
     Appearance,
     Search,
     Ribbons,
+    /// Passing on or keeping a text; see `ui/share.rs`.
+    Share,
     Settings(SettingsTab),
 }
 

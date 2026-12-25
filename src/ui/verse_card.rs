@@ -289,7 +289,7 @@ impl BibleApp {
         div()
             .flex()
             .items_center()
-            .gap(px(if layout.phone { 14.0 } else { 9.0 }))
+            .gap(px(if layout.narrow() { 9.0 } else if layout.phone { 14.0 } else { 9.0 }))
             .children(HighlightColor::ALL.into_iter().map(|color| {
                 let on = active == Some(color);
                 div()
@@ -310,6 +310,12 @@ impl BibleApp {
                         app.highlight_selection(color, cx);
                     }))
             }))
+            .child(div().flex_1())
+            .child(
+                icon_button("share-verses", Icon::Share, "Share or download", false, layout, theme)
+                    .debug_selector(|| "share-verses".into())
+                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.share_selection(window, cx))),
+            )
     }
 
     fn render_actions(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {

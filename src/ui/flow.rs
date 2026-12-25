@@ -250,7 +250,7 @@ pub fn blocks<'a>(verses: impl IntoIterator<Item = (&'a Verse, VerseInk)>) -> Ve
 }
 
 /// Cuts `within` where the words of Jesus begin and end.
-fn red_runs(verse: &Verse, within: Range<usize>) -> Vec<(Range<usize>, bool)> {
+pub(crate) fn red_runs(verse: &Verse, within: Range<usize>) -> Vec<(Range<usize>, bool)> {
     let mut out = Vec::new();
     let mut at = within.start;
     for (start, end) in &verse.red {

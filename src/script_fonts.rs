@@ -1,11 +1,12 @@
 //! Fonts for scripts the web build does not carry from the start. The browser
 //! gives no access to installed fonts, so each is fetched when text first
-//! needs it; the service worker then keeps it.
+//! needs it; the service worker then keeps it. `export/fonts.rs` uses the same
+//! files on every platform.
 
 use std::collections::HashSet;
 
 /// The file under `fonts/scripts/` that can draw a character.
-fn font_for(c: char) -> &'static str {
+pub(crate) fn font_for(c: char) -> &'static str {
     match u32::from(c) {
         0x0590..=0x05FF | 0xFB1D..=0xFB4F => "hebrew",
         0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
@@ -39,7 +40,7 @@ fn font_for(c: char) -> &'static str {
 }
 
 /// Fonts to fetch for these characters, leaving out those already asked for.
-fn wanted<'a>(missing: impl Iterator<Item = &'a str>, asked: &HashSet<&str>) -> Vec<&'static str> {
+pub(crate) fn wanted<'a>(missing: impl Iterator<Item = &'a str>, asked: &HashSet<&str>) -> Vec<&'static str> {
     let mut fonts: Vec<&'static str> = Vec::new();
     for c in missing.flat_map(str::chars) {
         let font = font_for(c);

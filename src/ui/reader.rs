@@ -520,7 +520,8 @@ impl BibleApp {
         let body = match item {
             Item::Masthead(portion) => {
                 let place = PassageRef::chapter(chapter.book_id.clone(), chapter.number);
-                sheet.masthead(portion, self.chapter_star("chapter-star", place, layout, cx)).into_any_element()
+                let share = self.share_chapter_button("share-chapter", layout, cx);
+                sheet.masthead(portion, share, self.chapter_star("chapter-star", place, layout, cx)).into_any_element()
             }
             Item::ColumnTitles => sheet.column_titles().into_any_element(),
             Item::Paragraph(range) => {
@@ -641,7 +642,8 @@ impl BibleApp {
                         .items_center()
                         .gap(px(4.0))
                         .child(self.ribbon_at_end(&place, layout, cx))
-                        .child(self.chapter_star("chapter-star-at-end", place, layout, cx)),
+                        .child(self.chapter_star("chapter-star-at-end", place, layout, cx))
+                        .child(self.share_chapter_button("share-chapter-at-end", layout, cx)),
                 )
             })
             .when(in_office, |d| d.child(self.office_onward(theme.rubric, cx)))
@@ -926,7 +928,7 @@ impl<'a> PageSheet<'a> {
         }
     }
 
-    fn masthead(&self, portion: Option<(u16, u16)>, star: impl IntoElement) -> impl IntoElement {
+    fn masthead(&self, portion: Option<(u16, u16)>, share: impl IntoElement, star: impl IntoElement) -> impl IntoElement {
         let (theme, chapter) = (self.theme, self.chapter);
         let (phone, short) = (self.layout.phone, self.layout.short());
         let font = self.ty.font;
@@ -975,10 +977,10 @@ impl<'a> PageSheet<'a> {
             .child(
                 div()
                     .max_w_full()
-                    // The title stays in the middle, with the star beside it.
-                    .pl(self.layout.target())
+                    // The title stays in the middle between its two buttons.
                     .flex()
                     .items_center()
+                    .child(share)
                     .child(
                         div()
                             .min_w_0()

@@ -17,6 +17,7 @@ pub mod reader;
 pub mod reminders;
 pub mod settings;
 pub mod search;
+pub mod share;
 pub mod sheets;
 pub mod sidebar;
 pub mod study_panels;

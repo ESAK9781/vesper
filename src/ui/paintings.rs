@@ -59,6 +59,12 @@ pub fn painting_for(date: NaiveDate) -> &'static Painting {
 }
 
 impl Backdrop {
+    /// For a picture to share, once it has arrived.
+    pub fn backing(&self) -> Option<crate::export::Backing> {
+        let picture = Arc::new(self.image.as_ref()?.bytes.clone());
+        Some(crate::export::Backing { picture, credit: self.painting.credit.into() })
+    }
+
     /// Fills its parent. The paintings are graded so that `on_painting` text
     /// reads clearly anywhere over this shade, and it is dark before the
     /// picture arrives.

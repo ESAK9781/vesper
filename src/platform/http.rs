@@ -74,10 +74,16 @@ impl Agent {
     #[cfg(not(target_family = "wasm"))]
     pub fn get_text(&self, url: &str) -> Result<String> {
         use anyhow::Context;
+        String::from_utf8(self.get_bytes(url)?).with_context(|| format!("{url} is not text"))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        use anyhow::Context;
         use std::io::Read;
         /// Well above the largest whole translation.
         const LIMIT: u64 = 64 * 1024 * 1024;
-        let mut body = String::new();
+        let mut body = Vec::new();
         self.inner
             .get(url)
             .call()
@@ -90,7 +96,7 @@ impl Agent {
             })?
             .into_reader()
             .take(LIMIT)
-            .read_to_string(&mut body)
+            .read_to_end(&mut body)
             .map_err(|err| anyhow::Error::new(FetchError::Unreachable).context(err))
             .with_context(|| format!("reading body of {url}"))?;
         Ok(body)

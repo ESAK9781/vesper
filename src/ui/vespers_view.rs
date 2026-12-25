@@ -369,7 +369,7 @@ impl BibleApp {
     }
 
     /// `room` is the height there is for the text itself.
-    fn verse_on_painting(&self, daily: &DailyText, room: f32, layout: Layout, window: &Window) -> Div {
+    fn verse_on_painting(&self, daily: &DailyText, room: f32, share: impl IntoElement, layout: Layout, window: &Window) -> Div {
         let typo = self.state.typography;
         let long = daily.text.chars().count() > 180;
         // Long verses are set smaller, so that they still fit the screen.
@@ -416,7 +416,17 @@ impl BibleApp {
                     .line_height(px(ty.line_height))
                     .children(lines),
             )
-            .child(div().font_family(DISPLAY_FONT).text_size(px(19.0)).child(daily.label.clone()))
+            .child(
+                div()
+                    // The place stays in the middle, and the button takes no height.
+                    .my(px(-8.0))
+                    .pl(px(44.0))
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .child(div().min_w_0().font_family(DISPLAY_FONT).text_size(px(19.0)).child(daily.label.clone()))
+                    .child(share),
+            )
             .when(self.state.vespers.settings.verse_translation.is_some(), |d| {
                 d.child(
                     div()
@@ -680,7 +690,7 @@ impl BibleApp {
                     })),
             )
             .children(self.daily.as_ref().map(|daily| {
-                self.verse_on_painting(daily, height - taken, layout, window)
+                self.verse_on_painting(daily, height - taken, self.share_daily_button(cx), layout, window)
                     .child(
                         div()
                             .mt(px(if low { 0.0 } else { 12.0 }))
@@ -1104,18 +1114,16 @@ impl BibleApp {
                         .gap(px(24.0))
                         .child(div())
                         .children(self.daily.as_ref().map(|d| {
-                            self.verse_on_painting(d, layout.height - 320.0, layout, window).child(self.office_onward(on_painting(), cx))
+                            self.verse_on_painting(d, layout.height - 320.0, self.share_daily_button(cx), layout, window).child(self.office_onward(on_painting(), cx))
                         }))
                         .child(self.painting_credit()),
                 )
                 .into_any_element();
         }
-        let (title, text, source): (SharedString, SharedString, String) = {
-            let Some(prayer) = step.prayers.get(place.page).and_then(|id| prayer_by_key(id)) else {
-                return div().flex_1().into_any_element();
-            };
-            (prayer.title.into(), prayer.text.into(), prayer.subtitle.to_string())
+        let Some(prayer) = step.prayers.get(place.page).and_then(|id| prayer_by_key(id)) else {
+            return div().flex_1().into_any_element();
         };
+        let (title, text): (SharedString, SharedString) = (prayer.title.into(), prayer.text.into());
         div()
             .id("office-text")
             .size_full()
@@ -1148,10 +1156,15 @@ impl BibleApp {
                     ))
                     .child(
                         div()
+                            .pl(layout.target())
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .text_center()
                             .text_size(layout.small_text())
                             .text_color(theme.text_muted)
-                            .child(source),
+                            .child(div().min_w_0().child(prayer.subtitle))
+                            .child(self.share_prayer_button(prayer, layout, cx)),
                     )
                     .child(div().flex().justify_center().child(self.office_onward(theme.rubric, cx))),
             )
