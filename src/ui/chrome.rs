@@ -5,6 +5,7 @@ use crate::models::AppTab;
 use crate::state::Overlay;
 use crate::theme::DISPLAY_FONT;
 use crate::ui::BibleApp;
+use crate::ui::flow::is_rtl;
 use crate::ui::kit::{Icon, Layout, icon, icon_button};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Styled, div,
@@ -40,7 +41,9 @@ pub fn jerusalem_cross(size: f32, color: gpui::Hsla) -> impl IntoElement {
 }
 
 impl BibleApp {
-    fn heading_label(&self) -> String {
+    /// The book and the chapter, apart: where room is short the name gives way,
+    /// never the number.
+    fn heading_label(&self) -> (String, u16) {
         let state = &self.state;
         let current = &state.current;
         let book = state
@@ -50,7 +53,7 @@ impl BibleApp {
             .map(|b| b.name.clone())
             .or_else(|| state.current_chapter().map(|c| c.book_name.clone()))
             .unwrap_or_else(|| current.book_id.clone());
-        format!("{book} {}", current.chapter)
+        (book, current.chapter)
     }
 
     /// "KJV", or "CLV · KJV" when reading two together. Where room is short,
@@ -71,6 +74,8 @@ impl BibleApp {
 
     fn render_passage_button(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
+        let (book, chapter) = self.heading_label();
+        let long = book.chars().count() > 12;
         div()
             .id("open-passages")
             .h(layout.target())
@@ -82,7 +87,7 @@ impl BibleApp {
             .gap(px(3.0))
             .font_family(DISPLAY_FONT)
             .text_size(px(match layout.width {
-                w if w < 350.0 => 17.0,
+                w if layout.narrow() || (long && w < 390.0) => 17.0,
                 _ if layout.phone => 19.0,
                 _ => 16.0,
             }))
@@ -90,7 +95,15 @@ impl BibleApp {
             .cursor_pointer()
             .hover(move |s| s.bg(theme.bg_surface_hover))
             .active(move |s| s.bg(theme.bg_surface_hover))
-            .child(div().min_w_0().truncate().child(self.heading_label()))
+            .map(|d| {
+                // Hebrew and Arabic set the number to the left of the name.
+                if is_rtl(&book) {
+                    d.child(div().min_w_0().truncate().child(format!("{book} {chapter}")))
+                } else {
+                    d.child(div().min_w_0().truncate().child(book))
+                        .child(div().flex_shrink_0().ml(px(1.0)).child(chapter.to_string()))
+                }
+            })
             .child(icon(Icon::ChevronDown, 14.0, theme.text_muted))
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
                 app.open_overlay(Overlay::Passages, window, cx);
@@ -176,7 +189,7 @@ impl BibleApp {
                 .border_color(theme.border)
                 .child(
                     div()
-                        .h(px(52.0))
+                        .h(px(layout.bar()))
                         .px(px(8.0))
                         .flex()
                         .items_center()
@@ -200,7 +213,10 @@ impl BibleApp {
                                         .child(self.state.active_tab.label()),
                                 )
                         })
-                        .child(self.render_appearance_button(layout, cx))
+                        // The passage needs the room more; the settings have it too.
+                        .when(!(reading && layout.narrow()), |d| {
+                            d.child(self.render_appearance_button(layout, cx))
+                        })
                         .child(self.render_settings_button(layout, cx)),
                 )
                 .into_any_element();
@@ -352,15 +368,20 @@ impl BibleApp {
     }
 
     /// Without the space below it for the home indicator.
-    pub(super) fn tab_bar_height(&self) -> f32 {
-        if self.state.hide_tab_labels { 46.0 } else { 54.0 }
+    pub(super) fn tab_bar_height(&self, layout: Layout) -> f32 {
+        match (self.state.hide_tab_labels, layout.short()) {
+            (true, true) => 44.0,
+            (true, false) => 46.0,
+            (false, true) => 49.0,
+            (false, false) => 54.0,
+        }
     }
 
     /// Navigation along the bottom of a phone.
     pub fn render_tab_bar(&self, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.state.theme;
         let overlay = self.state.overlay;
-        let (labelled, height) = (!self.state.hide_tab_labels, self.tab_bar_height());
+        let (labelled, height) = (!self.state.hide_tab_labels, self.tab_bar_height(layout));
         let tab = |label: &'static str, glyph: Icon, active: bool| {
             let color = if active { theme.rubric } else { theme.text_muted };
             div()
@@ -372,7 +393,7 @@ impl BibleApp {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(3.0))
+                .gap(px(if layout.short() { 1.0 } else { 3.0 }))
                 .cursor_pointer()
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
@@ -382,6 +403,7 @@ impl BibleApp {
         };
         let active = |kind: AppTab| overlay.is_none() && self.state.active_tab == kind;
         div()
+            .debug_selector(|| "tab-bar".into())
             // The verse card slides up from behind the bar.
             .occlude()
             .w_full()

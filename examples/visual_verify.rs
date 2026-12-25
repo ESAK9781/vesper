@@ -85,6 +85,7 @@ fn creed_at(app: &mut BibleApp, learned: usize, joining: bool) {
             && let Some(portions) = &mut item.portions
         {
             (portions.learned, portions.joining) = (learned, joining);
+            portions.passed = if learned == portions.count() { learned } else { 0 };
         }
     }
     app.state.start_practice_single_item("prayer/nicene-creed/eng");
@@ -514,6 +515,10 @@ const STEPS: &[Step] = &[
         app.state.start_practice_single_item("prayer/nicene-creed/eng");
         cx.notify();
     }),
+    ("practice-creed-read", |app, _, cx| {
+        creed_at(app, 2, false);
+        cx.notify();
+    }),
     ("practice-creed-part", |app, _, cx| {
         creed_at(app, 1, false);
         app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
@@ -530,6 +535,17 @@ const STEPS: &[Step] = &[
         answer(app, true, 150, cx);
     }),
     ("practice-creed-whole-midway", |app, _, cx| answer(app, false, 1, cx)),
+    ("practice-creed-review", |app, _, cx| {
+        creed_at(app, 6, false);
+        for item in &mut app.state.memorize_data.deck.items {
+            if let Some(portions) = item.portions.as_mut().filter(|p| p.is_whole()) {
+                portions.passed += 3;
+            }
+        }
+        app.state.start_practice_single_item("prayer/nicene-creed/eng");
+        app.practice_act(PracticeAction::Stage(LearningStage::FromMemory), cx);
+        answer(app, true, 9, cx);
+    }),
     ("practice-daily", |app, _, cx| {
         app.state.start_daily_memorize_session();
         cx.notify();

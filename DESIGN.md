@@ -30,6 +30,14 @@ the layout as an argument; nothing else asks how wide the window is.
 
 Anything touched with a finger is at least 44 px.
 
+A phone less than 700 px high, such as an iPhone SE, is short (`Layout::short`):
+bars and spacing shrink, and what is said elsewhere on the screen is left out (the
+line over a chapter's title, what each reading style does). Below 360 px it is
+narrow as well (`Layout::narrow`): "Aa" is then only in the settings while reading,
+and a book's name gives way before its chapter number does. The letter keys of a
+short phone are 40 px high, but still a finger's width from row to row. A verse
+tapped where its card will be moves up out of the way.
+
 What the tab bar opens is always a tab, never a sheet over it, and is found again
 as it was left. The bar gives way only to a keyboard that leaves no room for it.
 Android's back button returns from Search and Places to the tab before, and from a
@@ -145,8 +153,15 @@ only the prayers said there.
 The learner is never asked how well something went: every question can be answered
 once, and the share that was right decides when the passage returns. What is shown
 or looked up counts as not known. Reading comes before a new passage and is not a
-success by itself. `scheduler.rs` puts passages learned earlier between the due
-ones; those keep their date.
+success by itself.
+
+**What comes up** (`scheduler.rs`). What is still being learned goes first, two steps
+a day, and comes back daily until it was said by heart. While there is any of it, about
+one question in four is a review and the other reviews wait; they come once nothing
+being learned is due. After that a passage returns after 3, 8, 20 and more days, and
+counts as mastered at three weeks. Mistakes while learning are not held against it,
+and a lapse later on fades as the interval grows. Practice of a passage tapped in the
+list stays with that passage (`FreeplayFilter::only`).
 
 **Stages.** Read, Blanks (a few words missing), Phrases, Gaps (most words missing),
 Letters (first letters, with blanks and punctuation shown), By heart (first letters
@@ -159,11 +174,14 @@ is only shown.
 
 **Long texts** (over 60 words) are learned in portions of about 35, cut by
 `portions.rs` at sentences rather than commas, never where there is no pause. A
-portion goes through the stages up to Letters, two steps a day, and is then joined
-to the one before it, every other time to the three before it. Once all are known
-the text is one item with one schedule, in the last two stages. A text already
-practised as a whole when portions came stays whole. Whoever replaces the text of
-an item calls `MemoryItem::divide`.
+portion goes through the stages up to Letters, and then the seam to the one before is
+practised, from the middle of one to the middle of the other. Once all are known they
+are gone through by heart in overlapping windows. Only then is the whole asked for,
+once; below 60% its windows come again first. Reviews ask for a window too, two at a
+time and always other ones, and never for the whole. The rest of the text stands greyed
+above and below the part, which is scrolled into view. A text already practised as a
+whole before there were windows is only reviewed. Whoever replaces the text of an item
+calls `MemoryItem::divide`.
 
 **A mistake** must be noticed by someone looking at the keys. The passage shakes,
 the line right above the keys and the key pressed turn red, the right word stands in

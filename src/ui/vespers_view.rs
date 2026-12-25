@@ -613,7 +613,7 @@ impl BibleApp {
                 .child(label)
         };
         let bars = if phone {
-            f32::from(layout.insets.top + layout.insets.bottom) + 54.0 + self.tab_bar_height()
+            f32::from(layout.insets.top + layout.insets.bottom) + layout.bar() + 2.0 + self.tab_bar_height(layout)
         } else {
             50.0
         };
@@ -957,7 +957,7 @@ impl BibleApp {
     /// Leads from the chapter of the day back to the verse, or on.
     fn render_daily_bar(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
         let theme = self.state.theme;
-        slim_bar()
+        slim_bar(layout)
             .justify_between()
             .child(
                 div()
@@ -999,7 +999,7 @@ impl BibleApp {
             step.part.label(self.time_of_day()).to_string()
         };
 
-        let bar = slim_bar()
+        let bar = slim_bar(layout)
             .child(
                 icon_button("office-leave", Icon::Close, "Leave for now", false, layout, theme)
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.back_to_tonight(cx))),
@@ -1482,8 +1482,8 @@ impl BibleApp {
 }
 
 /// The bar over whatever Vespers has opened.
-fn slim_bar() -> Div {
-    div().h(px(52.0)).w_full().px(px(8.0)).flex().items_center().gap(px(10.0))
+fn slim_bar(layout: Layout) -> Div {
+    div().h(px(layout.bar())).w_full().px(px(8.0)).flex().items_center().gap(px(10.0))
 }
 
 /// How many lines `text` takes once it is wrapped to `width`.

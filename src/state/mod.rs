@@ -643,8 +643,7 @@ impl AppState {
             .collect()
     }
 
-    /// Items a daily session of at most `max` would hold: those due, and some
-    /// learned earlier. Zero only while there is nothing to practise at all.
+    /// Items a daily session of at most `max` would hold. Zero only while there is nothing to practise at all.
     pub fn review_count(&self, max: usize) -> usize {
         SessionPlanner::build_daily_interleaved(&self.memorize_data.deck.items, Utc::now(), max).len()
     }
@@ -852,21 +851,17 @@ impl AppState {
     }
 
     pub fn start_practice_single_item(&mut self, storage_id: &str) {
-        let Some(item) = self
-            .memorize_data
-            .deck
-            .items
-            .iter()
-            .find(|i| i.key.storage_id() == storage_id)
-            .cloned()
-        else {
-            return;
-        };
-        let now = Utc::now();
-        let mut session = ActiveSession::freeplay(&[item.clone()], FreeplayFilter::all(), now);
-        session.queue = vec![item.key];
-        session.position = 0;
-        self.init_practice_from_session(session);
+        let items = &self.memorize_data.deck.items;
+        if let Some(item) = items.iter().find(|i| i.key.storage_id() == storage_id) {
+            self.start_freeplay_session(FreeplayFilter::only(item.key.clone()));
+        }
+    }
+
+    /// Goes on after a finished session: with the same passage if it was about
+    /// only one, otherwise with all of them.
+    pub fn keep_practising(&mut self) {
+        let only = self.active_practice.as_ref().and_then(|p| p.session.freeplay_filter.only.clone());
+        self.start_freeplay_session(FreeplayFilter { only, ..FreeplayFilter::all() });
     }
 
     pub fn init_practice_from_session(&mut self, session: ActiveSession) {
@@ -1375,6 +1370,9 @@ mod tests {
         answer_all(&mut state, true);
         assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Easy);
         assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::PhraseOrder);
+        // The next step follows on the same day, and then it is enough.
+        state.practice_next();
+        answer_all(&mut state, true);
         state.practice_next();
         assert!(matches!(
             practice(&state).exercise,
@@ -1460,7 +1458,8 @@ mod tests {
         let mut state = practising(&["glory-be::eng", "lords-prayer::lat"]);
         assert_eq!(state.review_count(3), 2);
         let mut shown = Vec::new();
-        for right in [false, true, true] {
+        // The other one comes again for its next step.
+        for right in [false, true, true, true] {
             shown.push(practice(&state).item.clone().unwrap());
             state.practice_next();
             answer_all(&mut state, right);
@@ -1468,11 +1467,11 @@ mod tests {
             assert_eq!(practice(&state).item, shown.last().cloned());
             state.practice_next();
         }
-        assert_eq!(shown[0], shown[2]);
         assert_ne!(shown[0], shown[1]);
+        assert_eq!(shown.iter().filter(|key| **key == shown[0]).count(), 2);
         assert!(matches!(
             practice(&state).exercise,
-            ActiveExercise::Complete { was_daily: true, items_reviewed: 2, right_pct: Some(67), .. }
+            ActiveExercise::Complete { was_daily: true, items_reviewed: 2, right_pct: Some(75), .. }
         ));
         assert!(state.day_kept());
         assert_eq!((state.streak().current, state.usage.day(today()).passages), (1, 2));

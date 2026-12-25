@@ -168,7 +168,7 @@ impl BibleApp {
         let chapter = picked.chapter.number;
         let several = self.state.is_parallel() && !self.state.sides.is_empty();
         let theme = self.state.theme;
-        let phone = layout.phone;
+        let (phone, short) = (layout.phone, layout.short());
         let has_next = picked.chapter.verses.iter().any(|v| v.number == end + 1);
 
         let header = div()
@@ -231,7 +231,7 @@ impl BibleApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(px(if short { 6.0 } else { 12.0 }))
                 .child(self.render_colours(layout, cx))
                 .child(self.render_actions(layout, cx))
                 .into_any_element()
@@ -245,10 +245,10 @@ impl BibleApp {
             .shadow_lg()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(if short { 4.0 } else { 10.0 }))
             .px(px(16.0))
-            .pt(px(10.0))
-            .pb(px(14.0))
+            .pt(px(if short { 5.0 } else { 10.0 }))
+            .pb(px(if short { 6.0 } else { 14.0 }))
             .map(|d| {
                 if phone {
                     d.w_full().rounded_t(px(18.0)).border_t_1()
@@ -325,8 +325,9 @@ impl BibleApp {
         let action = |label: &'static str, glyph: Icon, on: bool| {
             div()
                 .id(label)
-                .flex_1()
-                .min_w_0()
+                .debug_selector(|| label.into())
+                // Longer names get more room, so that they stay apart.
+                .map(|d| if stacked { d.flex_auto() } else { d.flex_1().min_w_0() })
                 .rounded(px(10.0))
                 .flex()
                 .items_center()
@@ -338,8 +339,8 @@ impl BibleApp {
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| {
                     if stacked {
-                        let size = if layout.width < 360.0 { 10.0 } else { 11.0 };
-                        d.h(px(54.0)).flex_col().gap(px(3.0)).text_size(px(size)).whitespace_nowrap()
+                        let size = if layout.narrow() { 10.0 } else { 11.0 };
+                        d.h(px(if layout.short() { 48.0 } else { 54.0 })).flex_col().gap(px(3.0)).text_size(px(size)).whitespace_nowrap()
                     } else {
                         d.h(px(34.0)).gap(px(6.0)).text_size(px(12.5))
                     }
@@ -353,6 +354,7 @@ impl BibleApp {
         };
         div()
             .flex()
+            .when(stacked, |d| d.mx(px(-8.0)))
             .gap(px(2.0))
             .child(
                 action("Note", Icon::Note, noted).on_click(

@@ -235,6 +235,12 @@ mod tests {
         for (item, old) in data.deck.iter().zip(old) {
             let mut review = old["review"].clone();
             review["current_stage"] = serde_json::to_value(item.stage()).unwrap();
+            // Counted anew, and to nobody's loss unless a text turned out to be
+            // long and only its first part is under way.
+            let before = review["mastery_score"].as_f64().unwrap() as f32;
+            let first_part = item.unfinished().is_some();
+            assert!(first_part || item.review.mastery_score >= before - 0.02, "{}", item.key);
+            review["mastery_score"] = item.review.mastery_score.into();
             assert_eq!(item.review, serde_json::from_value(review).unwrap(), "{}", item.key);
             assert_eq!(old["text"], item.text.as_str());
         }
@@ -245,9 +251,9 @@ mod tests {
             (item.stage(), item.passage().part)
         };
         let part = |label: &str| Some(label.to_string());
-        // Long texts at a late stage stay whole, others go on with the first part.
-        assert_eq!(at("prayer/nicene-creed/eng"), (Stage::FromMemory, part("All of it")));
-        assert_eq!(at("prayer/nicene-creed/deu"), (Stage::FirstLetters, part("All of it")));
+        // Long texts at a late stage are only reviewed, others go on with the first part.
+        assert_eq!(at("prayer/nicene-creed/eng"), (Stage::FromMemory, part("Part 1 of 6")));
+        assert_eq!(at("prayer/nicene-creed/deu"), (Stage::FirstLetters, part("Part 1 of 6")));
         assert_eq!(at("prayer/nicene-creed/lat"), (Stage::PhraseOrder, part("Part 1 of 5")));
         assert_eq!(at("prayer/apostles-creed/eng"), (Stage::ClozeLight, part("Part 1 of 3")));
         assert_eq!(at("prayer/st-francis/eng"), (Stage::Read, part("Part 1 of 3")));
@@ -257,6 +263,35 @@ mod tests {
         assert_eq!(at("verse/JHN:3:17/eng/KJV"), (Stage::FirstLetters, None));
         assert_eq!(at("verse/JHN:3:18/eng/KJV"), (Stage::Read, None));
 
+        store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap(), data);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// `testdata/memorize-0.4.1.json` has the form version 0.4.1 wrote, where a
+    /// long text knew neither its middles nor how far its reviews had come.
+    #[test]
+    fn long_texts_from_before_the_windows_go_on() {
+        use crate::memorize::LearningStage as Stage;
+        const OLD: &str = include_str!("testdata/memorize-0.4.1.json");
+        let path = temp_path("old-portions");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, OLD).unwrap();
+        let store = MemorizeStore::at(&path);
+        let data = store.load().unwrap();
+        let old: serde_json::Value = serde_json::from_str(OLD).unwrap();
+        for (item, old) in data.deck.iter().zip(old["deck"]["items"].as_array().unwrap()) {
+            let before = old["review"]["mastery_score"].as_f64().unwrap() as f32;
+            assert!(item.review.mastery_score >= before, "{}", item.key);
+            assert_eq!(old["portions"]["ends"], serde_json::to_value(&item.portions.as_ref().unwrap().ends).unwrap());
+        }
+        let state = |i: usize| {
+            let item = &data.deck.items[i];
+            (item.stage(), item.passage().part.unwrap(), item.unfinished().is_some())
+        };
+        assert_eq!(state(0), (Stage::FirstLetters, "Parts 1 and 2 of 6 together".into(), true));
+        // Said as a whole before, and only reviewed from now on.
+        assert_eq!(state(1), (Stage::FromMemory, "Part 1 of 3".into(), false));
         store.save(&data).unwrap();
         assert_eq!(store.load().unwrap(), data);
         let _ = fs::remove_dir_all(path.parent().unwrap());

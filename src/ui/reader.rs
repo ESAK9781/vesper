@@ -75,7 +75,7 @@ struct PageKey {
 }
 
 pub struct ReaderPage {
-    list: ListState,
+    pub(super) list: ListState,
     items: Vec<Item>,
     key: Option<PageKey>,
     /// How far the finger now on the page has moved.
@@ -508,6 +508,11 @@ impl BibleApp {
             entity.update(cx, |app, cx| {
                 if !past {
                     app.tap_verse_in(side, verse, extend, cx);
+                    // A dropdown sees to this itself; see `keep_above_card`.
+                    let unfolds = app.state.is_parallel() && parallel_mode(&app.state, layout) == ParallelMode::OnTap;
+                    if layout.phone && !unfolds && app.state.current.verse.is_some() {
+                        keep_tap_above_card(app.page.list.clone(), window.mouse_position().y, window, cx);
+                    }
                 }
             });
         });
@@ -684,6 +689,19 @@ impl BibleApp {
                 .into_any_element(),
         )
     }
+}
+
+/// Moves the page up when the verse card would cover what was just tapped.
+fn keep_tap_above_card(list: ListState, tapped: Pixels, window: &mut Window, cx: &mut App) {
+    /// The card, and the line that was tapped.
+    const CARD: f32 = 200.0 + 40.0;
+    window.defer(cx, move |window, _| {
+        let hidden = tapped - (list.viewport_bounds().bottom() - px(CARD));
+        if hidden >= px(1.0) {
+            list.scroll_by(hidden);
+            window.refresh();
+        }
+    });
 }
 
 /// Scrolls along while a dropdown opens, so that its foot stays clear of the
@@ -910,7 +928,7 @@ impl<'a> PageSheet<'a> {
 
     fn masthead(&self, portion: Option<(u16, u16)>, star: impl IntoElement) -> impl IntoElement {
         let (theme, chapter) = (self.theme, self.chapter);
-        let phone = self.layout.phone;
+        let (phone, short) = (self.layout.phone, self.layout.short());
         let font = self.ty.font;
         // Only scripts with capitals are letterspaced; Arabic or Hindi would
         // come apart.
@@ -931,26 +949,29 @@ impl<'a> PageSheet<'a> {
         div()
             .w_full()
             .px(px(self.padding()))
-            .pt(px(if phone { 26.0 } else { 44.0 }))
-            .pb(px(if phone { 22.0 } else { 30.0 }))
+            .pt(px(if short { 14.0 } else if phone { 26.0 } else { 44.0 }))
+            .pb(px(if short { 16.0 } else if phone { 22.0 } else { 30.0 }))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(7.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .items_center()
-                    .gap(px(9.0))
-                    .child(small(spaced, theme.text_muted))
-                    .child(small("❦".into(), theme.accent))
-                    .child(
-                        small(format!("CHAPTER {}", to_roman(chapter.number)), theme.rubric)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    ),
-            )
+            // It says what the title does; a short screen has more text instead.
+            .when(!short, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .gap(px(9.0))
+                        .child(small(spaced, theme.text_muted))
+                        .child(small("❦".into(), theme.accent))
+                        .child(
+                            small(format!("CHAPTER {}", to_roman(chapter.number)), theme.rubric)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
+                )
+            })
             .child(
                 div()
                     .max_w_full()

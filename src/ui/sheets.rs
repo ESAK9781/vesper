@@ -64,7 +64,7 @@ impl BibleApp {
             div()
                 .id(id)
                 .w(px(((room - gap * (columns - 1.0)) / columns).floor()))
-                .h(px(if layout.phone { 48.0 } else { 38.0 }))
+                .h(px(if layout.short() { 44.0 } else if layout.phone { 48.0 } else { 38.0 }))
                 .rounded(px(8.0))
                 .flex()
                 .items_center()
@@ -359,19 +359,22 @@ impl BibleApp {
                         .flex_1()
                         .min_w_0()
                         .px(px(11.0))
-                        .py(px(8.0))
+                        .py(px(if layout.short() { 11.0 } else { 8.0 }))
                         .child(
                             div()
                                 .text_size(layout.ui_text())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(style.label()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(if phone { 12.0 } else { 11.0 }))
-                                .text_color(theme.text_muted)
-                                .child(style.description()),
-                        )
+                        // The page above shows what each does.
+                        .when(!layout.short(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(if phone { 12.0 } else { 11.0 }))
+                                    .text_color(theme.text_muted)
+                                    .child(style.description()),
+                            )
+                        })
                         .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                             app.change_typography(|t| t.style = style, cx);
                         }))
@@ -492,7 +495,7 @@ impl BibleApp {
                     d.left_0()
                         .right_0()
                         .bottom_0()
-                        .max_h(px(layout.height * 0.66))
+                        .max_h(px(layout.height * if layout.short() { 0.72 } else { 0.66 }))
                         .rounded_t(px(18.0))
                         .border_t_1()
                         .pb(layout.insets.bottom)
@@ -512,7 +515,7 @@ impl BibleApp {
                     .justify_between()
                     .pl(px(if phone { 20.0 } else { 16.0 }))
                     .pr(px(8.0))
-                    .py(px(8.0))
+                    .py(px(if layout.short() { 4.0 } else { 8.0 }))
                     .child(heading("Type and paper", 18.0, theme))
                     .child(
                         icon_button("appearance-close", Icon::Close, "Close", false, layout, theme)

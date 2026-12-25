@@ -110,7 +110,7 @@ fn list_row(id: impl Into<gpui::ElementId>, layout: Layout) -> Stateful<Div> {
     div()
         .id(id)
         .w_full()
-        .h(px(if layout.phone { 62.0 } else { 52.0 }))
+        .h(px(if layout.short() { 56.0 } else if layout.phone { 62.0 } else { 52.0 }))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -318,7 +318,7 @@ impl BibleApp {
     fn render_sections(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         settings_page("settings-sections", layout)
-            .gap(px(8.0))
+            .gap(px(if layout.short() { 6.0 } else { 8.0 }))
             .children(self.settings_tabs().map(|tab| {
                 let detail = match tab {
                     SettingsTab::Reminders => self.reminders.summary(),

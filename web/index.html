@@ -22,6 +22,14 @@
     .light { --paper: #F3ECE0; --ink: #201B16; --rubric: #8F2424; --muted: #887C6B; }
     html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--paper); }
     body { position: fixed; inset: 0; }
+    /* An iPhone opens an installed page shorter than its screen, by the height
+       of the status bar, and leaves a strip free at the bottom. 100vh is all of it. */
+    @supports (-webkit-touch-callout: none) {
+      @media (display-mode: standalone) {
+        html { height: 100vh; }
+        body { bottom: auto; height: 100vh; }
+      }
+    }
     /* Vesper draws its own page and shows itself what is touched or selected.
        It sets the cursor on the body, so with the cursor of a button a browser
        on a phone would take the whole page for the button and flash it blue. */

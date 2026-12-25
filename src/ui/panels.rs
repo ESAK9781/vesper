@@ -2,7 +2,7 @@
 
 use crate::commentary::CommentaryManager;
 use crate::memorize::{
-    ActiveSession, FreeplayFilter, LearningStage, MemoryItem, SessionMode,
+    ActiveSession, FreeplayFilter, LearningStage, MemoryItem, ReviewRating, SessionMode,
     stages::{Token, TokenKind, tokenize},
 };
 use crate::models::{AppTab, PassageRef};
@@ -182,7 +182,7 @@ impl BibleApp {
     fn build_memorize_dashboard_view(&self, layout: Layout) -> MemorizeDashboardView {
         let now = Utc::now();
         let deck = &self.state.memorize_data.deck;
-        // What today's session will hold, past items included.
+        // What today's session will hold.
         let daily_due_count = match deck.due_count(now) {
             0 => 0,
             _ => self.state.review_count(DAILY_ITEMS),
@@ -230,6 +230,7 @@ impl BibleApp {
             (ActiveExercise::Complete { .. }, _) => String::new(),
             // Once answered, the session itself is already one further.
             (_, Some(total)) => format!("{} of {total}", done + usize::from(!settled)),
+            (_, None) if practice.session.freeplay_filter.only.is_some() => "Only this one".into(),
             (_, None) => "Free practice".into(),
         };
         let missed = practice.missed.as_ref().map(|answer| MissedView {
@@ -241,7 +242,8 @@ impl BibleApp {
         let mut view = ExerciseView {
             heading: units(&tokenize(&passage.title), 0, |_| Look::Plain),
             part: passage.part.clone(),
-            lead: passage.lead.clone(),
+            before: passage.before.clone(),
+            after: passage.after.clone(),
             passage: Vec::new(),
             caption,
             hint: String::new(),
@@ -443,14 +445,12 @@ impl BibleApp {
         let Some(item) = item else {
             return String::new();
         };
-        if session.mode == SessionMode::DailyInterleaved
+        let alone = session.freeplay_filter.only.is_some();
+        if (alone || session.mode == SessionMode::DailyInterleaved)
             && session.queue[session.position..].contains(&item.key)
         {
-            return if item.review.interval_days > 0 {
-                "The next step comes in a moment".into()
-            } else {
-                "It comes back in a moment".into()
-            };
+            let missed = session.reviewed.last().is_some_and(|(_, rating)| *rating == ReviewRating::Again);
+            return if missed { "It comes back in a moment" } else { "The next step comes in a moment" }.into();
         }
         match (item.review.due_at - Utc::now()).num_hours() {
             ..18 => "It comes back later today".into(),
@@ -515,7 +515,7 @@ impl BibleApp {
             }
             PracticeAction::Peek => state.practice_peek(),
             PracticeAction::ShowRest => state.practice_show_rest(),
-            PracticeAction::KeepGoing => state.start_freeplay_session(FreeplayFilter::all()),
+            PracticeAction::KeepGoing => state.keep_practising(),
             PracticeAction::Next => {
                 state.practice_next();
                 self.after_practice(cx);

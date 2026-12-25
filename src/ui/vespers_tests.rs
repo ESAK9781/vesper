@@ -15,6 +15,8 @@ use std::time::Duration;
 
 const DESKTOP: (f32, f32) = (1280.0, 820.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
+/// An iPhone SE without its status bar, plain and with its display zoomed.
+const SMALL: [(f32, f32); 2] = [(375.0, 647.0), (320.0, 548.0)];
 
 struct Reader<'a> {
     app: Entity<BibleApp>,
@@ -332,6 +334,44 @@ fn pages_come_in_smoothly_and_then_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_verse_card_fits_a_small_phone(cx: &mut TestAppContext) {
+    for window in SMALL {
+        let mut reader = Reader::new(cx, window);
+        reader.act(|app, _, cx| app.tap_verse(2, false, cx));
+        reader.rest();
+        let actions = ["Note", "Favourite", "Copy", "Memorize", "Commentary"]
+            .map(|name| reader.cx.debug_bounds(name).unwrap());
+        for pair in actions.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{window:?} {pair:?}");
+        }
+        for action in actions {
+            assert!(action.size.width >= px(30.0) && action.size.height >= px(44.0), "{window:?} {action:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_verse_card_does_not_cover_what_was_tapped(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, SMALL[0]);
+    let offset = |reader: &mut Reader| reader.see(|app| {
+        let top = app.page.list.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    });
+    // High on the page there is nothing to move for.
+    let start = offset(&mut reader);
+    reader.cx.simulate_click(point(px(180.0), px(330.0)), Modifiers::default());
+    reader.draw();
+    assert!(reader.see(|app| app.state.current.verse.is_some()));
+    assert_eq!(offset(&mut reader), start);
+    reader.act(|app, window, cx| app.close_verse_menu(window, cx));
+    // Between the chapter buttons, where the card is about to be.
+    reader.cx.simulate_click(point(px(180.0), px(560.0)), Modifiers::default());
+    reader.draw();
+    assert!(reader.see(|app| app.state.current.verse.is_some()));
+    assert!(offset(&mut reader) > start);
+}
+
+#[gpui::test]
 fn the_longest_verse_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
     let day = super::vespers_view::calendar_day();
     let longest = (0..1000)
@@ -352,9 +392,9 @@ fn the_longest_verse_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
                     cx.notify();
                 });
             }
-            let bar = if window.0 < 720.0 { reader.see(|app| app.tab_bar_height()) } else { 0.0 };
             let arrow = reader.cx.debug_bounds("to-schedule").unwrap();
-            assert!(arrow.bottom() <= px(window.1 - bar), "{window:?} {kept} {arrow:?}");
+            let foot = reader.cx.debug_bounds("tab-bar").map_or(px(window.1), |bar| bar.top());
+            assert!(arrow.bottom() <= foot, "{window:?} {kept} {arrow:?}");
             let pills: &[&'static str] = if kept { &["daily-open"] } else { &["daily-open", "verse-begin"] };
             for pill in pills {
                 let pill = reader.cx.debug_bounds(pill).unwrap();

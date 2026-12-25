@@ -100,8 +100,9 @@ pub struct ExerciseView {
     pub heading: Vec<Unit>,
     /// Which part of a long text this is.
     pub part: Option<String>,
-    /// The words before a later part.
-    pub lead: Option<String>,
+    /// The rest of a long text, greyed around the part.
+    pub before: Option<String>,
+    pub after: Option<String>,
     pub passage: Vec<Unit>,
     /// The translation or version.
     pub caption: Option<String>,
@@ -112,6 +113,13 @@ pub struct ExerciseView {
     pub tray: Tray,
     /// Label of the button that gives the answer.
     pub help: Option<(&'static str, PracticeAction)>,
+}
+
+impl ExerciseView {
+    /// Whether all of it is shown and nothing is asked.
+    fn is_reading(&self) -> bool {
+        matches!(self.tray, Tray::Next) && self.passage.iter().flatten().all(|(_, look)| *look == Look::Plain)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +170,12 @@ impl Follow {
                         // A third of the way down, so that what follows shows too.
                         let wanted = offset.y + view.top() + view.size.height / 3.0 - bounds.top();
                         to.set_target(wanted.clamp(-this.scroll.max_offset().y, px(0.0)).into());
+                    }
+                    if motion.is_none() && to.is_animating() {
+                        // A part further down is there at once.
+                        to.snap(to.target());
+                        this.scroll.set_offset(point(offset.x, px(to.target())));
+                        window.request_animation_frame();
                     }
                     *motion = Some((at, to));
                 }
@@ -311,7 +325,7 @@ pub fn render_memorize_session(
             d.child(
                 column(div())
                     .flex_shrink_0()
-                    .pt(px(if phone { 8.0 } else { 20.0 }))
+                    .pt(px(if view.layout.short() { 2.0 } else if phone { 8.0 } else { 20.0 }))
                     .child(render_stages(view, theme, on)),
             )
         })
@@ -335,7 +349,7 @@ pub fn render_memorize_session(
                 .child(slide(
                     column(div())
                         .pt(px(if phone { 6.0 } else { 14.0 }))
-                        .pb(px(if phone { 12.0 } else { 22.0 }))
+                        .pb(px(if view.layout.short() { 8.0 } else if phone { 12.0 } else { 22.0 }))
                         .child(tray),
                     "practice-tray",
                 ))
@@ -351,7 +365,7 @@ fn render_header(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
         .child(
             div()
                 .w_full()
-                .h(px(52.0))
+                .h(px(layout.bar()))
                 .px(px(if layout.phone { 8.0 } else { 20.0 }))
                 .flex()
                 .items_center()
@@ -369,7 +383,7 @@ fn render_header(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
                         .text_size(px(17.0))
                         .child(view.title.clone()),
                 )
-                .when(!view.language_badge.is_empty(), |d| {
+                .when(!view.language_badge.is_empty() && !layout.narrow(), |d| {
                     d.child(render_language_badge(&view.language_badge, theme))
                 })
                 .child(
@@ -406,7 +420,11 @@ fn render_stages(view: &MemorizeSessionView, theme: Theme, on: &OnPractice) -> i
             .flex_col()
             .justify_between()
             .items_center()
-            .text_size(if view.layout.width < 380.0 { px(12.0) } else { view.layout.small_text() })
+            .text_size(match view.layout.width {
+                w if w < 350.0 => px(10.5),
+                w if w < 380.0 => px(12.0),
+                _ => view.layout.small_text(),
+            })
             .text_color(if active { theme.rubric } else { theme.text_secondary })
             .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(!settled && !active, |d| {
@@ -436,11 +454,21 @@ fn render_passage_card(
             .text_color(theme.text_muted)
             .child(text.to_string())
     };
+    let rest = |text: &str| {
+        div()
+            .w_full()
+            .font_family(DISPLAY_FONT)
+            .text_size(px(TEXT_SIZE))
+            .line_height(px(LINE_HEIGHT))
+            .text_color(theme.text_muted)
+            .when(is_rtl(text), |d| d.text_right())
+            .child(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
     let rtl = (exercise.heading.iter().chain(&exercise.passage).flatten()).any(|(text, _)| is_rtl(text));
     let heading = !exercise.heading.is_empty() || exercise.part.is_some();
     div()
         .w_full()
-        .p(px(if view.layout.phone { 18.0 } else { 26.0 }))
+        .p(px(if view.layout.short() { 14.0 } else if view.layout.phone { 18.0 } else { 26.0 }))
         .rounded(px(14.0))
         .bg(theme.bg_surface)
         .border_1()
@@ -462,18 +490,18 @@ fn render_passage_card(
                     .children(exercise.part.as_deref().map(label)),
             )
         })
-        .children(exercise.lead.as_ref().map(|lead| {
+        .children(exercise.before.as_deref().map(rest))
+        .child(
             div()
+                .relative()
                 .w_full()
-                .font_family(DISPLAY_FONT)
-                .italic()
-                .text_size(px(17.0))
-                .line_height(px(24.0))
-                .text_color(theme.text_muted)
-                .when(is_rtl(lead), |d| d.text_right())
-                .child(format!("… {lead}"))
-        }))
-        .child(render_passage(view, &exercise.passage, false, rtl, theme))
+                // Where there is no word to follow, reading begins here.
+                .when(exercise.before.is_some() && exercise.is_reading(), |d| {
+                    d.child(div().absolute().top_0().w_full().h(px(LINE_HEIGHT)).child(view.follow.marker(0)))
+                })
+                .child(render_passage(view, &exercise.passage, false, rtl, theme)),
+        )
+        .children(exercise.after.as_deref().map(rest))
         .children(exercise.caption.as_deref().map(label))
 }
 
@@ -682,7 +710,7 @@ fn render_hint(
         .flex()
         .items_center()
         .gap(px(10.0))
-        .text_size(layout.ui_text());
+        .text_size(if layout.narrow() { layout.small_text() } else { layout.ui_text() });
     let counter = exercise.counter.clone().map(|c| {
         div().flex_shrink_0().text_color(theme.text_muted).child(c)
     });
@@ -750,7 +778,8 @@ fn render_option(
     let phone = layout.phone;
     // Two to a row for words on a phone, and for lines on a desktop.
     let width = match (phone, lines) {
-        (true, true) => px(300.0),
+        // The whole row, also where that is less.
+        (true, true) => px((layout.width - 28.0).min(300.0)),
         (true, false) => px(140.0),
         (false, true) => px(250.0),
         (false, false) => px(130.0),
@@ -810,7 +839,8 @@ fn render_keys(
                     .id(("letter", letter as usize))
                     .flex_1()
                     .max_w(px(if phone { 36.0 } else { 44.0 }))
-                    .h(px(46.0))
+                    // With the gap below it, still a finger's width from the next row.
+                    .h(px(if view.layout.short() { 40.0 } else { 46.0 }))
                     .relative()
                     .rounded(px(7.0))
                     .bg(theme.bg_surface)
@@ -849,7 +879,7 @@ fn render_complete(
     };
     div()
         .w_full()
-        .pt(px(if layout.phone { 96.0 } else { 130.0 }))
+        .pt(px(if layout.short() { 64.0 } else if layout.phone { 96.0 } else { 130.0 }))
         .flex()
         .flex_col()
         .items_center()

@@ -159,8 +159,9 @@ pub struct Passage {
     /// Whether the title is asked for like the words under it.
     pub asks_title: bool,
     pub text: String,
-    /// The last words before a later portion.
-    pub lead: Option<String>,
+    /// The rest of a long text, before and after the passage.
+    pub before: Option<String>,
+    pub after: Option<String>,
     /// Which portions these are, such as "Part 2 of 5".
     pub part: Option<String>,
 }

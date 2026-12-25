@@ -11,6 +11,12 @@ use std::time::Duration;
 
 /// Below this width the app switches to its phone layout.
 const PHONE_WIDTH: f32 = 720.0;
+/// Below this height, not counting the status bar, a phone counts as short. An
+/// iPhone SE has 647, and a tall phone about 660 between a browser's bars.
+const SHORT_HEIGHT: f32 = 700.0;
+/// Below this width long names no longer fit beside anything. An iPhone SE with
+/// its display zoomed has 320.
+const NARROW_WIDTH: f32 = 360.0;
 
 /// What a view needs to know about the window it is drawn in.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +38,21 @@ impl Layout {
             phone: width < PHONE_WIDTH,
             insets: window.insets().effective(),
         }
+    }
+
+    /// A phone with little height, where the text needs what bars and spacing
+    /// would take. A keyboard does not make it one, so nothing jumps with it.
+    pub fn short(self) -> bool {
+        self.phone && self.height - f32::from(self.insets.top) < SHORT_HEIGHT
+    }
+
+    pub fn narrow(self) -> bool {
+        self.width < NARROW_WIDTH
+    }
+
+    /// Height of the bar at the top of a page, without the status bar over it.
+    pub fn bar(self) -> f32 {
+        if self.short() { 46.0 } else { 52.0 }
     }
 
     /// Comfortable size for something tapped with a finger, or clicked.
@@ -403,7 +424,7 @@ impl Sheet {
         cx: &mut Context<BibleApp>,
     ) -> AnyElement {
         let phone = layout.phone;
-        let top_gap = f32::from(layout.insets.top) + if phone { 28.0 } else { 56.0 };
+        let top_gap = f32::from(layout.insets.top) + if layout.short() { 5.0 } else if phone { 28.0 } else { 56.0 };
         let keyboard = f32::from(layout.insets.bottom);
         let room = layout.height - top_gap - if phone { 0.0 } else { 56.0 };
 
@@ -412,8 +433,8 @@ impl Sheet {
             .flex_shrink_0()
             .pl(px(if phone { 20.0 } else { 22.0 }))
             .pr(px(if phone { 10.0 } else { 12.0 }))
-            .pt(px(if phone { 10.0 } else { 12.0 }))
-            .pb(px(8.0))
+            .pt(px(if layout.short() { 4.0 } else if phone { 10.0 } else { 12.0 }))
+            .pb(px(if layout.short() { 4.0 } else { 8.0 }))
             .flex()
             .items_center()
             .gap(px(8.0))

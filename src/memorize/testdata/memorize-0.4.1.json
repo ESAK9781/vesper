@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "deck": {
+    "items": [
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "nicene-creed",
+          "language": "eng"
+        },
+        "title": "Nicene Creed",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "I believe in one God the Father Almighty, Maker of heaven and earth, And of all things visible and invisible: And in one Lord Jesus Christ, the only-begotten Son of God, Begotten of his Father before all worlds, God of God, Light of Light, Very God of very God, Begotten, not made, Being of one substance with the Father; By whom all things were made: Who for us men and for our salvation came down from heaven, And was incarnate by the Holy Ghost of the Virgin Mary, And was made man, And was crucified also for us under Pontius Pilate. He suffered and was buried, And the third day he rose again according to the Scriptures, And ascended into heaven, And sitteth on the right hand of the Father. And he shall come again with glory to judge both the quick and the dead: Whose kingdom shall have no end. And I believe in the Holy Ghost, The Lord and giver of life, Who proceedeth from the Father and the Son, Who with the Father and the Son together is worshipped and glorified, Who spake by the Prophets. And I believe one Catholic and Apostolic Church. I acknowledge one Baptism for the remission of sins. And I look for the Resurrection of the dead, And the life of the world to come. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 1,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-24T04:00:00Z",
+          "last_reviewed_at": "2026-12-23T08:00:00Z",
+          "current_stage": "FirstLetters",
+          "mastery_score": 0.204514,
+          "total_reviews": 9
+        },
+        "created_at": "2026-12-01T08:00:00Z",
+        "portions": {
+          "ends": [
+            31,
+            65,
+            101,
+            151,
+            189,
+            224
+          ],
+          "learned": 2,
+          "joining": true
+        }
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "apostles-creed",
+          "language": "eng"
+        },
+        "title": "Apostles' Creed",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "I believe in God the Father Almighty, Maker of heaven and earth: And in Jesus Christ his only Son our Lord, Who was conceived by the Holy Ghost, Born of the Virgin Mary, Suffered under Pontius Pilate, Was crucified, dead, and buried: He descended into hell; The third day he rose again from the dead; He ascended into heaven, And sitteth on the right hand of God the Father Almighty; From thence he shall come to judge the quick and the dead. I believe in the Holy Ghost; The holy Catholic Church; The Communion of Saints; The Forgiveness of sins; The Resurrection of the body, And the Life everlasting. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 8,
+          "repetitions": 3,
+          "lapses": 0,
+          "due_at": "2026-12-31T08:00:00Z",
+          "last_reviewed_at": "2026-12-23T08:00:00Z",
+          "current_stage": "FromMemory",
+          "mastery_score": 0.7179032,
+          "total_reviews": 18
+        },
+        "created_at": "2026-12-01T08:00:00Z",
+        "portions": {
+          "ends": [
+            42,
+            82,
+            110
+          ],
+          "learned": 3,
+          "joining": false
+        }
+      }
+    ]
+  },
+  "streak": {
+    "current": 1,
+    "longest": 1,
+    "last_completed": "2026-12-01"
+  }
+}
