@@ -36,7 +36,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - Always set `VESPER_DATA_DIR`, or you will be working in the user's own notes and progress.
 - Look at the pictures, at desktop and at phone size. `VESPER_STEPS=vespers,office` draws only some of them; `VESPER_PAPER=light|sepia|dark` picks the paper.
 - The browser test covers downloads and reading offline. It needs `playwright-core`. Set `CHROME_CHANNEL=chrome` to use an installed Chrome.
-- When several worktrees share a cargo build folder, one can run another's program. Give each its own `CARGO_TARGET_DIR` (and `CARGO_BUILD_BUILD_DIR`, if that is set).
+- When several worktrees need to run their own compiled binary simultaneously, isolate `CARGO_TARGET_DIR` (e.g., `/tmp/vesper-wt-<name>`) so binaries don't collide, but **never unset `RUSTC_WRAPPER` (`sccache`)** and do not override `CARGO_BUILD_BUILD_DIR` unless needed — `sccache` shares compiled GPUI dependencies across worktrees without binary collisions. Run `cargo check` before `cargo test` or `cargo run`.
 - To imitate a phone in Chromium at a device scale factor above 1, delete `ResizeObserverEntry.prototype.devicePixelContentBoxSize` before the page loads. Otherwise everything is drawn too large and taps miss.
 
 ## Things that bite
