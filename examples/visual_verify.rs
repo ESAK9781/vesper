@@ -36,6 +36,7 @@ fn fill_deck(app: &mut BibleApp) {
         ("JHN", 3, 16, "John 3:16", "eng", "For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life."),
         ("PSA", 23, 1, "Psalm 23:1", "eng", "The LORD is my shepherd; I shall not want."),
         ("JHN", 1, 1, "ΚΑΤΑ ΙΩΑΝΝΗΝ 1:1", "grc", "Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος."),
+        ("GEN", 1, 1, "اَلتَّكْوِينُ 1:1", "arb", "فِي ٱلْبَدْءِ خَلَقَ ٱللهُ ٱلسَّمَاوَاتِ وَٱلْأَرْضَ."),
         ("PSA", 23, 1, "תהילים 23:1", "hbo", "מִזְמוֹר לְדָוִד יְהוָה רֹעִי לֹא אֶחְסָר׃"),
     ] {
         let _ = add_verse_to_deck(
@@ -49,6 +50,18 @@ fn fill_deck(app: &mut BibleApp) {
         );
     }
     app.state.toast_message = None;
+}
+
+/// Marks passages as known by heart, so that they are only reviewed.
+fn learn(app: &mut BibleApp, ids: &[&str]) {
+    for item in &mut app.state.memorize_data.deck.items {
+        if ids.contains(&item.key.canonical_id.as_str()) {
+            item.portions = None;
+            item.review.current_stage = LearningStage::FromMemory;
+            item.review.interval_days = 20;
+            item.review.mastery_score = 0.9;
+        }
+    }
 }
 
 /// Answers up to `times` questions of the exercise on screen.
@@ -123,6 +136,35 @@ fn fresh_office(app: &mut BibleApp, psalm: usize, verse: u16) {
 
 const STEPS: &[Step] = &[
     ("read", |_, _, _| {}),
+    ("read-top-long-name", |app, w, cx| {
+        app.add_translation(bundled("lat_clv"), w, cx);
+        app.go_to(PassageRef::chapter("SNG", 2), cx);
+        app.state.toast_message = None;
+    }),
+    ("read-top-favourite", |app, w, cx| {
+        app.toggle_parallel(w, cx);
+        app.go_to(PassageRef::chapter("PSA", 23), cx);
+        app.toggle_favourite(PassageRef::chapter("PSA", 23), cx);
+        app.state.toast_message = None;
+    }),
+    // The fullest the header gets; try it in a window 1100 px wide.
+    ("read-top-long-name-together", |app, _, cx| {
+        app.go_to(PassageRef::chapter("SNG", 2), cx);
+        app.state.toast_message = None;
+    }),
+    ("read-top-again", |app, _, cx| app.go_to(PassageRef::chapter("PSA", 23), cx)),
+    ("read-end", |app, _, _| app.scroll_to_end()),
+    ("read-end-ribbon", |app, w, cx| {
+        app.place_ribbon(w, cx);
+        app.state.toast_message = None;
+        app.scroll_to_end();
+    }),
+    ("read-ribbons-sheet", |app, w, cx| app.open_ribbons(w, cx)),
+    ("read-ribbons-closed", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.toggle_favourite(PassageRef::chapter("PSA", 23), cx);
+        app.state.toast_message = None;
+    }),
     ("verse", |app, _, cx| app.tap_verse(3, false, cx)),
     ("parallel-needs-second", |app, w, cx| {
         app.state.select_verse(None, false);
@@ -443,6 +485,21 @@ const STEPS: &[Step] = &[
         app.state.memorize_prayer("lords-prayer", "eng");
         cx.notify();
     }),
+    ("memorize-list", |app, w, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        fill_deck(app);
+        app.state.memorize_prayer("nicene-creed", "eng");
+        learn(app, &["lords-prayer", "PSA:23:1"]);
+        app.select_tab(AppTab::Memorize, w, cx);
+        cx.notify();
+    }),
+    ("memorize-list-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
+    ("memorize-list-scrolled", |_, w, cx| {
+        for _ in 0..12 {
+            flick(-1.0, w, cx);
+        }
+    }),
+    ("memorize-list-scrolled-light", |app, _, cx| app.set_paper(ThemeMode::Light, cx)),
     ("practice-read", |app, w, cx| {
         app.set_paper(ThemeMode::Light, cx);
         app.close_overlay(w, cx);
@@ -450,10 +507,21 @@ const STEPS: &[Step] = &[
         app.state.start_practice_single_item("prayer/lords-prayer/eng");
         cx.notify();
     }),
-    ("practice-blanks", |app, _, cx| app.practice_act(PracticeAction::Next, cx)),
-    ("practice-blanks-right", |app, _, cx| answer(app, true, 3, cx)),
-    ("practice-blanks-wrong", |app, _, cx| answer(app, false, 1, cx)),
-    ("practice-blanks-result", |app, _, cx| answer(app, true, 99, cx)),
+    ("practice-hints", |app, _, cx| {
+        app.practice_act(PracticeAction::Stage(LearningStage::WordStarts), cx);
+    }),
+    ("practice-hints-right", |app, _, cx| answer(app, true, 9, cx)),
+    ("practice-hints-wrong", |app, _, cx| answer(app, false, 1, cx)),
+    ("practice-hints-dark", |app, _, cx| app.set_paper(ThemeMode::Dark, cx)),
+    ("practice-hints-result", |app, _, cx| {
+        app.set_paper(ThemeMode::Light, cx);
+        answer(app, true, 99, cx);
+    }),
+    ("practice-hints-reference", |app, _, cx| {
+        app.state.start_practice_single_item("verse/JHN:3:16/eng");
+        app.practice_act(PracticeAction::Stage(LearningStage::WordStarts), cx);
+    }),
+    ("practice-hints-verse", |app, _, cx| answer(app, true, 6, cx)),
     ("practice-phrases", |app, _, cx| {
         app.state.start_practice_single_item("verse/JHN:3:16/eng");
         app.practice_act(PracticeAction::Stage(LearningStage::PhraseOrder), cx);
@@ -480,11 +548,23 @@ const STEPS: &[Step] = &[
         app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);
         answer(app, true, 3, cx);
     }),
-    ("practice-blanks-hebrew", |app, _, cx| {
-        app.state.start_practice_single_item("verse/PSA:23:1/hbo");
-        app.practice_act(PracticeAction::Next, cx);
-        answer(app, true, 1, cx);
+    ("practice-hints-greek", |app, _, cx| {
+        app.state.start_practice_single_item("verse/JHN:1:1/grc");
+        app.practice_act(PracticeAction::Stage(LearningStage::WordStarts), cx);
+        answer(app, true, 5, cx);
     }),
+    ("practice-hints-hebrew", |app, _, cx| {
+        app.state.start_practice_single_item("verse/PSA:23:1/hbo");
+        app.practice_act(PracticeAction::Stage(LearningStage::WordStarts), cx);
+        answer(app, true, 3, cx);
+    }),
+    ("practice-hints-hebrew-done", |app, _, cx| answer(app, true, 99, cx)),
+    ("practice-hints-arabic", |app, _, cx| {
+        app.state.start_practice_single_item("verse/GEN:1:1/arb");
+        app.practice_act(PracticeAction::Stage(LearningStage::WordStarts), cx);
+        answer(app, true, 3, cx);
+    }),
+    ("practice-hints-arabic-done", |app, _, cx| answer(app, true, 99, cx)),
     ("practice-letters-hebrew", |app, _, cx| {
         app.state.start_practice_single_item("verse/PSA:23:1/hbo");
         app.practice_act(PracticeAction::Stage(LearningStage::FirstLetters), cx);

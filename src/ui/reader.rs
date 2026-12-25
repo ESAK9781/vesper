@@ -351,6 +351,12 @@ impl BibleApp {
         }
     }
 
+    /// Shows the foot of the chapter, with the buttons under it.
+    pub fn scroll_to_end(&mut self) {
+        let item_ix = self.page.items.len();
+        self.page.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.0) });
+    }
+
     /// Turns the page when a finger moves clearly sideways. What follows the
     /// finger's release is only the glide, which must not turn another page.
     fn on_swipe(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -518,11 +524,7 @@ impl BibleApp {
         });
         let sheet = PageSheet::new(&self.state, &chapter, sides, !past, layout, width);
         let body = match item {
-            Item::Masthead(portion) => {
-                let place = PassageRef::chapter(chapter.book_id.clone(), chapter.number);
-                let share = self.share_chapter_button("share-chapter", layout, cx);
-                sheet.masthead(portion, share, self.chapter_star("chapter-star", place, layout, cx)).into_any_element()
-            }
+            Item::Masthead(portion) => sheet.masthead(portion).into_any_element(),
             Item::ColumnTitles => sheet.column_titles().into_any_element(),
             Item::Paragraph(range) => {
                 let drops = self.dropdowns(&sheet, range.clone(), &on_tap, window);
@@ -640,7 +642,7 @@ impl BibleApp {
                         .max_w_full()
                         .flex()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(px(8.0))
                         .child(self.ribbon_at_end(&place, layout, cx))
                         .child(self.chapter_star("chapter-star-at-end", place, layout, cx))
                         .child(self.share_chapter_button("share-chapter-at-end", layout, cx)),
@@ -928,7 +930,7 @@ impl<'a> PageSheet<'a> {
         }
     }
 
-    fn masthead(&self, portion: Option<(u16, u16)>, share: impl IntoElement, star: impl IntoElement) -> impl IntoElement {
+    fn masthead(&self, portion: Option<(u16, u16)>) -> impl IntoElement {
         let (theme, chapter) = (self.theme, self.chapter);
         let (phone, short) = (self.layout.phone, self.layout.short());
         let font = self.ty.font;
@@ -976,26 +978,17 @@ impl<'a> PageSheet<'a> {
             })
             .child(
                 div()
-                    .max_w_full()
-                    // The title stays in the middle between its two buttons.
-                    .flex()
-                    .items_center()
-                    .child(share)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_family(font)
-                            .text_size(px(if phone { 28.0 } else { 32.0 }))
-                            .line_height(px(if phone { 36.0 } else { 42.0 }))
-                            .text_center()
-                            .text_color(theme.text_primary)
-                            .child(match portion {
+                    .w_full()
+                    .font_family(font)
+                    .text_size(px(if phone { 28.0 } else { 32.0 }))
+                    .line_height(px(if phone { 36.0 } else { 42.0 }))
+                    .text_center()
+                    .text_color(theme.text_primary)
+                    .child(match portion {
                         Some((a, b)) if a < b => format!("{} {}:{a}–{b}", chapter.book_name, chapter.number),
                         Some((a, _)) => format!("{} {}:{a}", chapter.book_name, chapter.number),
                         None => format!("{} {}", chapter.book_name, chapter.number),
                     }),
-                    )
-                    .child(star),
             )
             .child(render_foliate_divider((self.width - 90.0).min(290.0)))
             // Columns are headed by their own titles.

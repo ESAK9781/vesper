@@ -76,6 +76,11 @@ the text first needs it.
 
 ## Places
 
+A chapter's title stands alone. Its ribbon, star and share buttons, all round
+icons, stand under its end. So that the last two are not a long scroll away, they
+are also in the header of a desktop window at least 1100 px wide, and in the
+ribbons' sheet on narrower ones. Vespers has none of them.
+
 `places.rs` holds what a reader wants to find again: ribbons, favourites,
 highlights, notes and the latest passages, in one list on every screen.
 
@@ -84,8 +89,8 @@ highlights, notes and the latest passages, in one list on every screen.
   end of a book. Going back, jumping and reading within Vespers leave it alone
   (`BibleApp::carry_ribbon`). Of several in one chapter, the one last used goes.
 - The ribbon hangs from the header over the edge of the page, in rubric red, and is
-  a faint outline where there is none. The chapter's title and its end name the one
-  that goes along.
+  a faint outline where there is none. The line under a chapter's title names the
+  one that goes along; the button at its end is filled.
 - A favourite is a chapter or verses, kept with a star. It stays where it is.
 - Saved places remember whose numbering they follow, so that a psalm is found in
   the Vulgate as well.
@@ -150,6 +155,11 @@ only the prayers said there.
 
 ## Memorize
 
+The deck is a list of single lines between hairlines: title, translation and
+stage, a due mark, a thin bar of mastery and a cross to remove (which can be
+undone). A tap practises. Passages with nothing left to learn are listed last,
+under "Learned", even when a review is due.
+
 The learner is never asked how well something went: every question can be answered
 once, and the share that was right decides when the passage returns. What is shown
 or looked up counts as not known. Reading comes before a new passage and is not a
@@ -163,9 +173,15 @@ counts as mastered at three weeks. Mistakes while learning are not held against 
 and a lapse later on fades as the interval grows. Practice of a passage tapped in the
 list stays with that passage (`FreeplayFilter::only`).
 
-**Stages.** Read, Blanks (a few words missing), Phrases, Gaps (most words missing),
-Letters (first letters, with blanks and punctuation shown), By heart (first letters
-with nothing shown: no blanks, no number of words, no comma before it is passed).
+**Stages.** Read, Phrases, Hints (every word missing but for its first letter or two),
+Gaps (most words missing), Letters (first letters, with blanks and punctuation shown),
+By heart (first letters with nothing shown: no blanks, no number of words, no comma
+before it is passed). In Hints the wrong words begin like the right one, so that its
+first letters do not give it away; those of the reference would, and are not shown.
+
+**A keyboard** answers as well as a tap: the first letter of the word, phrase or book,
+or the number on the button. It is right if the right answer begins so, wrong if only
+others do, and a slip that does nothing if none does. A key held down counts once.
 
 **The reference** stands above the text and is asked for in every stage like the
 words under it; typed, it is the initial of the book and then every digit. While it
@@ -174,8 +190,10 @@ is only shown.
 
 **Long texts** (over 60 words) are learned in portions of about 35, cut by
 `portions.rs` at sentences rather than commas, never where there is no pause. A
-portion goes through the stages up to Letters, and then the seam to the one before is
-practised, from the middle of one to the middle of the other. Once all are known they
+portion goes through the stages up to Letters. From Gaps on the next one takes turns
+with it, at least two stages behind, and goes on from there when its own time comes, so
+that no portion begins from nothing. Once a portion is known, the seam to the one before
+is practised, from the middle of one to the middle of the other. Once all are known they
 are gone through by heart in overlapping windows. Only then is the whole asked for,
 once; below 60% its windows come again first. Reviews ask for a window too, two at a
 time and always other ones, and never for the whole. The rest of the text stands greyed

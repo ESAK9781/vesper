@@ -23,7 +23,7 @@ use crate::ui::vespers_view::{DailyText, Turn};
 use crate::vespers::TimeOfDay;
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    ParentElement, Render, ScrollHandle, Styled, WeakEntity, Window, div, prelude::*, px,
+    KeyUpEvent, ParentElement, Render, ScrollHandle, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -48,6 +48,8 @@ pub struct BibleApp {
     pub(super) page: ReaderPage,
     /// Set together with `AppState::resume_passage`.
     read_desk: Option<ReadDesk>,
+    /// The last key pressed on the practice screen, until a key is let go.
+    key_down: Option<String>,
     /// The selected verse is to be scrolled to once its chapter is there.
     pub(super) seek_verse: bool,
     /// Raised whenever another passage or set of translations is asked for, so
@@ -142,6 +144,7 @@ impl BibleApp {
             focus_handle: cx.focus_handle(),
             page: ReaderPage::default(),
             read_desk: None,
+            key_down: None,
             seek_verse: false,
             load_turn: 0,
             go_next: None,
@@ -957,7 +960,11 @@ impl BibleApp {
             return;
         }
         let typed = event.keystroke.key_char.as_ref().and_then(|s| s.chars().next());
-        if self.practice_key(key, typed, cx) {
+        // Linux under X11 does not say that a key repeats.
+        let held = event.is_held
+            || (cfg!(target_os = "linux") && self.key_down.as_deref() == Some(key));
+        self.key_down = Some(key.to_string());
+        if self.practice_key(key, typed, held, cx) {
             return;
         }
         if self.state.active_tab == AppTab::Read || self.state.daily_chapter {
@@ -1223,6 +1230,7 @@ impl Render for BibleApp {
             .id("bible-app-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_key_up(cx.listener(|app, _: &KeyUpEvent, _, _| app.key_down = None))
             .relative()
             .size_full()
             .flex()

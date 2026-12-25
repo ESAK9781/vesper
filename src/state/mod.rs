@@ -959,17 +959,28 @@ impl AppState {
         true
     }
 
-    /// A letter typed or tapped. Returns whether it was meant for the exercise.
+    /// A letter typed or tapped. Where there is something to choose, it stands
+    /// for the option that begins with it, and is a slip if there is none.
+    /// Returns whether it was meant for the exercise.
     pub fn practice_letter(&mut self, ch: char) -> bool {
         let Some(practice) = &mut self.active_practice else {
-            return false;
-        };
-        let ActiveExercise::FirstLetter(ex) = &mut practice.exercise else {
             return false;
         };
         if practice.result.is_some() {
             return false;
         }
+        let ex = match &mut practice.exercise {
+            ActiveExercise::FirstLetter(ex) => ex,
+            ActiveExercise::Cloze(ex) => {
+                let option = ex.typed(ch);
+                return option.is_some_and(|option| self.practice_choose(option));
+            }
+            ActiveExercise::PhraseOrder(ex) => {
+                let option = ex.typed(ch);
+                return option.is_some_and(|option| self.practice_choose(option));
+            }
+            ActiveExercise::Read | ActiveExercise::Complete { .. } => return false,
+        };
         match ex.handle_char(ch) {
             FirstLetterOutcome::Matched | FirstLetterOutcome::Completed => {}
             FirstLetterOutcome::Missed => practice.mistake(Some(ch)),
@@ -1040,7 +1051,7 @@ impl AppState {
             let stage = (practice.item.as_ref())
                 .and_then(|key| self.memorize_data.deck.get(key))
                 .map_or(LearningStage::Read, MemoryItem::stage);
-            self.practice_open_stage(stage.max(LearningStage::ClozeLight));
+            self.practice_open_stage(stage.max(LearningStage::PhraseOrder));
             return;
         }
         let Some(result) = practice.result.take() else {
@@ -1117,7 +1128,7 @@ fn build_exercise(item: &MemoryItem, passage: &Passage, stage: LearningStage) ->
     };
     let exercise = match stage {
         LearningStage::Read => return ActiveExercise::Read,
-        LearningStage::ClozeLight | LearningStage::ClozeMost => ActiveExercise::Cloze(
+        LearningStage::WordStarts | LearningStage::ClozeMost => ActiveExercise::Cloze(
             ClozeExercise::new(passage, language, stage, item.review.total_reviews),
         ),
         LearningStage::PhraseOrder => {
@@ -1364,14 +1375,14 @@ mod tests {
         assert!(matches!(practice(&state).exercise, ActiveExercise::Read));
         let before = state.memorize_data.clone();
         state.practice_next();
-        assert!(matches!(practice(&state).exercise, ActiveExercise::Cloze(_)));
+        assert!(matches!(practice(&state).exercise, ActiveExercise::PhraseOrder(_)));
         assert_eq!(state.memorize_data, before);
         // Going on without answering is not possible.
         state.practice_next();
         assert!(practice(&state).session.reviewed.is_empty());
         answer_all(&mut state, true);
         assert_eq!(practice(&state).session.reviewed[0].1, ReviewRating::Easy);
-        assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::PhraseOrder);
+        assert_eq!(state.memorize_data.deck.items[0].review.current_stage, LearningStage::WordStarts);
         // The next step follows on the same day, and then it is enough.
         state.practice_next();
         answer_all(&mut state, true);
@@ -1385,8 +1396,8 @@ mod tests {
     #[test]
     fn every_exercise_is_rated_by_what_was_right() {
         for stage in [
-            LearningStage::ClozeLight,
             LearningStage::PhraseOrder,
+            LearningStage::WordStarts,
             LearningStage::ClozeMost,
             LearningStage::FirstLetters,
             LearningStage::FromMemory,
@@ -1432,7 +1443,7 @@ mod tests {
         answer_all(&mut state, true);
         assert_eq!(practice(&state).passage.part.as_deref(), Some("Part 1 of 6"));
         state.practice_next();
-        assert_eq!(practice(&state).stage, LearningStage::PhraseOrder);
+        assert_eq!(practice(&state).stage, LearningStage::WordStarts);
         answer_all(&mut state, true);
         state.practice_next();
         assert!(matches!(practice(&state).exercise, ActiveExercise::Complete { was_daily: true, .. }));

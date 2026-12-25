@@ -21,6 +21,10 @@ const FEW: usize = 6;
 /// Letters kept of a favourite's text.
 const EXCERPT: usize = 180;
 
+/// The narrowest window whose header has room for the chapter's star and share
+/// buttons.
+const HEADER_ACTIONS_WIDTH: f32 = 1100.0;
+
 /// A ribbon hanging out of the book, and the outline of one that is not there.
 const HANGING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 40"><path fill="#000" d="M0 0H12V40L6 33.5L0 40Z"/></svg>"##;
 const ABSENT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24"><path fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="round" d="M1 0V21.5L6 17L11 21.5V0"/></svg>"##;
@@ -187,6 +191,18 @@ impl BibleApp {
         }
     }
 
+    /// Takes a passage out of the deck, from its list.
+    pub(super) fn remove_from_deck(&mut self, storage_id: &str, cx: &mut Context<Self>) {
+        let items = &self.state.memorize_data.deck.items;
+        let Some(at) = items.iter().position(|i| i.key.storage_id() == storage_id) else {
+            return;
+        };
+        let item = items[at].clone();
+        self.state.remove_memorize_item_by_storage_id(storage_id);
+        let message = format!("Removed {} from memory", item.title);
+        self.toast_with_undo(message, Undo::Memory(at, item), cx);
+    }
+
     /// Adds a passage of the page to the favourites, or takes it out again.
     pub fn toggle_favourite(&mut self, passage: PassageRef, cx: &mut Context<Self>) {
         if let Some(id) = self.state.favourite_at(&passage).map(|f| f.id.clone()) {
@@ -288,33 +304,84 @@ impl BibleApp {
             }))
     }
 
-    /// The end of a chapter: which ribbon goes along from here, or placing one.
+    /// The end of a chapter: whether a ribbon goes along from here, and the way
+    /// to the ribbons. A button like the star beside it.
     pub(super) fn ribbon_at_end(&self, chapter: &PassageRef, layout: Layout, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.state.theme;
         let here = self.state.followed_ribbon(&chapter.book_id, chapter.chapter);
         let (glyph, color, label) = match here {
-            Some(ribbon) => (Icon::RibbonFilled, theme.rubric, ribbon.label.clone()),
+            Some(ribbon) => (Icon::RibbonFilled, theme.rubric, format!("Ribbon: {}", ribbon.label)),
             None => (Icon::Ribbon, theme.text_muted, "Place a ribbon".to_string()),
         };
         div()
             .id("ribbon-at-end")
-            .h(layout.target())
-            .min_w_0()
-            .px(px(10.0))
-            .rounded(px(8.0))
+            .debug_selector(|| "ribbon-at-end".into())
+            .aria_label(label)
+            .size(layout.target())
+            .flex_shrink_0()
+            .rounded_full()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .text_size(layout.ui_text())
-            .text_color(if here.is_some() { theme.rubric } else { theme.text_secondary })
+            .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(theme.bg_surface_hover))
-            .child(icon(glyph, 17.0, color))
-            .child(div().min_w_0().truncate().child(label))
+            .child(icon(glyph, 18.0, color))
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 app.open_ribbons(window, cx);
             }))
+    }
+
+    /// Whether the header has room for the star and share buttons of the
+    /// chapter. Where it has not, they are in the ribbons' sheet.
+    pub(super) fn chapter_actions_in_header(layout: Layout) -> bool {
+        !layout.phone && layout.width >= HEADER_ACTIONS_WIDTH
+    }
+
+    /// The chapter being read: keeping it or sharing it, without scrolling to
+    /// its end.
+    fn chapter_actions(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
+        let theme = self.state.theme;
+        let current = &self.state.current;
+        let chapter = PassageRef::chapter(current.book_id.clone(), current.chapter);
+        let on = self.state.favourite_at(&chapter).is_some();
+        let button = |id: &'static str, glyph, color, label: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(|| id.into())
+                .h(layout.target())
+                .px(px(8.0))
+                .rounded(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(layout.ui_text())
+                .text_color(theme.text_secondary)
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .child(icon(glyph, 17.0, color))
+                .child(label)
+        };
+        let (star, color, label) = if on {
+            (Icon::StarFilled, theme.rubric, "Remove from favourites")
+        } else {
+            (Icon::Star, theme.text_muted, "Add to favourites")
+        };
+        div()
+            .flex_shrink_0()
+            .mx(px(if layout.phone { 12.0 } else { 14.0 }))
+            .pb(px(4.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(button("ribbons-favourite", star, color, label).on_click(cx.listener(
+                move |app, _: &ClickEvent, _, cx| app.toggle_favourite(chapter.clone(), cx),
+            )))
+            .child(button("ribbons-share", Icon::Share, theme.text_muted, "Share chapter").on_click(
+                cx.listener(|app, _: &ClickEvent, window, cx| app.share_chapter(window, cx)),
+            ))
     }
 
     // ------------------------------------------------------------ Ribbon sheet
@@ -389,6 +456,8 @@ impl BibleApp {
                     ),
                 )
         });
+        let actions = (!Self::chapter_actions_in_header(layout) && !self.state.within_vespers())
+            .then(|| self.chapter_actions(layout, cx));
         let body = div()
             .id("ribbons-body")
             .flex_1()
@@ -397,6 +466,7 @@ impl BibleApp {
             .pb(px(20.0))
             .flex()
             .flex_col()
+            .children(actions)
             .child(div().flex_shrink_0().children(rows))
             .children(new);
         Sheet { id: "ribbons", title: "Ribbons".into(), width: 480.0, tall: false, leading: None }

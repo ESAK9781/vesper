@@ -77,6 +77,72 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[gpui::test]
+fn a_wide_window_keeps_and_shares_from_the_header(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, (1100.0, 700.0));
+    reader.act(|app, _, cx| app.go_to(PassageRef::chapter("JHN", 3), cx));
+    reader.click("chapter-star-in-header");
+    assert!(reader.see(|app| app.state.favourite_at(&PassageRef::chapter("JHN", 3)).is_some()));
+    reader.click("share-chapter-in-header");
+    assert_eq!(reader.see(|app| app.state.overlay), Some(Overlay::Share));
+    reader.act(|app, window, cx| app.close_overlay(window, cx));
+
+    // Its ribbons' sheet then has no need of them.
+    reader.act(|app, window, cx| app.open_ribbons(window, cx));
+    assert!(reader.cx.debug_bounds("ribbons-favourite").is_none());
+    assert!(reader.cx.debug_bounds("ribbons-share").is_none());
+}
+
+#[gpui::test]
+fn a_narrow_window_keeps_and_shares_from_the_ribbons(cx: &mut TestAppContext) {
+    for size in [PHONE, (1099.0, 700.0)] {
+        let mut reader = Reader::new(cx, size);
+        reader.act(|app, _, cx| app.go_to(PassageRef::chapter("JHN", 3), cx));
+        assert!(reader.cx.debug_bounds("chapter-star-in-header").is_none());
+        reader.click("hanging-ribbon");
+        reader.act(|_, _, _| {});
+        reader.click("ribbons-favourite");
+        assert!(reader.see(|app| app.state.favourite_at(&PassageRef::chapter("JHN", 3)).is_some()));
+        reader.click("ribbons-share");
+        assert_eq!(reader.see(|app| app.state.overlay), Some(Overlay::Share));
+    }
+}
+
+#[gpui::test]
+fn the_ribbon_at_the_end_of_a_chapter_opens_the_ribbons(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, PHONE);
+    reader.act(|app, _, cx| app.go_to(PassageRef::chapter("JHN", 3), cx));
+    reader.act(|app, _, _| app.scroll_to_end());
+    let ribbon = reader.cx.debug_bounds("ribbon-at-end").expect("the button");
+    assert_eq!(ribbon.size.width, ribbon.size.height);
+    reader.click("ribbon-at-end");
+    assert_eq!(reader.see(|app| app.state.overlay), Some(Overlay::Ribbons));
+}
+
+#[gpui::test]
+fn a_passage_removed_from_its_row_can_be_had_back(cx: &mut TestAppContext) {
+    for (size, highest) in [(DESKTOP, 52.0), (PHONE, 56.0)] {
+        let mut reader = Reader::new(cx, size);
+        reader.act(|app, window, cx| {
+            app.state.memorize_prayer("glory-be", "eng");
+            app.state.toast_message = None;
+            app.select_tab(AppTab::Memorize, window, cx);
+        });
+        let row = reader.cx.debug_bounds("deck-practice-prayer/glory-be/eng").expect("the row");
+        assert!(f32::from(row.size.height) <= highest, "{row:?}");
+        // It lies below the fold of a phone.
+        let remove = "deck-remove-prayer/glory-be/eng";
+        if f32::from(row.bottom()) < size.1 - 80.0 {
+            reader.click(remove);
+        } else {
+            reader.act(|app, _, cx| app.remove_from_deck("prayer/glory-be/eng", cx));
+        }
+        assert!(reader.see(|app| app.state.memorize_data.deck.items.is_empty()));
+        reader.act(|app, _, cx| app.undo(cx));
+        assert_eq!(reader.see(|app| app.state.memorize_data.deck.items.len()), 1);
+    }
+}
+
 fn at(label: &str, place: &str) -> (String, String) {
     (label.into(), place.into())
 }

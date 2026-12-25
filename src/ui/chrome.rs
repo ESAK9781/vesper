@@ -1,14 +1,14 @@
 //! The bars around the page: header on every screen, tabs along the bottom of
 //! a phone.
 
-use crate::models::AppTab;
+use crate::models::{AppTab, PassageRef};
 use crate::state::Overlay;
 use crate::theme::DISPLAY_FONT;
 use crate::ui::BibleApp;
 use crate::ui::flow::is_rtl;
 use crate::ui::kit::{Icon, Layout, icon, icon_button};
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Styled, div,
+    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled, div,
     prelude::*, px, svg,
 };
 
@@ -174,6 +174,28 @@ impl BibleApp {
             .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.open_settings(window, cx)))
     }
 
+    /// Keeping and sharing the chapter being read, without scrolling to its end.
+    fn render_chapter_actions(&self, layout: Layout, cx: &mut Context<Self>) -> [Stateful<Div>; 2] {
+        let theme = self.state.theme;
+        let current = &self.state.current;
+        let chapter = PassageRef::chapter(current.book_id.clone(), current.chapter);
+        let on = self.state.favourite_at(&chapter).is_some();
+        let star = icon_button(
+            "chapter-star-in-header",
+            if on { Icon::StarFilled } else { Icon::Star },
+            if on { "Remove the chapter from your favourites" } else { "Add the chapter to your favourites" },
+            on,
+            layout,
+            theme,
+        )
+        .debug_selector(|| "chapter-star-in-header".into())
+        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.toggle_favourite(chapter.clone(), cx)));
+        let share = icon_button("share-chapter-in-header", Icon::Share, "Share the chapter", false, layout, theme)
+            .debug_selector(|| "share-chapter-in-header".into())
+            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| app.share_chapter(window, cx)));
+        [star, share]
+    }
+
     pub fn render_header(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.state.theme;
         let reading = self.state.active_tab == AppTab::Read;
@@ -308,6 +330,10 @@ impl BibleApp {
                     .gap(px(4.0))
                     .justify_end()
                     .children(self.render_update_notice(layout, cx))
+                    .when(
+                        reading && Self::chapter_actions_in_header(layout) && !self.state.within_vespers(),
+                        |d| d.children(self.render_chapter_actions(layout, cx)),
+                    )
                     .when(reading, |d| d.child(self.render_parallel_button(layout, cx)))
                     .child(self.render_appearance_button(layout, cx))
                     .child(

@@ -49,9 +49,10 @@ pub type OnPractice = Rc<dyn Fn(PracticeAction, &mut Window, &mut App)>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
     Plain,
-    Hidden,
-    /// Hidden, and asked for right now.
-    Current,
+    /// Missing, all but the first letters, of this many bytes.
+    Hidden(usize),
+    /// Missing in the same way, and asked for right now.
+    Current(usize),
     /// Not known, and to be typed now to go on.
     Again,
     /// Shown only to tell which passage is meant.
@@ -561,20 +562,20 @@ fn render_piece(
     let id = SharedString::from(format!("piece-{turn}-{number}"));
     match look {
         Look::Plain => div().min_w_0().child(text).into_any_element(),
-        Look::Hidden => div()
+        Look::Hidden(shown) => div()
             .relative()
             .text_color(TRANSPARENT)
+            .child(blank(&text, shown, theme.text_secondary, line(theme.text_muted.opacity(0.45))))
             .child(text)
-            .child(line(theme.text_muted.opacity(0.45)))
             .into_any_element(),
         Look::Cue => div().text_color(theme.text_muted).child(text).into_any_element(),
-        Look::Current => div()
+        Look::Current(shown) => div()
             .relative()
             .rounded(px(5.0))
             .bg(theme.rubric_soft)
             .text_color(TRANSPARENT)
+            .child(blank(&text, shown, theme.rubric, line(theme.rubric)))
             .child(text)
-            .child(line(theme.rubric))
             .child(view.follow.marker(number))
             .into_any_element(),
         Look::Again => div()
@@ -602,6 +603,24 @@ fn render_piece(
         )
         .into_any_element(),
     }
+}
+
+/// The line for a missing word, after those of its letters that are shown. They
+/// stand where they will be in the whole word.
+fn blank(word: &str, shown: usize, ink: Hsla, line: Div) -> Div {
+    let mut start = word[..shown].to_string();
+    let rtl = is_rtl(word);
+    if rtl && shown > 0 {
+        // Arabic and Syriac letters keep the form they have before another one.
+        start.push('\u{200d}');
+    }
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .when(rtl, |d| d.flex_row_reverse())
+        .when(shown > 0, |d| d.child(div().flex_shrink_0().whitespace_nowrap().text_color(ink).child(start)))
+        .child(div().relative().flex_1().min_w_0().child(line))
 }
 
 fn render_tray(

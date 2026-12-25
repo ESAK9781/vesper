@@ -150,17 +150,19 @@ pub fn normalize_language(language: &LanguageCode) -> LanguageCode {
 ///
 /// Before version 0.4 there was a stage hiding 60% of the words before the
 /// phrases, and a quiz about the reference at the end. Whoever was at the
-/// first goes on with the phrases; the quiz gave way to `FromMemory`.
+/// first goes on with the phrases; the quiz gave way to `FromMemory`. Up to
+/// 0.4.3 a stage with a few words missing, `ClozeLight`, came right after
+/// `Read`, and the phrases do now.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
 )]
 pub enum LearningStage {
     #[default]
     Read,
-    /// A few words are missing.
-    ClozeLight,
-    #[serde(alias = "ClozeHeavy")]
+    #[serde(alias = "ClozeLight", alias = "ClozeHeavy")]
     PhraseOrder,
+    /// Every word is missing but for its first letter or two.
+    WordStarts,
     /// Most words are missing.
     ClozeMost,
     /// First letters, with blanks and punctuation shown.
@@ -173,8 +175,8 @@ pub enum LearningStage {
 impl LearningStage {
     pub const ALL: [LearningStage; 6] = [
         LearningStage::Read,
-        LearningStage::ClozeLight,
         LearningStage::PhraseOrder,
+        LearningStage::WordStarts,
         LearningStage::ClozeMost,
         LearningStage::FirstLetters,
         LearningStage::FromMemory,
@@ -205,8 +207,8 @@ impl LearningStage {
     pub fn label(self) -> &'static str {
         match self {
             LearningStage::Read => "Read",
-            LearningStage::ClozeLight => "Blanks",
             LearningStage::PhraseOrder => "Phrases",
+            LearningStage::WordStarts => "Hints",
             LearningStage::ClozeMost => "Gaps",
             LearningStage::FirstLetters => "Letters",
             LearningStage::FromMemory => "By heart",
@@ -330,7 +332,7 @@ impl MemoryItem {
         relearned: bool,
     ) {
         // Reading is not a step to pass: the exercise after it is.
-        let stage = self.stage().max(LearningStage::ClozeLight);
+        let stage = self.stage().max(LearningStage::PhraseOrder);
         self.review.current_stage = stage;
         let due = relearned || self.is_due(now);
         let success = matches!(rating, ReviewRating::Good | ReviewRating::Easy);
@@ -381,12 +383,14 @@ impl MemoryItem {
     pub fn expected_seconds(&self) -> u32 {
         let step = |words: usize, stage: LearningStage| {
             let words = words as f32;
-            let asked = |share: f32, most: usize| (words * share).min(most as f32);
             let seconds = match stage {
-                LearningStage::Read => 0.8 * words + 5.0 * asked(0.3, stages::FEW_BLANKS),
-                LearningStage::ClozeLight => 0.4 * words + 5.0 * asked(0.3, stages::FEW_BLANKS),
+                // The phrases follow at once.
+                LearningStage::Read => (0.8 + 1.2) * words,
                 LearningStage::PhraseOrder => 1.2 * words,
-                LearningStage::ClozeMost => 0.2 * words + 3.5 * asked(0.8, stages::MANY_BLANKS),
+                LearningStage::WordStarts => 2.5 * words,
+                LearningStage::ClozeMost => {
+                    0.2 * words + 3.5 * (0.8 * words).min(stages::MANY_BLANKS as f32)
+                }
                 LearningStage::FirstLetters => 1.1 * words,
                 LearningStage::FromMemory => 1.3 * words,
             };
@@ -625,7 +629,7 @@ mod tests {
         let eng_item = deck.get(&eng).unwrap();
         assert_eq!(lat_item.review.repetitions, 1);
         assert_eq!(eng_item.review.repetitions, 0);
-        assert_eq!(lat_item.stage(), LearningStage::ClozeLight);
+        assert_eq!(lat_item.stage(), LearningStage::PhraseOrder);
         assert_eq!(eng_item.stage(), LearningStage::Read);
         assert_ne!(lat_item.review.due_at, eng_item.review.due_at);
 
@@ -698,7 +702,7 @@ mod tests {
         let short = deck.items[0].expected_seconds();
         assert!((5..30).contains(&short), "{short}");
         assert!((60..240).contains(&part), "{part}");
-        assert!((150..400).contains(&whole), "{whole}");
+        assert!((150..500).contains(&whole), "{whole}");
     }
 
     #[test]
@@ -710,13 +714,30 @@ mod tests {
 
     #[test]
     fn stage_ladder_navigation() {
-        assert_eq!(LearningStage::Read.next(), LearningStage::ClozeLight);
+        assert_eq!(LearningStage::Read.next(), LearningStage::PhraseOrder);
+        assert_eq!(LearningStage::PhraseOrder.next(), LearningStage::WordStarts);
+        assert_eq!(LearningStage::WordStarts.next(), LearningStage::ClozeMost);
         assert_eq!(LearningStage::FromMemory.next(), LearningStage::FromMemory);
         for (i, stage) in LearningStage::ALL.into_iter().enumerate() {
             assert_eq!(stage.index(), i);
         }
         assert_eq!(LearningStage::Read.previous(), LearningStage::Read);
         assert!((LearningStage::FromMemory.progress() - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn stages_of_older_versions_are_read() {
+        for (saved, stage) in [
+            ("ClozeLight", LearningStage::PhraseOrder),
+            ("ClozeHeavy", LearningStage::PhraseOrder),
+            ("PhraseOrder", LearningStage::PhraseOrder),
+            ("WordStarts", LearningStage::WordStarts),
+            ("ReferenceQuiz", LearningStage::FromMemory),
+        ] {
+            let read: LearningStage = serde_json::from_value(saved.into()).unwrap();
+            assert_eq!(read, stage);
+        }
+        assert_eq!(serde_json::to_value(LearningStage::PhraseOrder).unwrap(), "PhraseOrder");
     }
 
     #[test]

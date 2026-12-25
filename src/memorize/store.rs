@@ -239,7 +239,9 @@ mod tests {
             // long and only its first part is under way.
             let before = review["mastery_score"].as_f64().unwrap() as f32;
             let first_part = item.unfinished().is_some();
-            assert!(first_part || item.review.mastery_score >= before - 0.02, "{}", item.key);
+            // The phrases come earlier than they did.
+            let phrases = item.stage() == Stage::PhraseOrder;
+            assert!(first_part || phrases || item.review.mastery_score >= before - 0.02, "{}", item.key);
             review["mastery_score"] = item.review.mastery_score.into();
             assert_eq!(item.review, serde_json::from_value(review).unwrap(), "{}", item.key);
             assert_eq!(old["text"], item.text.as_str());
@@ -255,7 +257,7 @@ mod tests {
         assert_eq!(at("prayer/nicene-creed/eng"), (Stage::FromMemory, part("Part 1 of 6")));
         assert_eq!(at("prayer/nicene-creed/deu"), (Stage::FirstLetters, part("Part 1 of 6")));
         assert_eq!(at("prayer/nicene-creed/lat"), (Stage::PhraseOrder, part("Part 1 of 5")));
-        assert_eq!(at("prayer/apostles-creed/eng"), (Stage::ClozeLight, part("Part 1 of 3")));
+        assert_eq!(at("prayer/apostles-creed/eng"), (Stage::PhraseOrder, part("Part 1 of 3")));
         assert_eq!(at("prayer/st-francis/eng"), (Stage::Read, part("Part 1 of 3")));
         assert_eq!(at("prayer/glory-be/eng"), (Stage::PhraseOrder, None));
         assert_eq!(at("prayer/glory-be/lat"), (Stage::PhraseOrder, None));
@@ -293,6 +295,41 @@ mod tests {
         // Said as a whole before, and only reviewed from now on.
         assert_eq!(state(1), (Stage::FromMemory, "Part 1 of 3".into(), false));
         store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap(), data);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// `testdata/memorize-0.4.3.json` was written by version 0.4.3, where a few
+    /// blanks came before the phrases.
+    #[test]
+    fn who_was_at_the_blanks_goes_on_with_the_phrases() {
+        use crate::memorize::LearningStage as Stage;
+        const OLD: &str = include_str!("testdata/memorize-0.4.3.json");
+        let path = temp_path("old-blanks");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, OLD).unwrap();
+        let store = MemorizeStore::at(&path);
+        let data = store.load().unwrap();
+        let old: serde_json::Value = serde_json::from_str(OLD).unwrap();
+        let old = old["deck"]["items"].as_array().unwrap();
+        let stages: Vec<_> = (data.deck.iter().zip(old))
+            .map(|(item, old)| (old["review"]["current_stage"].as_str().unwrap(), item.stage()))
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("ClozeLight", Stage::PhraseOrder),
+                ("ClozeLight", Stage::PhraseOrder),
+                ("PhraseOrder", Stage::PhraseOrder),
+                ("ClozeMost", Stage::ClozeMost),
+                ("FirstLetters", Stage::FirstLetters),
+            ]
+        );
+        for (item, old) in data.deck.iter().zip(old) {
+            assert_eq!(serde_json::to_value(item.review.due_at).unwrap(), old["review"]["due_at"]);
+        }
+        store.save(&data).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("ClozeLight"));
         assert_eq!(store.load().unwrap(), data);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

@@ -1,8 +1,9 @@
 //! Long texts, learned a portion at a time.
 //!
 //! A text is cut where it pauses. Each portion goes through the easier stages
-//! by itself, and then the seam between it and the one before is practised, from
-//! the middle of one to the middle of the other. Once all are known they are
+//! by itself. When it is half known, the next one takes turns with it, some
+//! stages behind, and goes on from there once the first is known. Then the seam
+//! between them is practised, from the middle of one to the middle of the other. Once all are known they are
 //! gone through by heart in overlapping windows, the whole is said once, and
 //! from then on every review asks for another window.
 
@@ -17,6 +18,11 @@ const LONG: usize = 60;
 const IDEAL: f32 = 35.0;
 /// Longer steps than this have a day to themselves.
 const SHORT_STEP: usize = 80;
+
+/// How many stages the next portion stays behind the one being learned, which
+/// has to have come this far before the next begins.
+const BEHIND: usize = 2;
+const HALF_KNOWN: LearningStage = LearningStage::ClozeMost;
 
 /// What is practised of a long text. Portions are counted from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +57,14 @@ pub struct Portions {
     /// each, then the whole, then reviews.
     #[serde(default)]
     pub passed: usize,
+    /// Whether it is the turn of the portion after the one being learned.
+    #[serde(default)]
+    pub ahead: bool,
+    /// The stage of the portion that waits while another is practised: the
+    /// next one, or the one being learned if the next one has its turn. The
+    /// stage of the item is that of what is practised now.
+    #[serde(default)]
+    pub waiting: LearningStage,
 }
 
 impl Portions {
@@ -63,6 +77,8 @@ impl Portions {
             learned: 0,
             joining: false,
             passed: 0,
+            ahead: false,
+            waiting: LearningStage::Read,
         })
     }
 
@@ -83,6 +99,7 @@ impl Portions {
     /// Counts the whole as known already.
     pub fn set_known(&mut self) {
         (self.learned, self.joining, self.passed) = (self.count(), false, self.count() + 1);
+        (self.ahead, self.waiting) = (false, LearningStage::Read);
     }
 
     /// Completes what a file from before there were windows does not have.
@@ -103,7 +120,8 @@ impl Portions {
             return Step::Seam(self.learned - 1);
         }
         if self.learned < count {
-            return Step::Portion(self.learned);
+            let ahead = self.ahead && self.learned + 1 < count;
+            return Step::Portion(self.learned + usize::from(ahead));
         }
         match self.passed.checked_sub(count) {
             None => Step::WithBefore(self.passed),
@@ -119,22 +137,37 @@ impl Portions {
 
     /// The stage after `stage` was passed, moving on to another step if due.
     pub fn pass(&mut self, stage: LearningStage) -> LearningStage {
-        let learning = self.learned < self.count();
-        if stage < LearningStage::FirstLetters {
-            return stage.next();
+        let whole = self.learned >= self.count();
+        if whole && !self.joining {
+            if stage < LearningStage::FirstLetters {
+                return stage.next();
+            }
+            self.passed += 1;
+            return LearningStage::FromMemory;
         }
         if self.joining {
+            if stage < LearningStage::FirstLetters {
+                return stage.next();
+            }
             self.joining = false;
-        } else if learning {
+        } else if self.ahead {
+            self.ahead = false;
+            return std::mem::replace(&mut self.waiting, stage.next());
+        } else if stage < LearningStage::FirstLetters {
+            let reached = stage.next();
+            self.ahead = self.learned + 1 < self.count()
+                && reached >= HALF_KNOWN
+                && self.waiting.index() + BEHIND <= reached.index();
+            return if self.ahead { std::mem::replace(&mut self.waiting, reached) } else { reached };
+        } else {
             self.learned += 1;
             self.joining = self.learned > 1;
-        } else {
-            self.passed += 1;
         }
         if self.joining {
             LearningStage::FirstLetters
         } else if self.learned < self.count() {
-            LearningStage::Read
+            // It goes on where it came to while it took turns.
+            std::mem::take(&mut self.waiting)
         } else {
             LearningStage::FromMemory
         }
@@ -165,7 +198,7 @@ impl Portions {
             return letters + (1.0 - letters) * round;
         }
         let within = if self.joining { 0.0 } else { stage.progress() };
-        (self.learned as f32 + within) / self.count() as f32 * letters
+        (self.learned as f32 + within + self.waiting.progress()) / self.count() as f32 * letters
     }
 
     /// Such as "Part 2 of 5".
@@ -219,6 +252,8 @@ impl Portions {
         } else {
             new.learned = (self.learned * new.count() / self.count()).min(new.count() - 1);
             new.joining = self.joining && new.learned > 1;
+            new.ahead = self.ahead && new.learned + 1 < new.count();
+            new.waiting = self.waiting;
         }
         Some(new)
     }
@@ -399,12 +434,12 @@ mod tests {
 
     /// Every step up to knowing the whole, all passed: label and words.
     fn steps(portions: &mut Portions) -> Vec<(String, Range<usize>)> {
-        let mut stage = LearningStage::ClozeLight;
+        let mut stage = LearningStage::PhraseOrder;
         let mut steps = vec![(portions.label(), portions.words())];
         let mut progress = portions.progress(stage);
         while !portions.is_known() {
             let before = portions.clone();
-            stage = portions.pass(stage).max(LearningStage::ClozeLight);
+            stage = portions.pass(stage).max(LearningStage::PhraseOrder);
             if *portions != before && !portions.is_known() {
                 steps.push((portions.label(), portions.words()));
             }
@@ -422,6 +457,8 @@ mod tests {
             learned: 0,
             joining: false,
             passed: 0,
+            ahead: false,
+            waiting: LearningStage::Read,
         }
     }
 
@@ -431,17 +468,27 @@ mod tests {
         let steps = steps(&mut portions);
         let labels: Vec<&str> = steps.iter().map(|(label, _)| label.as_str()).collect();
         assert_eq!(
-            labels[..5],
+            labels[..14],
             [
                 "Part 1 of 6",
                 "Part 2 of 6",
+                "Part 1 of 6",
+                "Part 2 of 6",
+                "Part 1 of 6",
+                "Part 2 of 6",
+                "Part 3 of 6",
+                "Part 2 of 6",
                 "Parts 1 and 2 of 6 together",
                 "Part 3 of 6",
-                "Parts 2 and 3 of 6 together",
+                "Part 4 of 6",
+                "Part 3 of 6",
+                "Part 4 of 6",
+                "Part 3 of 6",
             ]
         );
-        assert_eq!(steps[2].1, 15..45, "from the middle of one to the middle of the next");
-        assert_eq!(labels.len(), 6 + 5 + 6 + 1);
+        assert_eq!(steps[8].1, 15..45, "from the middle of one to the middle of the next");
+        let windows = labels.iter().filter(|l| l.ends_with("together")).count();
+        assert_eq!(windows, 5 + 5);
         assert_eq!(labels.iter().position(|l| *l == "All of it"), Some(labels.len() - 1));
 
         // Reviews never ask for all of it again, but between them for every
@@ -453,6 +500,36 @@ mod tests {
             assert_eq!(portions.pass(LearningStage::FromMemory), LearningStage::FromMemory);
         }
         assert!(seen.iter().all(|times| *times >= 2), "{seen:?}");
+    }
+
+    #[test]
+    fn the_next_portion_takes_turns_and_goes_on_from_there() {
+        use LearningStage::*;
+        let mut portions = sixths();
+        let mut stage = LearningStage::from_index(1);
+        let mut order = Vec::new();
+        while portions.learned < 2 {
+            order.push((portions.words().start / 30 + 1, stage.index()));
+            stage = portions.pass(stage).max(LearningStage::from_index(1));
+        }
+        assert_eq!(
+            order,
+            [(1, 1), (1, 2), (2, 1), (1, 3), (2, 2), (1, 4), (2, 3), (3, 1), (2, 4)],
+            "portion and stage"
+        );
+        assert!(portions.joining && portions.waiting.index() == 2, "the third waits for the seam");
+        assert_eq!(portions.pass(stage).index(), 2);
+        assert_eq!((portions.label().as_str(), portions.waiting), ("Part 3 of 6", Read));
+
+        // A portion that is missed keeps its turn, and the other its stage.
+        let mut portions = sixths();
+        let next = portions.pass(LearningStage::from_index(2));
+        assert_eq!((next, portions.ahead, portions.waiting), (Read, true, ClozeMost));
+        assert_eq!(portions.fail(LearningStage::from_index(1)), Read);
+        assert_eq!((portions.label().as_str(), portions.waiting), ("Part 2 of 6", ClozeMost));
+        // Nothing comes after the last one.
+        let mut last = Portions { learned: 5, ..sixths() };
+        assert_eq!((last.pass(ClozeMost), last.ahead), (FirstLetters, false));
     }
 
     #[test]

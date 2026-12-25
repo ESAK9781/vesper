@@ -416,7 +416,7 @@ impl BibleApp {
 
     // -------------------------------------------------------- Ways into it
 
-    /// Beside the title of a chapter and at its end.
+    /// At the end of a chapter.
     pub(super) fn share_chapter_button(&self, id: &'static str, layout: Layout, cx: &mut Context<Self>) -> Stateful<Div> {
         self.share_button(id, layout).on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
             cx.stop_propagation();

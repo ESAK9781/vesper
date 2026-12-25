@@ -817,7 +817,7 @@ mod tests {
             }
             let mut session = ActiveSession::daily(&deck.items, now, 12);
             while session.current().is_some() {
-                let stage = deck.items[0].stage().max(LearningStage::ClozeLight);
+                let stage = deck.items[0].stage().max(LearningStage::PhraseOrder);
                 session.record_review(&mut deck.items, stage, ReviewRating::Good, now, &mut streak);
                 asked += 1;
             }
@@ -1096,7 +1096,7 @@ mod tests {
             let mut session = ActiveSession::daily(&deck.items, t0(), 12);
             session.record_review(
                 &mut deck.items,
-                LearningStage::ClozeLight,
+                LearningStage::PhraseOrder,
                 rating,
                 t0(),
                 &mut DailyStreak::default(),
@@ -1117,14 +1117,14 @@ mod tests {
         let mut streak = DailyStreak::default();
         let mut session = ActiveSession::daily(&deck.items, t0(), 12);
         assert_eq!(session.progress(), (0, Some(1)));
-        let stage = LearningStage::ClozeLight;
+        let stage = LearningStage::PhraseOrder;
         session.record_review(&mut deck.items, stage, ReviewRating::Again, t0(), &mut streak);
         assert_eq!(session.progress(), (1, Some(2)), "it comes back once");
         assert_eq!(deck.items[0].review.current_stage, LearningStage::Read);
         let out = session.record_review(&mut deck.items, stage, ReviewRating::Good, t0(), &mut streak);
         assert_eq!(out, ReviewOutcome::DailyComplete { reviewed: 1, streak: 1 });
         assert_eq!(deck.items[0].review.due_at, t0() + Duration::hours(NEXT_DAY_HOURS));
-        assert_eq!(deck.items[0].review.current_stage, LearningStage::PhraseOrder);
+        assert_eq!(deck.items[0].review.current_stage, LearningStage::WordStarts);
     }
 
     #[test]
@@ -1132,10 +1132,10 @@ mod tests {
         let mut deck = Deck::new();
         verse(&mut deck, "JHN", 3, 16, LanguageCode::english());
         for (practised, after) in [
-            (LearningStage::ClozeLight, LearningStage::PhraseOrder),
-            (LearningStage::PhraseOrder, LearningStage::ClozeMost),
+            (LearningStage::PhraseOrder, LearningStage::WordStarts),
+            (LearningStage::WordStarts, LearningStage::ClozeMost),
         ] {
-            deck.items[0].review.current_stage = LearningStage::PhraseOrder;
+            deck.items[0].review.current_stage = LearningStage::WordStarts;
             let mut session = ActiveSession::freeplay(&deck.items, FreeplayFilter::all(), t0());
             let mut streak = DailyStreak::default();
             session.record_review(&mut deck.items, practised, ReviewRating::Easy, t0(), &mut streak);
@@ -1159,7 +1159,7 @@ mod tests {
             let (mut words, mut whole) = (0, false);
             while let Some(key) = session.current().cloned() {
                 let item = deck.get(&key).unwrap();
-                let stage = item.stage().max(LearningStage::ClozeLight);
+                let stage = item.stage().max(LearningStage::PhraseOrder);
                 if key == creed {
                     words += super::super::portions::word_count(&item.passage().text);
                     whole |= item.passage().text == item.text;
@@ -1195,14 +1195,14 @@ mod tests {
         add_prayer_to_deck(&mut deck, "nicene-creed", &LanguageCode::english(), t0()).unwrap();
         let mut streak = DailyStreak::default();
         let mut session = ActiveSession::daily(&deck.items, t0(), 12);
-        let stage = LearningStage::ClozeLight;
+        let stage = LearningStage::PhraseOrder;
         session.record_review(&mut deck.items, stage, ReviewRating::Again, t0(), &mut streak);
         assert_eq!(session.progress(), (1, Some(2)));
         session.record_review(&mut deck.items, stage, ReviewRating::Good, t0(), &mut streak);
         assert!(session.is_finished(), "it comes back once only");
         let item = &deck.items[0];
         assert_eq!(item.passage().part.as_deref(), Some("Part 1 of 6"));
-        assert_eq!(item.stage(), LearningStage::PhraseOrder);
+        assert_eq!(item.stage(), LearningStage::WordStarts);
         assert_eq!((item.review.lapses, item.review.ease_factor), (0, DEFAULT_EASE));
         assert!(item.is_due(t0() + Duration::days(1)) && !item.is_due(t0() + Duration::hours(12)));
     }
@@ -1244,7 +1244,7 @@ mod tests {
                 now += Duration::minutes(1);
                 session.record_review(
                     &mut deck.items,
-                    LearningStage::ClozeLight,
+                    LearningStage::PhraseOrder,
                     ReviewRating::Again,
                     now,
                     &mut DailyStreak::default(),
@@ -1271,7 +1271,7 @@ mod tests {
                     return asked;
                 };
                 assert_eq!(current, key);
-                let stage = deck.get(&key).unwrap().stage().max(LearningStage::ClozeLight);
+                let stage = deck.get(&key).unwrap().stage().max(LearningStage::PhraseOrder);
                 let rating = if asked == 1 { ReviewRating::Again } else { ReviewRating::Good };
                 session.record_review(&mut deck.items, stage, rating, t0(), &mut streak);
             }
@@ -1301,7 +1301,7 @@ mod tests {
                 last = key;
                 session.record_review(
                     &mut deck.items,
-                    LearningStage::ClozeLight,
+                    LearningStage::PhraseOrder,
                     ReviewRating::Good,
                     t0(),
                     &mut DailyStreak::default(),

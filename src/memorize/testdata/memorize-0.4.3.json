@@ -1,0 +1,144 @@
+{
+  "version": 2,
+  "deck": {
+    "items": [
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "glory-be",
+          "language": "eng"
+        },
+        "title": "Glory Be",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "Glory be to the Father, and to the Son, and to the Holy Ghost; as it was in the beginning, is now, and ever shall be, world without end. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 0,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-27T08:10:00Z",
+          "last_reviewed_at": "2026-12-27T08:00:00Z",
+          "current_stage": "ClozeLight",
+          "mastery_score": 0.120000005,
+          "total_reviews": 2
+        },
+        "created_at": "2026-12-20T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Verse",
+          "canonical_id": "JHN:11:35",
+          "language": "eng",
+          "edition": "KJV"
+        },
+        "title": "John 11:35",
+        "subtitle": "KJV",
+        "text": "Jesus wept.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 0,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-27T08:10:00Z",
+          "last_reviewed_at": "2026-12-27T08:00:00Z",
+          "current_stage": "ClozeLight",
+          "mastery_score": 0.120000005,
+          "total_reviews": 2
+        },
+        "created_at": "2026-12-20T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "nicene-creed",
+          "language": "eng"
+        },
+        "title": "Nicene Creed",
+        "subtitle": "Traditional (Book of Common Prayer)",
+        "text": "I believe in one God the Father Almighty, Maker of heaven and earth, And of all things visible and invisible:\n\nAnd in one Lord Jesus Christ, the only-begotten Son of God, Begotten of his Father before all worlds, God of God, Light of Light, Very God of very God, Begotten, not made, Being of one substance with the Father; By whom all things were made: Who for us men and for our salvation came down from heaven, And was incarnate by the Holy Ghost of the Virgin Mary, And was made man, And was crucified also for us under Pontius Pilate. He suffered and was buried, And the third day he rose again according to the Scriptures, And ascended into heaven, And sitteth on the right hand of the Father. And he shall come again with glory to judge both the quick and the dead: Whose kingdom shall have no end.\n\nAnd I believe in the Holy Ghost, The Lord and giver of life, Who proceedeth from the Father and the Son, Who with the Father and the Son together is worshipped and glorified, Who spake by the Prophets.\n\nAnd I believe one Catholic and Apostolic Church. I acknowledge one Baptism for the remission of sins. And I look for the Resurrection of the dead, And the life of the world to come. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 0,
+          "repetitions": 0,
+          "lapses": 0,
+          "due_at": "2026-12-27T08:10:00Z",
+          "last_reviewed_at": "2026-12-27T08:00:00Z",
+          "current_stage": "PhraseOrder",
+          "mastery_score": 0.112,
+          "total_reviews": 7
+        },
+        "created_at": "2026-12-20T08:00:00Z",
+        "portions": {
+          "ends": [
+            31,
+            65,
+            101,
+            151,
+            189,
+            224
+          ],
+          "learned": 1,
+          "joining": false,
+          "middles": [
+            20,
+            49,
+            88,
+            130,
+            172,
+            206
+          ],
+          "passed": 0
+        }
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "lords-prayer",
+          "language": "lat"
+        },
+        "title": "Pater Noster",
+        "subtitle": "Traditional Latin",
+        "text": "Pater noster, qui es in caelis, sanctificetur nomen tuum. Adveniat regnum tuum. Fiat voluntas tua, sicut in caelo et in terra. Panem nostrum quotidianum da nobis hodie, et dimitte nobis debita nostra, sicut et nos dimittimus debitoribus nostris. Et ne nos inducas in tentationem, sed libera nos a malo. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 1,
+          "repetitions": 2,
+          "lapses": 0,
+          "due_at": "2026-12-22T04:00:00Z",
+          "last_reviewed_at": "2026-12-21T08:00:00Z",
+          "current_stage": "ClozeMost",
+          "mastery_score": 0.44969755,
+          "total_reviews": 2
+        },
+        "created_at": "2026-12-20T08:00:00Z"
+      },
+      {
+        "key": {
+          "kind": "Prayer",
+          "canonical_id": "glory-be",
+          "language": "deu"
+        },
+        "title": "Ehre sei dem Vater",
+        "subtitle": "Traditionelle Fassung",
+        "text": "Ehre sei dem Vater und dem Sohne und dem Heiligen Geiste, wie es war im Anfang, jetzt und immerdar und von Ewigkeit zu Ewigkeit. Amen.",
+        "review": {
+          "ease_factor": 2.5,
+          "interval_days": 1,
+          "repetitions": 3,
+          "lapses": 0,
+          "due_at": "2026-12-23T04:00:00Z",
+          "last_reviewed_at": "2026-12-22T08:00:00Z",
+          "current_stage": "FirstLetters",
+          "mastery_score": 0.56969756,
+          "total_reviews": 3
+        },
+        "created_at": "2026-12-20T08:00:00Z"
+      }
+    ]
+  },
+  "streak": {
+    "current": 0,
+    "longest": 0,
+    "last_completed": null
+  }
+}

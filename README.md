@@ -28,6 +28,7 @@ It is one Rust program, drawn with [GPUI](https://crates.io/crates/gpui) on ever
 
 ```sh
 cargo run --release        # the desktop app
+scripts/dev.sh             # a debug build with notes of its own; --fresh starts them over
 cargo test
 scripts/build_web.sh dist  # the web app at dist/, the website at dist/about/
 VESPER_DATA_DIR=/tmp/vesper cargo run --example visual_verify -- pictures

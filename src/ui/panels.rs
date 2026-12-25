@@ -53,7 +53,7 @@ fn cue_end(tokens: &[Token], body: usize) -> usize {
 
 /// A place of unknown length, so as not to help.
 fn caret() -> Unit {
-    vec![("\u{2003}".repeat(4), Look::Current)]
+    vec![("\u{2003}".repeat(4), Look::Current(0))]
 }
 
 /// A word or phrase without the punctuation at its end.
@@ -195,7 +195,10 @@ impl BibleApp {
             .map(|item| DeckCardView {
                 id: item.key.storage_id(),
                 title: item.title.clone(),
-                subtitle: item.subtitle.clone(),
+                subtitle: match item.key.edition.as_str() {
+                    "" => item.key.language.badge(),
+                    edition => edition.into(),
+                },
                 language_badge: item.key.language.badge(),
                 kind_label: item.key.kind.label().into(),
                 stage_label: match item.unfinished() {
@@ -207,6 +210,7 @@ impl BibleApp {
                 },
                 mastery: item.review.mastery_score,
                 is_due: item.is_due(now),
+                completed: !item.is_learning(),
             })
             .collect();
 
@@ -270,7 +274,7 @@ impl BibleApp {
                     let missing = if asks_title && (ex.body..=cue).contains(&token) {
                         Look::Cue
                     } else {
-                        Look::Hidden
+                        Look::Hidden(ex.guide(token).len())
                     };
                     match ex.blanks.iter().position(|b| b.token_index == token) {
                         None if ex.is_veiled(token) => missing,
@@ -278,7 +282,7 @@ impl BibleApp {
                         Some(blank) => match ex.blanks[blank].known {
                             Some(true) => Look::Right,
                             Some(false) => Look::Missed,
-                            None if current == Some(blank) => Look::Current,
+                            None if current == Some(blank) => Look::Current(ex.guide(token).len()),
                             None => missing,
                         },
                     }
@@ -287,10 +291,15 @@ impl BibleApp {
                     view.heading = units(&ex.tokens[..ex.body], 0, look);
                 }
                 view.passage = units(&ex.tokens, ex.body, look);
-                view.hint = match current {
-                    Some(b) if ex.blanks[b].token_index < ex.body => "Where is it from?".into(),
-                    _ => "Which word is missing?".into(),
-                };
+                let reference = current.map(|b| ex.blanks[b].token_index).filter(|&t| t < ex.body);
+                view.hint = match (reference, layout.phone) {
+                    // Chapter and verse have no letter to type.
+                    (Some(0), false) => "Where is it from? Pick the book, or type its first letter",
+                    (Some(_), _) => "Where is it from?",
+                    (None, true) => "Which word is missing?",
+                    (None, false) => "Pick the missing word, or type its first letter",
+                }
+                .into();
                 if let Some(blank) = current {
                     view.counter = Some(format!("{} of {}", blank + 1, ex.blanks.len()));
                     view.tray = Tray::Options {
@@ -322,7 +331,13 @@ impl BibleApp {
                 if asks_title && let Some(opening) = ex.phrases.get(1) {
                     view.passage = words(opening, Look::Plain);
                 }
-                view.hint = if asks_title { "Where is it from?" } else { "What comes next?" }.into();
+                view.hint = match (asks_title, layout.phone) {
+                    (true, true) => "Where is it from?",
+                    (true, false) => "Where is it from? Pick it, or type its first letter",
+                    (false, true) => "What comes next?",
+                    (false, false) => "Pick what comes next, or type its first letter",
+                }
+                .into();
                 if !ex.is_complete() {
                     view.counter = Some(format!("{} of {}", placed + 1, ex.phrases.len()));
                     view.tray = Tray::Options {
@@ -344,8 +359,8 @@ impl BibleApp {
                             Some(true) => Look::Settled,
                             Some(false) => Look::Missed,
                             None if asks_title && (ex.body..=cue).contains(&token) => Look::Cue,
-                            None if word == at => Look::Current,
-                            None => Look::Hidden,
+                            None if word == at => Look::Current(0),
+                            None => Look::Hidden(0),
                         },
                     }
                 };
@@ -469,25 +484,31 @@ impl BibleApp {
             }
     }
 
-    /// Letters and numbers answer, Return goes on. Returns whether the key was used.
+    /// Letters and numbers answer, Return goes on. A key held down counts once.
+    /// Returns whether the key was used.
     pub(super) fn practice_key(
         &mut self,
         key: &str,
         typed: Option<char>,
+        held: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.practice_on_screen() {
             return false;
         }
-        let letters = (self.state.active_practice.as_ref())
-            .is_some_and(|p| p.result.is_none() && matches!(p.exercise, ActiveExercise::FirstLetter(_)));
+        let open = (self.state.active_practice.as_ref()).filter(|p| p.result.is_none()).map(|p| &p.exercise);
+        let letters = matches!(open, Some(ActiveExercise::FirstLetter(_)));
+        let options = matches!(open, Some(ActiveExercise::Cloze(_) | ActiveExercise::PhraseOrder(_)));
         let action = match (key, typed) {
             ("enter" | "space", _) => PracticeAction::Next,
             (_, Some(letter)) if letters => PracticeAction::Letter(letter),
             (_, Some(digit @ '1'..='9')) => PracticeAction::Choose(digit as usize - '1' as usize),
+            (_, Some(letter)) if options && letter.is_alphabetic() => PracticeAction::Letter(letter),
             _ => return false,
         };
-        self.practice_act(action, cx);
+        if !held {
+            self.practice_act(action, cx);
+        }
         true
     }
 
@@ -601,8 +622,7 @@ impl BibleApp {
             })
             .on_remove_item(move |id, _w, cx| {
                 e_rem.update(cx, |app, cx| {
-                    app.state.remove_memorize_item_by_storage_id(&id);
-                    cx.notify();
+                    app.remove_from_deck(&id, cx);
                 });
             })
             .on_open_prayers(move |window, cx| {
@@ -619,24 +639,139 @@ mod tests {
     use super::*;
     use crate::memorize::{MemorizeData, MemorizeStore, add_verse_to_deck};
     use crate::models::LanguageCode;
-    use gpui::TestAppContext;
+    use gpui::{KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
+
+    fn with_verses(app: &mut BibleApp, name: &str, verses: &[(u16, &str)]) {
+        let file = std::env::temp_dir().join(format!("vesper-{name}-{}", std::process::id()));
+        app.state.memorize_store = MemorizeStore::at(file);
+        app.state.memorize_data = MemorizeData::default();
+        app.state.active_tab = AppTab::Memorize;
+        for (verse, text) in verses {
+            let john = PassageRef::verse("JHN", 11, *verse);
+            let (title, deck) = (format!("John 11:{verse}"), &mut app.state.memorize_data.deck);
+            add_verse_to_deck(deck, &john, title, "KJV", &LanguageCode::english(), *text, Utc::now()).unwrap();
+        }
+    }
+
+    fn press(key: &str, is_held: bool, cx: &mut VisualTestContext) {
+        let keystroke = Keystroke {
+            key: key.into(),
+            key_char: Some(key.into()),
+            ..Keystroke::default()
+        };
+        cx.simulate_event(KeyDownEvent { keystroke, is_held, prefer_character_input: false });
+    }
+
+    /// The options on screen and which is right, and how many were answered.
+    fn question(app: &BibleApp) -> (Vec<(String, bool)>, usize) {
+        match &app.state.active_practice.as_ref().unwrap().exercise {
+            ActiveExercise::Cloze(ex) => {
+                let at = ex.current().unwrap();
+                let options = ex.blanks[at].options.iter();
+                (options.map(|o| (o.clone(), o == ex.answer(at))).collect(), at)
+            }
+            ActiveExercise::PhraseOrder(ex) => (ex.options(), ex.placed.len()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn first_letters_answer_like_a_tap(cx: &mut TestAppContext) {
+        const TEXT: &str = "Then said the Jews, Behold how he loved him, and some of them went away again.";
+        let (app, cx) = cx.add_window_view(BibleApp::new);
+        app.update_in(cx, |app, window, cx| {
+            with_verses(app, "typed", &[(36, TEXT)]);
+            window.focus(&app.focus_handle(), cx);
+        });
+        cx.run_until_parked();
+        let first = |option: &str| option.chars().find(|c| c.is_alphabetic()).map(|c| c.to_ascii_lowercase());
+        let mistakes = |app: &BibleApp| app.state.active_practice.as_ref().unwrap().mistakes;
+        for stage in [LearningStage::PhraseOrder, LearningStage::WordStarts, LearningStage::ClozeMost] {
+            app.update_in(cx, |app, _, cx| {
+                app.state.start_practice_single_item("verse/JHN:11:36/eng/KJV");
+                app.practice_act(PracticeAction::Stage(stage), cx);
+            });
+            // The reference, the book by its letter and numbers by their place.
+            let asked = if stage == LearningStage::PhraseOrder { 1 } else { 3 };
+            for part in 0..asked {
+                let (options, at) = app.read_with(cx, |app, _| question(app));
+                assert!(at == part);
+                if part > 0 {
+                    // A letter is no answer to a number.
+                    press("e", false, cx);
+                    assert_eq!(app.read_with(cx, |app, _| question(app).1), at);
+                }
+                let right = options.iter().position(|o| o.1).unwrap();
+                let key = if part == 0 { "j".to_string() } else { (right + 1).to_string() };
+                press(&key, false, cx);
+                assert!(app.read_with(cx, |app, _| question(app).1) > at, "{stage:?} {part}");
+            }
+            assert_eq!(app.read_with(cx, |app, _| mistakes(app)), 0);
+
+            // No option begins so: nothing happens.
+            let (options, at) = app.read_with(cx, |app, _| question(app));
+            let none = ('a'..='z').find(|c| options.iter().all(|o| first(&o.0) != Some(*c))).unwrap();
+            press(&none.to_string(), false, cx);
+            assert_eq!(app.read_with(cx, |app, _| (question(app).1, mistakes(app))), (at, 0));
+
+            // The right one. Held down, the key does not answer the next.
+            let right = first(&options.iter().find(|o| o.1).unwrap().0).unwrap().to_string();
+            press(&right, false, cx);
+            for _ in 0..5 {
+                press(&right, true, cx);
+            }
+            assert_eq!(app.read_with(cx, |app, _| (question(app).1, mistakes(app))), (at + 1, 0));
+
+            // A wrong one is counted, and the next press waits.
+            let wrong = loop {
+                let (options, _) = app.read_with(cx, |app, _| question(app));
+                let right = options.iter().find(|o| o.1).unwrap();
+                let wrong = options.iter().filter_map(|o| first(&o.0)).find(|c| Some(*c) != first(&right.0));
+                match wrong {
+                    Some(wrong) => break wrong,
+                    None => press(&first(&right.0).unwrap().to_string(), false, cx),
+                }
+                if app.read_with(cx, |app, _| app.state.active_practice.as_ref().unwrap().result.is_some()) {
+                    break ' ';
+                }
+            };
+            if wrong != ' ' {
+                let at = app.read_with(cx, |app, _| question(app).1);
+                let answer = app.read_with(cx, |app, _| question(app).0.into_iter().find(|o| o.1).unwrap().0);
+                press(&wrong.to_string(), false, cx);
+                app.read_with(cx, |app, _| {
+                    let practice = app.state.active_practice.as_ref().unwrap();
+                    assert_eq!((practice.mistakes, practice.missed.as_ref()), (1, Some(&answer)));
+                    assert!(practice.is_pausing());
+                    let known = match &practice.exercise {
+                        ActiveExercise::Cloze(ex) => ex.blanks[at].known,
+                        ActiveExercise::PhraseOrder(ex) => ex.placed[at],
+                        _ => None,
+                    };
+                    assert_eq!(known, Some(false));
+                });
+                press("1", false, cx);
+                assert_eq!(app.read_with(cx, |app, _| mistakes(app)), 1, "nothing is taken during the pause");
+            } else {
+                assert_ne!(stage, LearningStage::PhraseOrder);
+            }
+        }
+        // Off the practice screen letters are not taken.
+        app.update_in(cx, |app, _, cx| {
+            assert!(app.practice_key("a", Some('a'), false, cx));
+            app.practice_act(PracticeAction::Exit, cx);
+            assert!(!app.practice_key("a", Some('a'), false, cx));
+        });
+    }
 
     #[gpui::test]
     fn every_stage_draws_and_a_mistake_makes_it_pause(cx: &mut TestAppContext) {
         let (app, cx) = cx.add_window_view(BibleApp::new);
         app.update_in(cx, |app, _, _| {
-            let file = std::env::temp_dir().join(format!("vesper-panels-{}", std::process::id()));
-            app.state.memorize_store = MemorizeStore::at(file);
-            app.state.memorize_data = MemorizeData::default();
-            app.state.active_tab = AppTab::Memorize;
-            for (verse, text) in [(35, "Jesus wept."), (36, "Then said the Jews, Behold how he loved him!")] {
-                let john = PassageRef::verse("JHN", 11, verse);
-                let title = format!("John 11:{verse}");
-                add_verse_to_deck(
-                    &mut app.state.memorize_data.deck, &john, title, "KJV", &LanguageCode::english(), text, Utc::now(),
-                )
-                .unwrap();
-            }
+            with_verses(app, "panels", &[
+                (35, "Jesus wept."),
+                (36, "Then said the Jews, Behold how he loved him!"),
+            ]);
         });
         for id in ["verse/JHN:11:35/eng/KJV", "verse/JHN:11:36/eng/KJV"] {
             for stage in LearningStage::ALL {

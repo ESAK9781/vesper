@@ -1,8 +1,8 @@
-use crate::ui::kit::ButtonLook;
+use crate::ui::kit::{ButtonLook, Icon, icon};
 use crate::theme::Theme;
 use crate::ui::ornaments::{render_foliate_divider};
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    App, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px, relative,
 };
 use std::rc::Rc;
@@ -57,6 +57,7 @@ impl MemorizeFilter {
 pub struct DeckCardView {
     pub id: String,
     pub title: String,
+    /// The translation, in a few letters: `"KJV"`, or `"LA"` for a prayer.
     pub subtitle: String,
     /// Distinct short language badge, e.g. `"EN"`, `"DE"`, `"LA"`.
     pub language_badge: String,
@@ -67,6 +68,8 @@ pub struct DeckCardView {
     /// Normalized mastery progress in `0.0..=1.0`.
     pub mastery: f32,
     pub is_due: bool,
+    /// Nothing is left to learn: it is only reviewed, and listed last.
+    pub completed: bool,
 }
 
 /// Decoupled view model for the Memorize tab dashboard.
@@ -97,12 +100,16 @@ impl Default for MemorizeDashboardView {
 }
 
 impl MemorizeDashboardView {
-    /// Returns deck cards matching the currently selected `active_filter`.
+    /// Returns deck cards matching the currently selected `active_filter`,
+    /// completed ones last and otherwise as they were added.
     pub fn filtered_deck_items(&self) -> Vec<&DeckCardView> {
-        self.deck_items
+        let mut cards: Vec<_> = self
+            .deck_items
             .iter()
             .filter(|card| self.active_filter.matches(card))
-            .collect()
+            .collect();
+        cards.sort_by_key(|card| card.completed);
+        cards
     }
 
     /// True when no items remain due today and at least one item was completed.
@@ -133,33 +140,35 @@ impl MemorizeDashboardView {
                 DeckCardView {
                     id: "verse-jhn-3-16-en".into(),
                     title: "John 3:16".into(),
-                    subtitle: "For God so loved the world that He gave His one and only Son..."
-                        .into(),
+                    subtitle: "KJV".into(),
                     language_badge: "EN".into(),
                     kind_label: "Verse".into(),
                     stage_label: "1st Letters".into(),
                     mastery: 0.82,
                     is_due: true,
+                    completed: false,
                 },
                 DeckCardView {
                     id: "prayer-vaterunser-de".into(),
                     title: "Vaterunser".into(),
-                    subtitle: "Vater unser im Himmel, geheiligt werde dein Name...".into(),
+                    subtitle: "DE".into(),
                     language_badge: "DE".into(),
                     kind_label: "Prayer".into(),
                     stage_label: "Phrases".into(),
                     mastery: 0.56,
                     is_due: true,
+                    completed: false,
                 },
                 DeckCardView {
                     id: "prayer-pater-noster-la".into(),
                     title: "Pater Noster".into(),
-                    subtitle: "Pater noster, qui es in caelis, sanctificetur nomen tuum...".into(),
+                    subtitle: "LA".into(),
                     language_badge: "LA".into(),
                     kind_label: "Prayer".into(),
                     stage_label: "Cloze".into(),
                     mastery: 0.41,
                     is_due: false,
+                    completed: false,
                 },
             ],
         }
@@ -612,17 +621,7 @@ fn render_deck_section(
         .child(if filtered_items.is_empty() {
             render_empty_deck_state(view, theme, callbacks).into_any_element()
         } else {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .children(
-                    filtered_items
-                        .iter()
-                        .map(|card| render_deck_card(card, theme, callbacks)),
-                )
-                .into_any_element()
+            render_deck_list(view.phone, filtered_items, theme, callbacks).into_any_element()
         })
 }
 
@@ -671,168 +670,155 @@ fn render_filter_bar(
         }))
 }
 
-fn render_deck_card(
+/// One hairline row for each passage, the completed ones under their own label.
+fn render_deck_list(
+    phone: bool,
+    cards: &[&DeckCardView],
+    theme: Theme,
+    callbacks: &MemorizeDashboardCallbacks,
+) -> Div {
+    let learning = cards.iter().take_while(|card| !card.completed).count();
+    let rows = |cards: &[&DeckCardView]| {
+        cards
+            .iter()
+            .map(|card| render_deck_row(phone, card, theme, callbacks).into_any_element())
+            .collect::<Vec<_>>()
+    };
+    let (open, completed) = cards.split_at(learning);
+    // A label only where there is something to tell apart.
+    let label = (!open.is_empty() && !completed.is_empty()).then(|| {
+        div()
+            .pt(px(18.0))
+            .pb(px(6.0))
+            .px(px(4.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_muted)
+            .child("Learned")
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(rows(open))
+        .children(label)
+        .children(rows(completed))
+}
+
+/// A tap practises the passage; the cross takes it out of the deck.
+fn render_deck_row(
+    phone: bool,
     card: &DeckCardView,
     theme: Theme,
     callbacks: &MemorizeDashboardCallbacks,
-) -> impl IntoElement {
+) -> Div {
     let mastery = card.mastery.clamp(0.0, 1.0);
-    let mastery_pct = (mastery * 100.0).round() as u32;
     let practice_id = card.id.clone();
     let remove_id = card.id.clone();
     let on_practice = callbacks.on_practice_item.clone();
     let on_remove = callbacks.on_remove_item.clone();
+    let practice = SharedString::from(format!("deck-practice-{}", card.id));
+    let remove = SharedString::from(format!("deck-remove-{}", card.id));
+    let height = if phone { 56.0 } else { 46.0 };
+
+    let title = div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(if phone { 16.0 } else { 15.0 }))
+        .line_height(px(22.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text_primary)
+        .child(card.title.clone());
+    let detail = div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(12.5))
+        .line_height(px(18.0))
+        .text_color(theme.text_muted)
+        .child(format!("{} · {}", card.subtitle, card.stage_label));
+    // Side by side where there is room, else one under the other.
+    let text = div().flex_1().min_w_0().flex();
+    let text = if phone {
+        text.flex_col().child(title).child(detail)
+    } else {
+        text.items_center().gap(px(10.0)).child(title).child(detail)
+    };
+    let bar = div()
+        .flex_shrink_0()
+        .w(px(if phone { 40.0 } else { 96.0 }))
+        .h(px(4.0))
+        .rounded_full()
+        .bg(theme.bg_surface_hover)
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(relative(mastery))
+                .rounded_full()
+                .bg(if mastery >= 0.85 { theme.success } else { theme.rubric }),
+        );
+    // Its room is kept, so that the bars stand in a column.
+    let due = div()
+        .flex_shrink_0()
+        .w(px(28.0))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.warning)
+        .when(card.is_due, |d| d.child("Due"));
 
     div()
         .w_full()
-        .p(px(16.0))
-        .rounded(px(10.0))
-        .bg(theme.bg_surface)
-        .border_1()
+        .h(px(height))
+        .border_b_1()
         .border_color(theme.border)
         .flex()
-        .flex_col()
-        .gap(px(10.0))
+        .items_center()
+        .gap(px(4.0))
         .child(
             div()
+                .id(practice.clone())
+                .debug_selector(move || practice.to_string())
+                .aria_label(SharedString::from(format!("Practise {}", card.title)))
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .px(px(4.0))
                 .flex()
                 .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(card.title.clone()),
-                        )
-                        .child(render_language_badge(&card.language_badge, theme))
-                        .child(
-                            div()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .bg(theme.bg_sidebar)
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(card.kind_label.clone()),
-                        )
-                        .when(card.is_due, |d| {
-                            d.child(
-                                div()
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .rounded_full()
-                                    .bg(theme.hl_gold)
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.warning)
-                                    .child("Due"),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .px(px(9.0))
-                        .py(px(3.0))
-                        .rounded_full()
-                        .bg(theme.rubric_soft)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.rubric)
-                        .child(card.stage_label.clone()),
-                ),
+                .gap(px(if phone { 10.0 } else { 14.0 }))
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .active(move |s| s.bg(theme.bg_surface_hover))
+                .child(text)
+                .child(due)
+                .child(bar)
+                .on_click(move |_event, window, cx| {
+                    if let Some(cb) = &on_practice {
+                        cb(practice_id.clone(), window, cx);
+                    }
+                }),
         )
-        .when(!card.subtitle.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_sm()
-                    .line_height(px(20.0))
-                    .text_color(theme.text_secondary)
-                    .child(card.subtitle.clone()),
-            )
-        })
         .child(
             div()
-                .pt(px(4.0))
+                .id(remove.clone())
+                .debug_selector(move || remove.to_string())
+                .aria_label(SharedString::from(format!("Remove {}", card.title)))
+                .flex_shrink_0()
+                .size(px(if phone { 44.0 } else { 32.0 }))
+                .rounded_full()
                 .flex()
                 .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .w(px(140.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(theme.bg_surface_hover)
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(mastery))
-                                        .rounded_full()
-                                        .bg(if mastery >= 0.85 {
-                                            theme.success
-                                        } else {
-                                            theme.rubric
-                                        }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(format!("{mastery_pct}% mastery")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("deck-practice-{}", card.id)))
-                                .px(px(12.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_practice {
-                                        cb(practice_id.clone(), window, cx);
-                                    }
-                                })
-                                .child("Practice"),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("deck-remove-{}", card.id)))
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .text_size(px(15.0))
-                                .quiet_look(theme)
-                                .on_click(move |_event, window, cx| {
-                                    if let Some(cb) = &on_remove {
-                                        cb(remove_id.clone(), window, cx);
-                                    }
-                                })
-                                .child("Remove"),
-                        ),
-                ),
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.bg_surface_hover))
+                .child(icon(Icon::Close, 13.0, theme.text_muted))
+                .on_click(move |_event, window, cx| {
+                    if let Some(cb) = &on_remove {
+                        cb(remove_id.clone(), window, cx);
+                    }
+                }),
         )
 }
 
@@ -922,6 +908,20 @@ pub fn render_language_badge(badge: &str, theme: Theme) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_passages_come_last_under_every_filter() {
+        let mut view = MemorizeDashboardView::sample();
+        view.deck_items[0].completed = true;
+        let ids = |view: &MemorizeDashboardView| {
+            view.filtered_deck_items().iter().map(|card| card.title.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&view), ["Vaterunser", "Pater Noster", "John 3:16"]);
+        view.deck_items[1].completed = true;
+        assert_eq!(ids(&view), ["Pater Noster", "John 3:16", "Vaterunser"]);
+        view.active_filter = MemorizeFilter::Prayers;
+        assert_eq!(ids(&view), ["Pater Noster", "Vaterunser"]);
+    }
 
     #[test]
     fn filter_matches_kind_and_language() {
