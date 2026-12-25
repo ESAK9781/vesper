@@ -11,6 +11,10 @@
 //                                     Promise<{body}>, empty if none was chosen
 //   vesperCheckUpdate()               looks for a newer version now, and offers it:
 //                                     Promise<{body}> of JSON; see src/platform/updates.rs
+//   vesperCanShare(type)              'share': Android shares files of any kind
+//   vesperShare(files), vesperSave(files)   opens Android's share dialog, or keeps
+//                                     [{name, type, bytes}] on the phone:
+//                                     Promise<{body}> of JSON; see src/platform/share.rs
 //   vesperReady()      says that `vesperOpen` can be called
 // And calls what Vesper offers (src/web.rs):
 //   vesperBack()       the back button; whether there was anything to leave
@@ -46,6 +50,22 @@
   window.vesperNotificationSettings = () => tell({ notificationSettings: true });
   window.vesperPickTime = (minutes) => ask({ time: Number(minutes) });
   window.vesperCheckUpdate = () => ask({ update: true });
+  // Files go as one message: how long the question is, the question, the files.
+  const send = (what, files) => new Promise((done, fail) => {
+    const id = ++last;
+    waiting.set(id, { done, fail });
+    const list = files.map(({ name, type, bytes }) => ({ name, type, size: bytes.length }));
+    const head = new TextEncoder().encode(JSON.stringify({ id, what, files: list }));
+    const whole = new Uint8Array(files.reduce((sum, { bytes }) => sum + bytes.length, 4 + head.length));
+    new DataView(whole.buffer).setInt32(0, head.length);
+    whole.set(head, 4);
+    let at = 4 + head.length;
+    for (const { bytes } of files) { whole.set(bytes, at); at += bytes.length; }
+    native.postMessage(whole.buffer);
+  });
+  window.vesperCanShare = () => 'share';
+  window.vesperShare = (files) => send('share', files);
+  window.vesperSave = (files) => send('save', files);
   window.vesperReady = () => tell({ ready: true });
   const paper = (color) => native.postMessage(JSON.stringify({ paper: color }));
   window.vesperPaper = (name) => paper(name === 'dark' ? '#151311' : '#F3ECE0');

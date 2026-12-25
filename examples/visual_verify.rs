@@ -620,6 +620,47 @@ const STEPS: &[Step] = &[
         }
     }),
     ("evening-done-verse", |app, _, cx| app.show_tonight(Page::Verse, cx)),
+    ("share-verse-card", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.set_paper(ThemeMode::Dark, cx);
+        app.select_tab(AppTab::Read, w, cx);
+        app.go_to(PassageRef::chapter("JHN", 3), cx);
+        app.tap_verse(16, false, cx);
+    }),
+    ("share-verse-sheet", |app, w, cx| app.share_selection(w, cx)),
+    ("share-chapter-title", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.state.select_verse(None, false);
+        app.go_to(PassageRef::chapter("PSA", 23), cx);
+    }),
+    ("share-chapter-sheet", |app, w, cx| app.share_chapter(w, cx)),
+    ("share-long-chapter", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.go_to(PassageRef::chapter("JHN", 3), cx);
+    }),
+    ("share-long-chapter-sheet", |app, w, cx| app.share_chapter(w, cx)),
+    ("share-longest", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.go_to(PassageRef::chapter("PSA", 119), cx);
+    }),
+    ("share-longest-sheet", |app, w, cx| app.share_chapter(w, cx)),
+    ("share-daily-page", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.select_tab(AppTab::Vespers, w, cx);
+        fresh_office(app, 0, 0);
+        app.show_tonight(Page::Verse, cx);
+    }),
+    ("share-daily-sheet", |app, w, cx| app.share_daily(w, cx)),
+    ("share-office-prayer", |app, w, cx| {
+        app.close_overlay(w, cx);
+        app.begin_office(cx);
+    }),
+    ("share-office-psalm", |app, _, cx| app.advance_office(cx)),
+    ("share-library", |app, w, cx| {
+        app.state.office_place = None;
+        app.open_overlay(Overlay::Settings(SettingsTab::Prayers), w, cx);
+        app.show_prayer("glory-be", "eng", cx);
+    }),
     ("erased", |app, w, cx| app.erase_everything(w, cx)),
 ];
 
@@ -702,6 +743,8 @@ fn main() {
                             [10, 70]
                         } else if step.starts_with("search") || step.starts_with("missing") {
                             [2500, 340]
+                        } else if step.starts_with("share") && step.ends_with("sheet") {
+                            [6000, 340]
                         } else {
                             [260, 340]
                         };

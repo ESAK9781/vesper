@@ -3,6 +3,7 @@ pub mod commentary;
 pub mod data;
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 pub mod desktop;
+pub mod export;
 pub mod memorize;
 pub mod models;
 pub mod pace;
@@ -18,8 +19,6 @@ pub mod usage;
 pub mod vespers;
 #[cfg(not(target_family = "wasm"))]
 pub mod update;
-#[cfg(any(target_family = "wasm", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod script_fonts;
 #[cfg(target_family = "wasm")]
 mod web;

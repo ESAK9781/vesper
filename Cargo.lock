@@ -567,21 +567,31 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "harfrust 0.12.0",
  "image",
  "js-sys",
  "libc",
  "log",
+ "miniz_oxide 0.8.9",
+ "pdf-writer",
  "ring",
  "semver",
  "serde",
  "serde_json",
+ "subsetter",
+ "tiny-skia",
+ "ttf-parser",
+ "unicode-bidi",
  "unicode-normalization",
  "unicode-segmentation",
  "ureq",
+ "usvg",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
 ]
 
 [[package]]
@@ -3932,6 +3942,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-writer"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ebae694e2aa3805ba367e04697e9b41ebe8954ef86ae32b69534f4829899f3d"
+dependencies = [
+ "bitflags",
+ "itoa",
+ "memchr",
+ "ryu",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5171,6 +5193,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "subsetter"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38803281d1c23166c5ebcb455439a5d2afe711cc909cf88af72448c297756ad6"
+dependencies = [
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]

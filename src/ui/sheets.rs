@@ -23,6 +23,7 @@ impl BibleApp {
             Overlay::Appearance => self.render_appearance(layout, cx),
             Overlay::Search => self.render_search(layout, window, cx),
             Overlay::Ribbons => self.render_ribbons(layout, cx),
+            Overlay::Share => self.render_share(layout, cx),
             Overlay::Settings(tab) => self.render_settings(tab, layout, cx),
         })
     }

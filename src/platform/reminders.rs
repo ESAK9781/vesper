@@ -55,7 +55,12 @@ mod imp {
 
     /// Asks the app something and waits for its answer.
     pub(in crate::platform) async fn ask(name: &str, what: JsValue) -> Option<Vec<u8>> {
-        let promise: Promise = host(name)?.call1(&JsValue::NULL, &what).ok()?.dyn_into().ok()?;
+        answered(host(name)?.call1(&JsValue::NULL, &what).ok()?).await
+    }
+
+    /// What a promise of the page's comes to.
+    pub(in crate::platform) async fn answered(promise: JsValue) -> Option<Vec<u8>> {
+        let promise: Promise = promise.dyn_into().ok()?;
         let answer = JsFuture::from(promise).await.ok()?;
         Some(Uint8Array::new(&Reflect::get(&answer, &"body".into()).ok()?).to_vec())
     }
@@ -89,5 +94,5 @@ mod imp {
 }
 
 #[cfg(target_family = "wasm")]
-pub(super) use imp::{ask, host};
+pub(super) use imp::{answered, ask, host};
 pub use imp::{access, delivery, hand_over, open_phone_settings, pick_time};

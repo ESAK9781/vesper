@@ -34,7 +34,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 ```
 
 - Always set `VESPER_DATA_DIR`, or you will be working in the user's own notes and progress.
-- Look at the pictures, at desktop and at phone size. `VESPER_STEPS=vespers,office` draws only some of them; `VESPER_PAPER=light|sepia|dark` picks the paper.
+- Look at the pictures, at desktop and at phone size. `VESPER_STEPS=vespers,office` draws only some of them (`share` has the ways to export); `VESPER_PAPER=light|sepia|dark` picks the paper.
 - The browser test covers downloads and reading offline. It needs `playwright-core`. Set `CHROME_CHANNEL=chrome` to use an installed Chrome.
 - When several worktrees need to run their own compiled binary simultaneously, isolate `CARGO_TARGET_DIR` (e.g., `/tmp/vesper-wt-<name>`) so binaries don't collide, but **never unset `RUSTC_WRAPPER` (`sccache`)** and do not override `CARGO_BUILD_BUILD_DIR` unless needed — `sccache` shares compiled GPUI dependencies across worktrees without binary collisions. Run `cargo check` before `cargo test` or `cargo run`.
 - To imitate a phone in Chromium at a device scale factor above 1, delete `ResizeObserverEntry.prototype.devicePixelContentBoxSize` before the page loads. Otherwise everything is drawn too large and taps miss.
@@ -47,6 +47,8 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - A key that Vesper handles never reaches the browser. On the web, leave Ctrl+V alone: the text arrives in `paste`, and reading the clipboard gives nothing.
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
 - An installed page on an iPhone with a home button lies under the status bar, and iOS may still report no room for it. `web/index.html` sets 20px there, through the element with which GPUI measures the safe area. After a new GPUI version, check that the rule still finds it.
+- A browser shares only within a tap. The files have to be finished before it, and `navigator.share` called straight from the click handler, before any `await`.
+- An exported text is drawn with Vesper's own fonts, not those of the system. A script that is not built in is fetched from the website, so a new one has to be in `web/fonts` and `script_fonts.rs`, and live, before the apps can export it. `cargo run --example export_samples -- /tmp/samples` makes some of every kind.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
 - Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.

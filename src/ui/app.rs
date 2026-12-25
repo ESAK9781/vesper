@@ -86,6 +86,9 @@ pub struct BibleApp {
     /// The translation list is choosing for the verse of the day.
     pub(super) picking_daily: bool,
     pub(super) backdrop: Option<Backdrop>,
+    /// What the sheet for sharing shows.
+    pub(super) sharing: Option<crate::ui::share::Sharing>,
+    pub(super) share_turn: u64,
     pub(super) tonight: Tonight,
     /// The last turn of a page within Vespers.
     pub(super) turn: Turn,
@@ -163,6 +166,8 @@ impl BibleApp {
             settings: SettingsPlace::default(),
             prayers: PrayerPlace::default(),
             picking_daily: false,
+            sharing: None,
+            share_turn: 0,
             backdrop: None,
             tonight: Tonight::default(),
             turn: Turn::default(),
@@ -363,7 +368,11 @@ impl BibleApp {
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.overlay.take().is_some() {
             self.renaming = None;
-            self.focus_page(window, cx);
+            // Sharing a prayer leads back to the library.
+            self.state.overlay = self.sharing.take().and_then(|s| s.over);
+            if self.state.overlay.is_none() {
+                self.focus_page(window, cx);
+            }
             cx.notify();
         }
     }
