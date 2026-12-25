@@ -3,6 +3,7 @@
 
 use crate::memorize::LearningStage;
 use crate::models::AppTab;
+use crate::state::{Overlay, SettingsTab};
 use crate::platform::time::Instant;
 use crate::theme::Theme;
 use crate::ui::BibleApp;
@@ -38,7 +39,7 @@ pub struct Activity {
     span: Span,
     /// The bar pointed at.
     picked: Option<usize>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Activity {
@@ -53,6 +54,17 @@ impl Activity {
                 app.save_activity();
             }),
             cx.intercept_keystrokes(move |_, _, _| input.set(Instant::now())),
+            // What was counted since the last save is not lost with the app.
+            cx.on_app_quit(|app, _| {
+                app.count_time();
+                app.save_activity();
+                async {}
+            }),
+            // Nor with its window, which on a Mac closes without quitting.
+            cx.on_release(|app, _| {
+                app.count_time();
+                app.save_activity();
+            }),
         ];
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -64,9 +76,11 @@ impl Activity {
                     if now.saturating_duration_since(app.activity.saved) >= SAVE_EVERY {
                         app.save_activity();
                     }
-                    // A page left open greets the next part of the day.
+                    // A page left open greets the next part of the day, and the
+                    // page of the time spent keeps up with it.
                     let hour = (calendar_day(), TimeOfDay::now());
-                    if std::mem::replace(&mut app.activity.hour, hour) != hour {
+                    let watched = app.state.overlay == Some(Overlay::Settings(SettingsTab::Activity));
+                    if std::mem::replace(&mut app.activity.hour, hour) != hour || watched {
                         cx.notify();
                     }
                 });

@@ -475,3 +475,73 @@ fn a_window_in_the_background_counts_nothing(cx: &mut TestAppContext) {
     reader.act(|app, _, _| app.count_time());
     assert_eq!(reader.see(|app| app.state.usage.day(crate::vespers::today()).seconds()), 0);
 }
+
+/// A second goes by with the window in front.
+fn a_second(reader: &mut Reader) {
+    reader.cx.update(|window, _| window.activate_window());
+    reader.cx.run_until_parked();
+    reader.act(|app, _, _| app.count_time());
+    std::thread::sleep(Duration::from_millis(1100));
+}
+
+fn day(app: &BibleApp) -> crate::usage::Day {
+    app.state.usage.day(crate::vespers::today())
+}
+
+#[gpui::test]
+fn leaving_for_the_chapter_of_the_verse_books_the_verse_first(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    a_second(&mut reader);
+    reader.act(|app, _, cx| app.open_daily_chapter(cx));
+    assert!(reader.see(|app| app.state.daily_chapter));
+    assert!(reader.see(|app| app.state.vespers.today.as_ref().unwrap().steps[0].spent) > 0);
+}
+
+#[gpui::test]
+fn time_is_booked_before_a_dialog_opens(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    reader.begin();
+    a_second(&mut reader);
+    reader.act(|app, window, cx| app.open_settings(window, cx));
+    assert!(reader.see(day).vespers > 0);
+    assert!(reader.see(|app| app.state.vespers.today.as_ref().unwrap().steps[1].spent) > 0);
+}
+
+#[gpui::test]
+fn going_back_books_the_tab_that_was_left(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, PHONE);
+    reader.act(|app, window, cx| app.select_tab(AppTab::Memorize, window, cx));
+    a_second(&mut reader);
+    reader.act(|app, window, cx| {
+        app.go_back(window, cx);
+    });
+    assert_eq!(reader.see(|app| app.state.active_tab), AppTab::Read);
+    reader.act(|app, _, _| app.count_time());
+    let day = reader.see(day);
+    assert!(day.memorize > 0 && day.read == 0, "{day:?}");
+}
+
+#[gpui::test]
+fn what_was_counted_is_saved_when_the_app_quits(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    reader.begin();
+    reader.act(|app, _, _| app.book_time(Area::Vespers, 25));
+    reader.cx.cx.update(|cx| cx.shutdown());
+    assert_eq!(crate::usage::Usage::load().day(crate::vespers::today()).vespers, 25);
+    assert_eq!(Vespers::load().today.unwrap().steps[1].spent, 25);
+}
+
+#[gpui::test]
+fn what_was_counted_is_saved_when_the_window_closes(cx: &mut TestAppContext) {
+    let mut reader = Reader::new(cx, DESKTOP);
+    reader.vespers();
+    reader.act(|app, _, _| app.book_time(Area::Vespers, 25));
+    let Reader { app, cx } = reader;
+    cx.update(|window, _| window.remove_window());
+    drop(app);
+    cx.cx.update(|_| {});
+    assert_eq!(crate::usage::Usage::load().day(crate::vespers::today()).vespers, 25);
+}

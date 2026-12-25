@@ -331,6 +331,7 @@ impl BibleApp {
             // Within Vespers already, its place is kept.
             Target::Vespers if self.state.office_place.is_some() => {
                 self.close_overlay(window, cx);
+                self.count_time();
                 self.state.active_tab = AppTab::Vespers;
             }
             Target::Vespers | Target::Verse => {

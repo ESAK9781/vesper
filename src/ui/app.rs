@@ -349,6 +349,7 @@ impl BibleApp {
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_time();
         self.state.overlay = Some(overlay);
         self.picking_daily = false;
         match overlay {
@@ -369,6 +370,7 @@ impl BibleApp {
     }
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_time();
         if self.state.overlay.take().is_some() {
             self.renaming = None;
             // Sharing a prayer leads back to the library.
@@ -410,6 +412,8 @@ impl BibleApp {
     /// Lends the reader to Vespers. The Read tab keeps its place, on the page
     /// as well as in the book.
     pub(super) fn start_detour(&mut self, cx: &mut Context<Self>) {
+        // What was on screen until now, before the reader is somewhere else.
+        self.count_time();
         if self.state.resume_passage.is_some() {
             return;
         }
@@ -426,6 +430,9 @@ impl BibleApp {
     /// Clears away what Vespers had open and returns the Read tab's passage,
     /// which the caller opens unless there is another to go to.
     pub(super) fn end_detour(&mut self) -> Option<PassageRef> {
+        if self.state.within_vespers() {
+            self.count_time();
+        }
         self.state.daily_chapter = false;
         self.seek_verse = false;
         if self.state.office_place.take().is_some() {
@@ -908,6 +915,7 @@ impl BibleApp {
     /// Android's back button. Returns false when there is nothing left to go
     /// back to, which is when it leaves the app.
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.count_time();
         // On a phone the commentary covers the page.
         let covered = Layout::of(window).phone
             && self.state.commentary_open
