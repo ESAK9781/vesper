@@ -49,6 +49,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - An installed page on an iPhone with a home button lies under the status bar, and iOS may still report no room for it. `web/index.html` sets 20px there, through the element with which GPUI measures the safe area. After a new GPUI version, check that the rule still finds it.
 - A browser shares only within a tap. The files have to be finished before it, and `navigator.share` called straight from the click handler, before any `await`.
 - An exported text is drawn with Vesper's own fonts, not those of the system. A script that is not built in is fetched from the website, so a new one has to be in `web/fonts` and `script_fonts.rs`, and live, before the apps can export it. `cargo run --example export_samples -- /tmp/samples` makes some of every kind.
+- On Linux a key counts as held until it is let go, because X11 does not say that it repeats. A test that presses the same key twice has to send a `KeyUpEvent` between, or it hangs there and nowhere else.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
 - Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.

@@ -639,7 +639,7 @@ mod tests {
     use super::*;
     use crate::memorize::{MemorizeData, MemorizeStore, add_verse_to_deck};
     use crate::models::LanguageCode;
-    use gpui::{KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 
     fn with_verses(app: &mut BibleApp, name: &str, verses: &[(u16, &str)]) {
         let file = std::env::temp_dir().join(format!("vesper-{name}-{}", std::process::id()));
@@ -653,12 +653,16 @@ mod tests {
         }
     }
 
+    /// Presses a key after letting go of the last one, or goes on holding it.
     fn press(key: &str, is_held: bool, cx: &mut VisualTestContext) {
         let keystroke = Keystroke {
             key: key.into(),
             key_char: Some(key.into()),
             ..Keystroke::default()
         };
+        if !is_held {
+            cx.simulate_event(KeyUpEvent { keystroke: keystroke.clone() });
+        }
         cx.simulate_event(KeyDownEvent { keystroke, is_held, prefer_character_input: false });
     }
 
