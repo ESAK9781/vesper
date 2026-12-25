@@ -46,6 +46,7 @@ scripts/build_web.sh dist && node scripts/test_web.mjs dist
 - GPUI sets the cursor on the web page's body. Whatever a browser does to a "button" (a tap highlight, a long-press menu) it then does to the whole screen; `web/index.html` turns that off.
 - A key that Vesper handles never reaches the browser. On the web, leave Ctrl+V alone: the text arrives in `paste`, and reading the clipboard gives nothing.
 - Browsers may not read the Enduring Word commentary from its site, because the site does not allow it. The apps can. It is copyrighted: fetch it when asked for, never bundle it.
+- An installed page on an iPhone with a home button lies under the status bar, and iOS may still report no room for it. `web/index.html` sets 20px there, through the element with which GPUI measures the safe area. After a new GPUI version, check that the rule still finds it.
 - Anything opened over the page has to `occlude()` it, or the page scrolls along.
 - Hebrew, Arabic and Syriac are broken into lines by `flow.rs`, because GPUI wraps from the left.
 - Saved files outlive versions. A renamed `LearningStage` keeps its old name as a serde alias, and `src/memorize/testdata` holds a file written by an older version. Add one when a saved format changes.

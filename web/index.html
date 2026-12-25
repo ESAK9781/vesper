@@ -29,6 +29,12 @@
         html { height: 100vh; }
         body { bottom: auto; height: 100vh; }
       }
+      /* An iPhone with a home button lays its status bar over the page too, but
+         may say that it takes no room. It is always 20px high, and gone when the
+         phone lies on its side. GPUI measures the room with this element. */
+      @media (display-mode: standalone) and (orientation: portrait) and (min-device-aspect-ratio: 9/17) {
+        body > div[style*="safe-area-inset-top"] { height: max(20px, env(safe-area-inset-top, 0px)) !important; }
+      }
     }
     /* Vesper draws its own page and shows itself what is touched or selected.
        It sets the cursor on the body, so with the cursor of a button a browser
